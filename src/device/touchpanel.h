@@ -104,5 +104,9 @@ extern bool touchpanel_log;
  * while another is queued, and once after a lift that throws a list, for the glide to take the throw
  * over at once. t must outlive it. */
 lv_indev_t *touchpanel_indev_create(touchpanel_t *t);
+/* Reads indev as a frame begins. False, and nothing read, inside a reading: what the finger moved can draw a frame at
+ * once (the Warmth slider: ui_night_changed's lv_refr_now), and LVGL's lv_indev_read cannot run inside itself. The inner
+ * one clears the active indev, which the outer one goes on to use (a crash). */
+bool touchpanel_read_for_frame(lv_indev_t *indev);
 
 #endif

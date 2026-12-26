@@ -840,6 +840,54 @@ static void test_touch_gesture_active(void) {
 	frame();
 }
 
+/* A slider that draws a frame at once for each value (Night mode's Warmth), with the finger read as each frame begins
+ * (display.c's on_refr_read): the frame asked for inside a reading does not read again, which crashed LVGL. */
+static int moves_drawn, frame_reads_done, frame_reads_refused;
+
+static void draw_at_once(lv_event_t *e) {
+	(void)e;
+	moves_drawn++;
+	lv_obj_invalidate(lv_screen_active());
+	lv_refr_now(NULL);
+}
+
+static void read_at_refr_start(lv_event_t *e) {
+	(void)e;
+	lv_indev_t *indev = lv_indev_get_next(NULL);
+	if (lv_indev_get_state(indev) != LV_INDEV_STATE_PRESSED) return;
+	if (touchpanel_read_for_frame(indev)) frame_reads_done++;
+	else frame_reads_refused++;
+}
+
+static void test_touchpanel_frame_drawn_inside_a_reading(void) {
+	setup();
+	lv_obj_t *slider = lv_obj_create(lv_screen_active());
+	lv_obj_remove_style_all(slider);
+	lv_obj_set_size(slider, 480, 100);
+	lv_obj_add_flag(slider, LV_OBJ_FLAG_CLICKABLE | TOUCH_FLAG_DRAGS);
+	lv_obj_remove_flag(slider, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_event_cb(slider, draw_at_once, LV_EVENT_PRESSING, NULL);
+	frame();
+	lv_display_t *d = lv_display_get_default();
+	lv_display_add_event_cb(d, read_at_refr_start, LV_EVENT_REFR_START, NULL);
+	moves_drawn = frame_reads_done = frame_reads_refused = 0;
+	press(wr, 100, 50);
+	frame();
+	for (int x = 120; x <= 300; x += 20) {
+		move(wr, x, 50);
+		frame();
+		lv_obj_invalidate(lv_screen_active()); /* a frame of its own: its read draws another inside it */
+		lv_refr_now(NULL);
+	}
+	CHECK(moves_drawn >= 10);
+	CHECK(frame_reads_done > 0 && frame_reads_refused > 0);
+	CHECK(lv_indev_active() == NULL);
+	release(wr);
+	frame();
+	CHECK(lv_indev_get_state(lv_indev_get_next(NULL)) == LV_INDEV_STATE_RELEASED);
+	lv_display_remove_event_cb_with_user_data(d, read_at_refr_start, NULL);
+}
+
 void run_touchpanel_tests(void) {
 	RUN(test_touchpanel_reports_in_order);
 	RUN(test_touchpanel_partial_report);
@@ -871,4 +919,5 @@ void run_touchpanel_tests(void) {
 	RUN(test_touchpanel_carry_is_bounded);
 	RUN(test_touchpanel_flick_starts_without_a_hitch);
 	RUN(test_touch_gesture_active);
+	RUN(test_touchpanel_frame_drawn_inside_a_reading);
 }

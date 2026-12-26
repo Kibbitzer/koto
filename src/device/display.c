@@ -448,9 +448,7 @@ static void on_refr_read(lv_event_t *e) {
 	lv_display_t *disp = lv_event_get_target(e);
 	bool read = frame_reads();
 	if (read || disp->inv_p > 0) old_page_wait();
-	if (!read) return;
-	lv_indev_read(pointer);
-	read_timer_from_now();
+	if (read && touchpanel_read_for_frame(pointer)) read_timer_from_now();
 }
 
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {

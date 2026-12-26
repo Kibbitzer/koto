@@ -34,6 +34,7 @@
   very long names are no longer empty.
 
 ### Fixes
+- Sliding the Night mode warmth no longer crashes koto.
 - Playing a track with a very long title over Bluetooth could crash koto.
 - The Bluetooth page says **Turning on…** after the R1 wakes from sleep, instead of showing no
   devices until Bluetooth is back.

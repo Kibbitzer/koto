@@ -560,3 +560,9 @@ lv_indev_t *touchpanel_indev_create(touchpanel_t *t) {
 	lv_indev_set_scroll_throw(indev, SCROLL_THROW);
 	return indev;
 }
+
+bool touchpanel_read_for_frame(lv_indev_t *indev) {
+	if (lv_indev_active()) return false;
+	lv_indev_read(indev);
+	return true;
+}

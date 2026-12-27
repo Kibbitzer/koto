@@ -29,6 +29,7 @@
 #include "src/ui/style.h"
 #include "src/ui/theme.h"
 #include "src/ui/thumbs.h"
+#include "src/ui/trackswipe.h"
 #include "src/ui/ui.h"
 #include "src/ui/vlist.h"
 #include "src/ui/wallhdr.h"
@@ -788,6 +789,21 @@ static void tl_row_size(lv_event_t *e) {
 	if (w > 0) lv_obj_set_width(lv_obj_get_child(row, TL_HEADING), w);
 }
 
+/* A song's row, one that can be played; an artist's sections, albums and related artists are the page's to swipe. */
+static bool tl_swiped(const tlist_t *t, lv_obj_t *row, sp_meta_t *out) {
+	const ui_actions_t *a = ui_actions();
+	const ui_sp_item_t *it;
+	size_t n, i = vlist_index_of(row) + t->skip;
+	if (!a || !a->sp_track || read_list(t->key, &it, &n) != UI_SP_READY || i >= n) return false;
+	if (it[i].id[0] == '@' || strchr(it[i].id, ':')) return false;
+	return a->sp_track(t->key, i, out);
+}
+
+/* trackswipe's hook takes no argument: one per copy of the page. */
+static bool tl_swiped0(lv_obj_t *row, sp_meta_t *out) { return tl_swiped(&tls[0], row, out); }
+static bool tl_swiped1(lv_obj_t *row, sp_meta_t *out) { return tl_swiped(&tls[1], row, out); }
+static const trackswipe_row_t tl_swipes[2] = {{.song = tl_swiped0}, {.song = tl_swiped1}};
+
 static lv_obj_t *tl_make_row(void *ud, lv_obj_t *parent) {
 	lv_obj_t *r = rows_make_track_art(NULL, parent);
 	lv_obj_t *number = kit_label(r, type_secondary, ROLE_TEXT_DIM, NUM_W);
@@ -799,6 +815,7 @@ static lv_obj_t *tl_make_row(void *ud, lv_obj_t *parent) {
 	lv_obj_add_event_cb(r, tl_press, LV_EVENT_PRESSED, ud);
 	lv_obj_add_event_cb(r, tl_tap, LV_EVENT_SHORT_CLICKED, ud);
 	lv_obj_add_event_cb(r, tl_hold, LV_EVENT_LONG_PRESSED, ud); /* as rows_on_long_press, with the copy */
+	trackswipe_row(r, &tl_swipes[(tlist_t *)ud - tls]);
 	return r;
 }
 
@@ -877,6 +894,7 @@ static void tl_number(lv_obj_t *row, size_t number, role_t title_role) {
 
 static void tl_bind_row(void *ud, lv_obj_t *row, size_t i) {
 	tlist_t *t = ud;
+	trackswipe_rebind(row); /* the list was read again */
 	i += t->skip;
 	const ui_sp_item_t *it;
 	size_t n;

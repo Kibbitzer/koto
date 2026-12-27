@@ -30,7 +30,10 @@ static struct {
 	const trackswipe_row_t *def;
 	lv_obj_t *row; /* the one pressed, swiped or on its way back; NULL: none */
 	size_t index;  /* what it showed */
-	lib_track_t track;
+	union {
+		lib_track_t track;
+		sp_meta_t song; /* def->song's */
+	} what;
 	rowact_t act; /* one for every list, moved to the one swiped */
 	bool made;
 } t;
@@ -42,8 +45,13 @@ static bool same_row(void) {
 /* A search can replace a result in the same slot during the press or drag. Check at
  * both boundaries, not at every move: some lists look the path up in the library. */
 static bool same_track(void) {
+	if (!same_row()) return false;
+	if (t.def->song) {
+		sp_meta_t current;
+		return t.def->song(t.row, &current) && !strcmp(current.path, t.what.song.path);
+	}
 	lib_track_t current;
-	return same_row() && ui_library() && t.def->track(t.row, &current) && !strcmp(current.path, t.track.path);
+	return ui_library() && t.def->track(t.row, &current) && !strcmp(current.path, t.what.track.path);
 }
 
 /* The row stands for another track now, or goes: it is where it belongs, and the band closes. */
@@ -98,7 +106,7 @@ static void on_press(lv_event_t *e) {
 	lv_obj_get_coords(lv_obj_get_child(row, TITLE_CHILD), &title);
 	lv_obj_get_coords(lv_obj_get_child(row, RIGHT_CHILD), &right);
 	if (p.x < LV_MAX(title.x1, at.x1 + BACK_W)) return;
-	if (!ui_library() || !def->track(row, &t.track)) return;
+	if (def->song ? !def->song(row, &t.what.song) : !ui_library() || !def->track(row, &t.what.track)) return;
 	t.state = ARMED;
 	t.def = def;
 	t.row = row;
@@ -161,8 +169,13 @@ static void begin(int dir) {
 
 static void commit(void) {
 	const ui_actions_t *a = ui_actions();
-	const char *path = t.track.path;
-	if (a && a->queue_add) a->queue_add(&path, 1, t.dir > 0, t.track.title); /* toasts, refused too */
+	/* Both toast, refused too. */
+	if (t.def->song) {
+		if (a && a->sp_queue) a->sp_queue(&t.what.song, t.dir > 0);
+		return;
+	}
+	const char *path = t.what.track.path;
+	if (a && a->queue_add) a->queue_add(&path, 1, t.dir > 0, t.what.track.title);
 }
 
 /* The row is back in its place under a finger still down: 12 px on, past where it set off, it goes out the other side,

@@ -383,6 +383,77 @@ def check_queue(rig):
     return "a held song goes next or last with its metadata"
 
 
+def swipes(rig, page, playlist, queued, prefix, songs, others, **kw):
+    """A swipe on a song's title: right plays it next, left adds it to the end, and the toast's Undo takes that out.
+    queued: the playlist's song ids, the queue before it; songs: (list's key, title, id); others: (key, title) of rows
+    further down that take no swipe, where it is the page's (Back), as on any row with the setting off."""
+    scroll = ["drag 240 660 240 360 500", "wait 900"]
+
+    def ids(out):
+        return [re.findall(rf"^queued: \d+ {prefix}(\w+)$", part, re.M)
+                for part in re.split(r"^queue: n=.*$", out, flags=re.M)[:-1]]
+
+    def play(name, key, title, *lines, settings="", down=()):
+        """Runs the lines on the list, with RIGHT and LEFT the swipes on the title; the queues, the dumps, the depths."""
+        script = [*page, "wait 800", *listed(playlist), f"spplay {playlist} 0", "await playing 1 5000",
+                  "key play down", "key play up", f"splistopen {key} List", "wait 900", *down]
+        args = dict(kw, paced=True, settings="ui.np_on_play=0\n" + settings)
+        y = int(where(rig, name, script, title, **args).split()[2])
+        drags = {"RIGHT": f"drag 150 {y} 390 {y + 20} 200", "LEFT": f"drag 380 {y} 140 {y + 20} 200"}
+        out, _ = rig.play(name, [*script, "depth", *(drags.get(line, line) for line in lines), "queue", "depth"], **args)
+        return ids(out), dumps(out), [int(d) for d in re.findall(r"^depth: (\d+)$", out, re.M)], out
+
+    first, *rest = queued
+
+    def acts(n, key, title, song):
+        got, shown, (before, after), out = play(
+            f"swipe{n}", key, title, "RIGHT", "wait 600", "dump", "queue", "LEFT", "wait 600", "dump", "queue",
+            "tap 430 664", "wait 400")
+        assert got == [[first, song, *rest], [first, song, *rest, song], [first, song, *rest]], f"{key}: {got}\n{out}"
+        for texts, said in zip(shown, ("Playing next", "Added to queue")):
+            assert (said, title) in zip(texts, texts[1:]) and "Undo" in texts, f"{key}: no {said!r}, {title!r}: {texts}\n{out}"
+        assert before == after, f"{key}: the page moved\n{out}"
+
+    def goes_back(n, key, title, **how):
+        got, _, (before, after), out = play(f"noswipe{n}", key, title, "RIGHT", "wait 900", **how)
+        assert got == [queued] and after == before - 1, f"{key}, {title}: {got} {before} {after}\n{out}"
+
+    with ThreadPoolExecutor(4) as pool:
+        runs = [pool.submit(acts, n, *song) for n, song in enumerate(songs)]
+        runs += [pool.submit(goes_back, n, *other, down=scroll) for n, other in enumerate(others)]
+        runs.append(pool.submit(goes_back, "off", *songs[0][:2], settings="gesture.track_actions=0\n"))
+        for run_ in runs:
+            run_.result()
+    return "a song swiped right goes next, left to the end; on other rows, or switched off, the swipe is the page's"
+
+
+def check_swipes(rig):
+    artist = "artist:0000000000000000000r01"
+    return swipes(rig, [*WIFI, "go spotify"], f"playlist:{P01}", [T(1), T(3), T(5)], "spotify:track:",
+                  [(f"album:{A01}", "Album One", T(2)), (f"playlist:{P01}", "Mono Song", T(5)), ("liked", "Album Two", T(3)),
+                   (artist, "Forty-Four", T(1))],
+                  [("liked", "Not Available"), (artist, "Album Vorbis")])
+
+
+def check_swipe_rebind(rig):
+    """Road's second song comes back, its removal failed, while the song that had moved up to its place is swiped."""
+    road = [*WIFI, "go spotify", "wait 800", *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 5000",
+            "key play down", "key play up", f"splistopen playlist:{P01} Road", "wait 900"]
+    args = dict(paced=True, settings="ui.np_on_play=0\n")
+    row = where(rig, "rebind", road, "Album Two", **args)
+    y = int(row.split()[2])
+    out, _ = rig.play("rebind", [*road, "spfake list-fail edit", held(row, str(rig.base / "rebind.png")), "wait 400",
+                                 "sheettap Remove from this playlist", "wait 30", f"finger 150 {y}", "wait 20",
+                                 f"finger 190 {y}", "wait 20", f"finger 260 {y}", "wait 20", "dumpg", "wait 500", "dumpg",
+                                 f"finger 390 {y}", "wait 60", "finger up", "wait 500", "queue"], **args)
+    during, after = [{g[4]: g for g in part} for part in geos(out)]
+    assert during["Mono Song"][0] > after["Forty-Four"][0] and "Album Two" not in during, f"rebind: not dragged {during}\n{out}"
+    assert after["Album Two"][:2] == (after["Forty-Four"][0], during["Mono Song"][1]) and "Play next" not in after, \
+        f"rebind: the row did not go back {after}\n{out}"
+    assert re.findall(r"^queued: \d+ spotify:track:(\w+)$", out, re.M) == [T(1), T(3), T(5)], f"rebind: something was queued\n{out}"
+    return "a song that comes back under a swipe cancels it"
+
+
 def check_saved_albums(rig):
     """The save button flips before the fake's reply, rolls back on failure and follows a second tap during a write."""
     save = "tap 378 86"  # in the bar, beside the three dots
@@ -1092,7 +1163,7 @@ def cover_file(image_hex):
 def main():
     with tempfile.TemporaryDirectory(prefix="r1spotify-") as tmp:
         rig = Rig(Path(tmp))
-        cases = [check_online, check_cached_names, check_wifi_states, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
+        cases = [check_online, check_cached_names, check_wifi_states, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
                  check_seek_spotify, check_refused, check_leave_failing, check_blocked, check_plays_nothing, check_login_refused,
                  check_lost_source, check_helper_crash_twice, check_restore_offline,
                  check_wifi_off_while_playing, check_ring, check_ride, check_quality_pref, check_signout, check_not_premium, check_stopped_signout]

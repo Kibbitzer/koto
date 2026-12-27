@@ -12,20 +12,24 @@
 #include <stdint.h>
 
 #include "lvgl.h"
+#include "src/core/spproto.h"
 #include "src/library/library.h"
 
 /* Settings > Lists and gestures: on unless "0", read at each press. */
 #define TRACKSWIPE_PREF "gesture.track_actions"
 
+/* One of the two: the track the row shows now, the library's or a streaming service's; false: none, the swipe is the
+ * page's. */
 typedef struct {
-	bool (*track)(lv_obj_t *row, lib_track_t *out); /* the track the row shows now; false: none, the swipe is the page's */
+	bool (*track)(lv_obj_t *row, lib_track_t *out);
+	bool (*song)(lv_obj_t *row, sp_meta_t *out);
 } trackswipe_row_t;
 
 /* A row of a vlist takes the swipes; its children in the order of rows.h (1 the title, 3 the duration). The table
  * keeps the pointer. */
 void trackswipe_row(lv_obj_t *row, const trackswipe_row_t *def);
 
-/* Search can replace a result at the same index while the row is being dragged. */
+/* Search, or a streaming list read again, can put another track at the same index while the row is being dragged. */
 void trackswipe_rebind(lv_obj_t *row);
 
 /* nav's: a press begins (a row still on its way back is put there), and every reading of it that is the page's. True

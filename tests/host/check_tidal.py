@@ -17,7 +17,7 @@ import threading
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_spotify import artist_links, check_home_refresh, check_np_album, FIX, REPO, WIFI, Rig, dumps, held, kbd_tap, where, HEART, listed, setting, splists, spstates, tracks  # noqa: E402
+from check_spotify import artist_links, check_home_refresh, check_np_album, FIX, REPO, WIFI, Rig, dumps, held, kbd_tap, where, HEART, listed, setting, splists, spstates, swipes, tracks  # noqa: E402
 
 UUID = "0123abcd-0000-4000-8000-00000000000%d"
 CREDS = {"refresh_token": "r1", "user_id": 7, "country": "AU", "name": "Ada"}
@@ -335,6 +335,14 @@ def check_queue(rig):
     return "a held TIDAL song goes next"
 
 
+def check_swipes(rig):
+    server = Tidal()
+    road = f"tidal:playlist:{UUID % 2}"
+    return swipes(rig, TIDAL_PAGE, road, ["101", "104"], "tidal:track:",
+                  [("tidal:album:9", "Song 102", "102"), (road, "Song 104", "104"), ("tidal:liked", "Song 106", "106")], [],
+                  env=server.env(), setup=save_account)
+
+
 def check_now_playing_album(rig):
     server = Tidal()
     return check_np_album(rig, TIDAL_PAGE, f"tidal:playlist:{UUID % 2}", 0, "Song 101", "Al", "Song 103",
@@ -446,7 +454,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="r1tidal-") as tmp:
         rig = Rig(Path(tmp))
         failed = 0
-        for case in [check_artist, check_artist_links, check_album_artists, check_refresh, check_queue, check_go_album, check_now_playing_album, check_likes, check_playlist_edits, check_playlist_create, check_signin, check_lists_and_play, check_mixes, check_quality_and_encrypted]:
+        for case in [check_artist, check_artist_links, check_album_artists, check_refresh, check_queue, check_swipes, check_go_album, check_now_playing_album, check_likes, check_playlist_edits, check_playlist_create, check_signin, check_lists_and_play, check_mixes, check_quality_and_encrypted]:
             if sys.argv[1:] and case.__name__ not in sys.argv[1:]:
                 continue
             try:

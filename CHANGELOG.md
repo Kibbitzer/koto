@@ -13,6 +13,11 @@
 - The choices for a button show what it does by default, marked **Default**, so one button can
   go back on its own. The arrow at the bottom right restores them all.
 
+### Spotify and TIDAL
+- Swipe a song right to play it next, or left to add it to the end of the queue, as in your own
+  music. It works in playlists, albums, mixes, song radio, Liked Songs, TIDAL's Tracks and an
+  artist's popular songs. **Swipe tracks in lists** turns it off here too.
+
 ### Audiobooks and podcasts
 - Choose how far the back and forward buttons in audiobooks and podcasts skip: 15, 30, 45 or 60
   seconds, under **Settings > Controls > Skip back** and **Skip forward**. Turn on **Next skips

@@ -17,6 +17,9 @@
 - Swipe a song right to play it next, or left to add it to the end of the queue, as in your own
   music. It works in playlists, albums, mixes, song radio, Liked Songs, TIDAL's Tracks and an
   artist's popular songs. **Swipe tracks in lists** turns it off here too.
+- After a restart, Now Playing shows the length of the song you left off on, and you can move
+  its place before you press Play.
+- Lists of artists no longer say "Artist" under every name.
 
 ### Audiobooks and podcasts
 - Choose how far the back and forward buttons in audiobooks and podcasts skip: 15, 30, 45 or 60
@@ -48,6 +51,11 @@
 - The round pictures under **Fans also like** on an artist's page no longer have a faint box
   around them when the background covers the whole page.
 - Playing a track with a very long title over Bluetooth could crash koto.
+- The Equalizer page says **Selected**, not **In use**, for your preset while the equalizer is off.
+- Last.fm's **Not accepted** says how many plays it counts, and **Clear not accepted count** starts
+  it again from none.
+- Playlists in the Playlists folder no longer repeat its name under each one, and paired
+  Bluetooth devices that aren't connected leave the room to their names.
 - The Bluetooth page says **Turning on…** after the R1 wakes from sleep, instead of showing no
   devices until Bluetooth is back.
 - A radio station could stay silent after a pause, or stop just after it was started.

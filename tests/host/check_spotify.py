@@ -984,18 +984,19 @@ def check_restore_offline(rig):
                                  + "".join(f"path={p}\n" for p in paths) + "end\n")
         (d / "spotify").mkdir()
         (d / "spotify/queue").write_text("".join(
-            f"{p}\t{t}\tTester\tAlbum Vorbis\t3000\ta1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\n"
+            f"{p}\t{t}\tTester\tAlbum Vorbis\t20000\ta1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\n"
             for p, t in zip(paths, ("Album One", "Forty-Four", "Album Three"))))
 
-    out, _ = rig.play("restore", ["wait 600", "np", "wait 400", "dump", "playing", "wifi-fake net Home -50 psk saved", "wifi on",
-                                  "wait 800", "key play down", "key play up", "wait 500", "dump", "playing"], setup=setup, paced=True)
+    out, _ = rig.play("restore", ["wait 600", "np", "wait 400", "dump", "playing", "seek 9000", "wait 200", "wifi-fake net Home -50 psk saved",
+                                  "wifi on", "wait 800", "key play down", "key play up", "wait 500", "dump", "playing"], setup=setup, paced=True)
     d, p = dumps(out), playings(out)
     assert "Forty-Four" in d[0], f"restore: the saved title is not shown\n{out}"
     assert elapsed(d[0]) == "0:05" and p[0] == 0, f"restore: paused at the saved place {elapsed(d[0])} {p}\n{out}"
+    assert "0:20" in d[0] and "--:--" not in d[0], f"restore: the saved length is not shown\n{out}"
     assert "No connection" not in d[0] and "source gone" not in " ".join(d[0]), f"restore: a toast at start-up\n{out}"
     assert "cannot open" not in out, f"restore: a cannot-open cascade\n{out}"
-    assert p[1] == 1 and elapsed(d[1]) in ("0:05", "0:06", "0:07"), f"restore: Play did not carry on {elapsed(d[1])} {p}\n{out}"
-    return "a Spotify queue restored with no Wi-Fi shows its titles, paused at its place, quiet; Play carries on"
+    assert p[1] == 1 and elapsed(d[1]) in ("0:09", "0:10", "0:11"), f"restore: Play did not carry on from the seek {elapsed(d[1])} {p}\n{out}"
+    return "a Spotify queue restored with no Wi-Fi shows its titles and lengths, paused at its place, quiet; a seek moves it and Play carries on there"
 
 
 def check_wifi_off_while_playing(rig):

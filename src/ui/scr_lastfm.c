@@ -29,7 +29,7 @@ static struct {
 	nav_screen_t scr;
 	lv_obj_t *col; /* the scrolling column */
 	lv_obj_t *needs_card, *out_card, *acct_card, *gap, *act_card, *auto_sw;
-	row_t sign_in, account, waiting, last, rejected, auto_send, send, clear, sign_out;
+	row_t sign_in, account, waiting, last, rejected, auto_send, send, clear, clear_rejected, sign_out;
 	lv_obj_t *old, *future, *metadata, *full, *unknown, *hint;
 	ui_lastfm_t st;
 } s;
@@ -127,9 +127,10 @@ static void refresh(void) {
 		set_text(s.last.value, tr("Not yet"));
 	}
 	bool rejected = st->rejected > 0;
-	snprintf(text, sizeof text, "%d", st->rejected);
+	snprintf(text, sizeof text, trn("%d play", "%d plays", (long)st->rejected), st->rejected);
 	set_text(s.rejected.value, text);
 	lv_obj_set_flag(s.rejected.obj, LV_OBJ_FLAG_HIDDEN, !rejected);
+	lv_obj_set_flag(s.clear_rejected.obj, LV_OBJ_FLAG_HIDDEN, !rejected);
 	lv_obj_set_flag(s.last.line, LV_OBJ_FLAG_HIDDEN, !rejected); /* the card's last row has no hairline */
 	set_text(s.send.name, st->sending ? tr("Sending\xe2\x80\xa6") : tr("Send now"));
 	bool can_send = st->waiting > 0 && !st->sending && !st->stale;
@@ -187,6 +188,16 @@ static void on_clear(lv_event_t *e) {
 		"Discard the %zu scrobbles that haven't been sent?", (long)s.st.waiting), s.st.waiting);
 	sheet_set_body(body);
 	sheet_open_rows("Last.fm", rows, 2, clear_chosen, NULL);
+}
+
+/* Only a count: it does not ask. */
+static void on_clear_rejected(lv_event_t *e) {
+	(void)e;
+	const ui_actions_t *a = ui_actions();
+	if (!a || !a->lastfm_clear_rejected) return;
+	a->lastfm_clear_rejected();
+	lv_obj_update_layout(s.col); /* the page is shorter now: not left scrolled past its end */
+	lv_obj_readjust_scroll(s.col, LV_ANIM_ON);
 }
 
 static void out_chosen(void *ud, int choice) {
@@ -282,6 +293,8 @@ void lastfm_page_create(void) {
 	lv_obj_align(s.auto_sw, LV_ALIGN_RIGHT_MID, -KIT_MARGIN, 0);
 	s.send = make_row(s.act_card, tr("Send now"), false, false, false, on_send);
 	s.clear = make_row(s.act_card, tr("Clear scrobbles to send"), false, false, false, on_clear);
+	/* TR: a button: sets the number of plays Last.fm did not accept back to none */
+	s.clear_rejected = make_row(s.act_card, tr("Clear not accepted count"), false, false, false, on_clear_rejected);
 	s.sign_out = make_row(s.act_card, tr("Sign out"), true, false, false, on_sign_out);
 	style_text(s.sign_out.name, NULL, ROLE_REMOVE_TEXT);
 	nav_register(SCR_LASTFM, &s.scr);

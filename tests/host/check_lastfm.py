@@ -293,6 +293,11 @@ def check_failures(rig):
     assert s["rejected"] == 7 and s["waiting"] == 0, s
     for key in ("too_old", "metadata", "future"):
         assert f"lastfm.{key}=1" in rig.settings(), key
+    counts = "".join(f"lastfm.{k}=2\n" for k in ("rejected", "too_old", "metadata", "future", "queue_full"))
+    out = rig.run(["lastfm-clear-rejected", "lastfmstate"], settings=rig.signed_in(extra=counts))
+    assert states(out)[-1]["rejected"] == 0 and states(out)[-1]["signed_in"] == 1, out
+    for key in ("rejected", "too_old", "metadata", "future", "queue_full"):
+        assert f"lastfm.{key}=0" in rig.settings(), key
 
     # ignored 5: kept, the send stops with its text; it goes at the next moment
     rig.clear()

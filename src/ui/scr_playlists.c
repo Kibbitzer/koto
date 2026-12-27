@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "src/core/lang.h"
 #include "src/core/prefs.h"
@@ -187,6 +188,7 @@ void playlists_folder(const char *path, char *out, size_t cap) {
 	const char *rel = strncmp(path, root, rl) == 0 && path[rl] == '/' ? path + rl + 1 : path;
 	const char *slash = strrchr(rel, '/');
 	snprintf(out, cap, "%.*s", slash ? (int)(slash - rel) : 0, rel);
+	if (strcasecmp(out, "Playlists") == 0) out[0] = '\0'; /* the card is FAT: any case */
 }
 
 static void bind_row(void *ud, lv_obj_t *row, size_t i) {

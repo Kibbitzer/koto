@@ -380,6 +380,8 @@ static void show_now_playing(void) {
 			/* An episode's MP3 without a Xing/Info header may have no length from its decoder: its feed's. */
 			const ud_episode_t *e = np.duration_ms ? NULL : queued_row(np.path);
 			if (e) np.duration_ms = e->duration_ms;
+			/* A Spotify or TIDAL track not opened yet (a restore: lost_at_open) has none either: its service's. */
+			if (!np.duration_ms && spotify_meta(np.path, &t)) np.duration_ms = t.duration_ms;
 			np.rate = app.track_fmt.rate;
 			np.bits = app.track_fmt.container_bits;
 			np.channels = app.track_fmt.channels;
@@ -3494,6 +3496,7 @@ static const ui_actions_t ui_actions_impl = {
 	.lastfm_sign_out = lastfm_sign_out,
 	.lastfm_set_auto = lastfm_set_auto,
 	.lastfm_clear = lastfm_clear,
+	.lastfm_clear_rejected = lastfm_clear_rejected,
 	.wifi_forget = wifi_forget,
 	.clock_auto = wifi_clock_auto,
 	.set_clock_auto = wifi_set_clock_auto,

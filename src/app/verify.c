@@ -227,6 +227,7 @@
  *   lastfm-signout             lastfm_sign_out
  *   lastfm-auto <on|off>       lastfm_set_auto
  *   lastfm-clear               lastfm_clear
+ *   lastfm-clear-rejected      lastfm_clear_rejected
  *   updatestate                "updatestate: phase=<none|checking|found|downloading|ready> version=<v> have=<n> size=<n> auto=<0|1>"
  *   updatewait <phase> <ms>    runs the loop until the update's phase is that, for at most ms; then
  *                              "updatewait: <phase> <ok|timeout>"
@@ -1188,6 +1189,8 @@ static bool lastfm_line(const char *l) {
 		lastfm_set_auto(l[13] == 'n');
 	} else if (strcmp(l, "lastfm-clear") == 0) {
 		lastfm_clear();
+	} else if (strcmp(l, "lastfm-clear-rejected") == 0) {
+		lastfm_clear_rejected();
 	} else if (strcmp(l, "lastfmstate") == 0) {
 		ui_lastfm_t s;
 		lastfm_state(&s);

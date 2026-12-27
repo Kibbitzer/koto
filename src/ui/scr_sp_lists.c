@@ -280,7 +280,7 @@ static void pl_bind_row(void *ud, lv_obj_t *row, size_t i) {
 	}
 	lib_album_t a = album_of(&it[i]);
 	rows_art_circle(lv_obj_get_child(row, 0), pl_kind == PL_ARTISTS || !strncmp(it[i].id, "artist:", 7));
-	if (pl_kind == PL_ARTISTS) snprintf(a.artist, sizeof a.artist, "%s", tr("Artist"));
+	if (pl_kind == PL_ARTISTS) a.artist[0] = '\0'; /* the page says what they are */
 	if (pl_kind == PL_RECENT) {
 		const char *kind = recent_kind(&it[i]);
 		if (readable_title(a.title)) snprintf(a.artist, sizeof a.artist, "%s", kind);
@@ -917,7 +917,7 @@ static void tl_bind_row(void *ud, lv_obj_t *row, size_t i) {
 	if (t->artist && strchr(it[i].id, ':')) {
 		lib_album_t a = album_of(&it[i]);
 		rows_art_bind(lv_obj_get_child(row, TL_ART), &a);
-		rows_bind(row, NULL, a.title, ROLE_TEXT, related ? tr("Artist") : a.artist, "");
+		rows_bind(row, NULL, a.title, ROLE_TEXT, related ? "" : a.artist, "");
 		want_cover(a.cover);
 		return;
 	}

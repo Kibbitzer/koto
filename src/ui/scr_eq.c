@@ -66,7 +66,8 @@ static void refresh_marks(void) {
 		eqcurve_spark_lit(s.spark[i], on);
 		/* TR: under the name of the equalizer setting that is chosen; %s is "Graphic" or "Parametric" */
 		if (active && shown) kit_label_set(s.now_kind, kind);
-		if (active) snprintf(t, sizeof t, tr("In use \xc2\xb7 %s"), kind);
+		/* TR: under an equalizer preset, the one chosen while the equalizer is on, or off; %s is "Graphic" or "Parametric" */
+		if (active) snprintf(t, sizeof t, on ? tr("In use \xc2\xb7 %s") : tr("Selected \xc2\xb7 %s"), kind);
 		kit_label_set(s.kind[i], active ? t : kind);
 		style_text(s.kind[i], NULL, on ? ROLE_ACCENT : ROLE_TEXT_DIM);
 	}

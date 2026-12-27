@@ -36,6 +36,8 @@ void lastfm_sign_out(void);
 void lastfm_set_auto(bool on);
 /* The plays that wait are discarded, not counted as not accepted. Nothing while a send runs: its answers settle them. */
 void lastfm_clear(void);
+/* The count of plays not accepted, and its reasons, start again from 0. */
+void lastfm_clear_rejected(void);
 void lastfm_state(ui_lastfm_t *out);
 
 #endif

@@ -156,6 +156,12 @@ msgstr[1] ""
 msgid "%d min"
 msgstr ""
 
+#, c-format
+msgid "%d play"
+msgid_plural "%d plays"
+msgstr[0] ""
+msgstr[1] ""
+
 #. TR: the Control Panel row's value is "<rows> · <tiles>", e.g. "2 rows · 6 tiles"
 #, c-format
 msgid "%d row"
@@ -1167,6 +1173,10 @@ msgid ""
 "and recaps will update. This cannot be undone."
 msgstr ""
 
+#. TR: a button: sets the number of plays Last.fm did not accept back to none
+msgid "Clear not accepted count"
+msgstr ""
+
 msgid "Clear queue"
 msgstr ""
 
@@ -2000,6 +2010,7 @@ msgstr ""
 msgid "In audiobooks and podcasts"
 msgstr ""
 
+#. TR: under an equalizer preset, the one chosen while the equalizer is on, or off; %s is "Graphic" or "Parametric"
 #, c-format
 msgid "In use · %s"
 msgstr ""
@@ -3408,6 +3419,10 @@ msgstr ""
 #. TR: %zu is how many songs the list has: "See all 100 ›".
 #, c-format
 msgid "See all %zu ›"
+msgstr ""
+
+#, c-format
+msgid "Selected · %s"
 msgstr ""
 
 msgid "Send automatically"

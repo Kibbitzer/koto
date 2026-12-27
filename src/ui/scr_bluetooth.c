@@ -22,7 +22,7 @@
 #define GROUP_GAP 16   /* from a group's card to the next one */
 #define CARD_W 448     /* kit_card_group's width */
 #define VALUE_GAP 10   /* between a row's name and its value, icon or switch */
-#define VALUE_MAX 180  /* the most a row's value takes ("Not connected", "Connecting…") */
+#define VALUE_MAX 180  /* the most a row's value takes ("Connected", "Connecting…") */
 #define SWITCH_W 64    /* kit_switch's width */
 #define DEVICES_MAX 32 /* read from bt_devices */
 #define MINE_MAX 8     /* rows of MY DEVICES */
@@ -213,7 +213,7 @@ static void refresh_page(void) {
 		bool connecting = same(d->addr, s.st.pending);
 		dev_row_t *r = &s.mine[k++];
 		r->linked = connecting || d->connected;
-		bind_row(r, d, connecting ? tr("Connecting\xe2\x80\xa6") : d->connected ? tr("Connected") : tr("Not connected"), NULL,
+		bind_row(r, d, connecting ? tr("Connecting\xe2\x80\xa6") : d->connected ? tr("Connected") : NULL, NULL,
 			i == last || k == MINE_MAX);
 	}
 	for (size_t i = k; i < MINE_MAX; i++) lv_obj_add_flag(s.mine[i].obj, LV_OBJ_FLAG_HIDDEN);

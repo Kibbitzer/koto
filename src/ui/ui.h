@@ -585,6 +585,7 @@ typedef struct {
 	void (*lastfm_sign_out)(void);
 	void (*lastfm_set_auto)(bool on);
 	void (*lastfm_clear)(void);
+	void (*lastfm_clear_rejected)(void); /* the count of plays not accepted back to 0 */
 
 	/* The USB DAC mode (step 5d). dac_start starts it on its own thread (the page follows
 	 * ui_dac_changed); dac_stop tears it down and returns when that is done. dac_set_charge saves

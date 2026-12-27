@@ -406,6 +406,14 @@ void lastfm_send_now(void) {
 	maybe_send(false);
 }
 
+static void zero_rejected(void) {
+	prefs_set("lastfm.rejected", "0");
+	prefs_set("lastfm.queue_full", "0");
+	prefs_set("lastfm.metadata", "0");
+	prefs_set("lastfm.future", "0");
+	prefs_set("lastfm.too_old", "0");
+}
+
 void lastfm_sign_out(void) {
 	if (!lf.ud) return;
 	cancel_jobs();
@@ -413,11 +421,7 @@ void lastfm_sign_out(void) {
 	prefs_set("lastfm.user", "");
 	prefs_set("lastfm.session", "");
 	prefs_set("lastfm.stale", "0");
-	prefs_set("lastfm.rejected", "0");
-	prefs_set("lastfm.queue_full", "0");
-	prefs_set("lastfm.metadata", "0");
-	prefs_set("lastfm.future", "0");
-	prefs_set("lastfm.too_old", "0");
+	zero_rejected();
 	prefs_set("lastfm.last_sent", "0");
 	lf.problem[0] = lf.signin_msg[0] = '\0';
 	ui_lastfm_changed();
@@ -434,6 +438,12 @@ void lastfm_clear(void) {
 	if (!lf.ud || lf.send) return;
 	if (userdata_scrobbles_clear(lf.ud)) printf("lastfm: the plays discarded\n");
 	else printf("lastfm: cannot discard the plays\n");
+	ui_lastfm_changed();
+}
+
+void lastfm_clear_rejected(void) {
+	if (!lf.ud) return;
+	zero_rejected();
 	ui_lastfm_changed();
 }
 

@@ -12,7 +12,8 @@ void playlists_create(void);
 /* The sheet a hold on the playlist opens: Play next, Add to queue, Rename and Delete. changed (may be NULL) is called
  * after a Delete, with the sheet closed; a Rename is a page of its own (plname_open_rename). */
 void playlists_sheet(const lib_playlist_t *p, void (*changed)(void));
-/* A playlist's folder relative to the card's root ("" at the root), its row's second line. */
+/* A playlist's folder relative to the card's root, its row's second line; "" at the root and in Playlists, where koto
+ * keeps its own: there it would say nothing. */
 void playlists_folder(const char *path, char *out, size_t cap);
 /* The mosaic m shows p's covers and chip, the icon in its place, hides; with no cover that has a picture, the other way
  * round (p NULL: neither shows). */

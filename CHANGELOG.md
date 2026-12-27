@@ -45,6 +45,8 @@
 
 ### Fixes
 - Sliding the Night mode warmth no longer crashes koto.
+- The round pictures under **Fans also like** on an artist's page no longer have a faint box
+  around them when the background covers the whole page.
 - Playing a track with a very long title over Bluetooth could crash koto.
 - The Bluetooth page says **Turning on…** after the R1 wakes from sleep, instead of showing no
   devices until Bluetooth is back.

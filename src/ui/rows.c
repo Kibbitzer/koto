@@ -341,6 +341,18 @@ static uint16_t rgb565(uint32_t rgb) {
 	return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
 }
 
+/* A circle over a backdrop is round as it draws, not in its pixels: around it is too much of the backdrop to pass for
+ * one colour. */
+static bool art_clipped(const art_t *a) {
+	return a->circle && a->bg_rgb;
+}
+
+/* The image's own radius (a solid one's is art_show_solid's). */
+static void art_clip(lv_obj_t *img, const art_t *a) {
+	int32_t r = art_clipped(a) ? LV_RADIUS_CIRCLE : 0;
+	if (!a->solid && lv_obj_get_style_radius(img, 0) != r) lv_obj_set_style_radius(img, r, 0);
+}
+
 /* Rounds the masked corners of what px holds against the background's colour now; an unmasked
  * corner keeps its pixels as they were. */
 static void art_round(art_t *a) {
@@ -348,7 +360,8 @@ static void art_round(art_t *a) {
 	uint16_t v = a->bg_rgb ? rgb565(a->bg_rgb) : nighttint_px(bg); /* a backdrop's colour is tinted already */
 	int size = (int)a->dsc.header.w, r = radius_of(size);
 	if (a->circle) {
-		pxscale_round_565(a->px, size, size / 2, v, v);
+		if (!art_clipped(a)) pxscale_round_565(a->px, size, size / 2, v, v);
+		art_clip(a->img, a);
 		a->raw_r = 0;
 		a->baked = bg;
 		a->warmth = nighttint_warmth();
@@ -475,7 +488,7 @@ static void art_show_image(lv_obj_t *img, art_t *a) {
 	if (a->solid) {
 		a->solid = false;
 		lv_obj_set_style_bg_opa(img, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_radius(img, 0, 0);
+		art_clip(img, a);
 		if (a->px) lv_image_set_src(img, &a->dsc);
 	}
 }
@@ -544,6 +557,7 @@ void rows_art_circle(lv_obj_t *art, bool circle) {
 	d->cover[0] = '\0';
 	d->baked = NO_RGB;
 	if (d->solid) lv_obj_set_style_radius(art, circle ? LV_RADIUS_CIRCLE : radius_of(d->dsc.header.w), 0);
+	else art_clip(art, d);
 }
 
 void rows_art_set_bg(lv_obj_t *art, role_t bg) {

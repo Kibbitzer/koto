@@ -474,6 +474,25 @@ static void test_rows_art_skips_unchanged(void) {
 	rows_art_set_bg_rgb(art, 0);
 	rows_art_bind(art, &a);
 	CHECK(memcmp(px, shown, sizeof shown) == 0);
+	/* A circle: rounded into the page's one colour, but over a backdrop clipped as it draws, its pixels left whole; a
+	 * square again, with neither. */
+	static uint16_t disc[64 * 64];
+	rounded(disc, want, 64, 32, style_rgb(ROLE_BG));
+	rows_art_circle(art, true);
+	rows_art_bind(art, &a);
+	CHECK(memcmp(px, disc, sizeof disc) == 0 && lv_obj_get_style_radius(art, 0) == 0);
+	rows_art_set_bg_rgb(art, 0x203040);
+	rows_art_bind(art, &a);
+	CHECK(memcmp(px, want, sizeof want) == 0 && lv_obj_get_style_radius(art, 0) == LV_RADIUS_CIRCLE);
+	rows_art_set_bg_rgb(art, 0);
+	rows_art_bind(art, &a);
+	CHECK(memcmp(px, disc, sizeof disc) == 0 && lv_obj_get_style_radius(art, 0) == 0);
+	rows_art_set_bg_rgb(art, 0x203040);
+	rows_art_bind(art, &a);
+	rows_art_circle(art, false);
+	rows_art_set_bg_rgb(art, 0);
+	rows_art_bind(art, &a);
+	CHECK(memcmp(px, shown, sizeof shown) == 0 && lv_obj_get_style_radius(art, 0) == 0);
 	/* Over a backdrop that varies (a gradient, a blur): each corner rounded into the frame's own pixels behind it, not
 	 * one colour; the middle untouched. The art at (10, 10) of a 100 x 100 frame of four colours, a corner in each. */
 	static uint16_t frame[100 * 100];

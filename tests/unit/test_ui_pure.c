@@ -427,6 +427,33 @@ static void test_eq_fmt_short(void) {
 	CHECK(strcmp(b, "12.345 kHz") == 0);
 }
 
+static void test_fmt_book_title(void) {
+	static const struct {
+		const char *in, *out; /* out NULL: returned as is */
+	} t[] = {
+		{"American Gods (Unabridged)", "American Gods"},
+		{"The Last Light: The Wandering Inn, Book 5 (unabridged) ", "The Last Light: The Wandering Inn, Book 5"},
+		{"Dune [UNABRIDGED]", "Dune"},
+		{"Dune(Unabridged)", "Dune"},
+		{"Dune (Abridged)", NULL},
+		{"Dune (Unabridged]", NULL},
+		{"(Unabridged) Dune", NULL},
+		{"Dune Unabridged", NULL},
+		{"(Unabridged)", NULL},
+		{" (Unabridged)", NULL},
+		{"", NULL},
+		{"The Sandman", NULL},
+	};
+	char buf[128];
+	CHECK(fmt_book_title(NULL, buf, sizeof buf) == NULL);
+	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+		const char *r = fmt_book_title(t[i].in, buf, sizeof buf);
+		CHECK(t[i].out ? strcmp(r, t[i].out) == 0 : r == t[i].in);
+	}
+	char small[5];
+	CHECK(strcmp(fmt_book_title("American Gods (Unabridged)", small, sizeof small), "Amer") == 0);
+}
+
 static void test_fmt_shown_name(void) {
 	char buf[64], want[64], pseudo[64];
 	static const char *const fixed[] = {UNKNOWN_ARTIST, VARIOUS_ARTISTS, VARIOUS_AUTHORS};
@@ -2298,5 +2325,6 @@ void run_ui_pure_tests(void) {
 	RUN(test_eqtape_off_step);
 	RUN(test_eqtape_hold);
 	RUN(test_eq_fmt_short);
+	RUN(test_fmt_book_title);
 	RUN(test_fmt_shown_name);
 }

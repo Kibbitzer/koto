@@ -33,6 +33,7 @@
 #define BAR_H 4         /* an episode begun: how far, under its line */
 #define BAR_GAP 2
 #define STATUS_PAD 20   /* above and below the status line, for the finger */
+#define ROW_H 124       /* an episode: a title of up to two lines, its line, and the bar once begun */
 #define ROWS_MAX 24     /* the vlist's pool, at most (ceil(view / row) + 2) */
 
 /* An episode as its row shows it. */
@@ -213,7 +214,7 @@ static void time_left(char *out, size_t cap, const ep_t *e) {
 	fmt_left(out, cap, e->duration_ms > e->pos_ms ? e->duration_ms - e->pos_ms : 0);
 }
 
-/* The title and its line ("12 Oct · 54 min", or "12 Oct · 23 min left" over a bar once begun), then the state at the
+/* The title, over two lines when it is long, and its line ("12 Oct · 54 min", or "12 Oct · 23 min left" over a bar once begun), then the state at the
  * right: the ring while it downloads, else bind_icon's. A preview's episode has no state. */
 static void bind_row(void *ud, lv_obj_t *row, size_t index) {
 	(void)ud;
@@ -249,13 +250,17 @@ static void bind_row(void *ud, lv_obj_t *row, size_t index) {
 	set_shown(bar, begun);
 	if (begun) rows_bar_set(bar, e->pos_ms, e->duration_ms);
 	int32_t body = lv_font_get_line_height(type_body), cap = lv_font_get_line_height(type_secondary);
-	int32_t y = (KIT_ROW_H - body - cap - (begun ? BAR_GAP + BAR_H : 0)) / 2;
-	set_y(title, y);
-	set_y(sub, y + body);
-	set_y(bar, y + body + cap + BAR_GAP);
 	int32_t rw = lv_obj_get_width(row); /* less than 480 beside the fast-scroll bar */
 	int32_t w = (rw > 0 ? rw : 480) - 2 * KIT_MARGIN - (s.show ? GAP + ICON_W : 0);
+	lv_point_t size;
+	lv_text_get_size(&size, e->title, type_body, 0, 0, w, LV_TEXT_FLAG_NONE);
+	int32_t title_h = size.y > body ? 2 * body : body;
+	int32_t y = (ROW_H - title_h - cap - (begun ? BAR_GAP + BAR_H : 0)) / 2;
+	set_y(title, y);
+	set_y(sub, y + title_h);
+	set_y(bar, y + title_h + cap + BAR_GAP);
 	set_width(title, w);
+	if (lv_obj_get_style_height(title, 0) != title_h) lv_obj_set_height(title, title_h);
 	set_width(sub, w);
 	set_width(bar, w);
 }
@@ -793,7 +798,7 @@ void show_page_create(void) {
 	};
 	s.header = nav_header(root, "", true);
 	lv_obj_t *body = rows_body(root);
-	s.list = vlist_create(body, KIT_ROW_H, PAGEHDR_H, make_row, bind_row, NULL);
+	s.list = vlist_create(body, ROW_H, PAGEHDR_H, make_row, bind_row, NULL);
 	vlist_set_fastscroll(s.list, on_label, NULL);
 	pagehdr_create(&s.hdr, s.header, s.list);
 	s.author = pagehdr_label(&s.hdr, type_secondary, ROLE_TEXT_DIM, 1);

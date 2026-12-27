@@ -1907,7 +1907,8 @@ static void bind(bool reread_heart) {
 	if (changed || np.dirty) {
 		lib_book_t bk; /* a book is titled by its own title, not its file's */
 		bool is_bk = np.book && lib && library_book_by_key(lib, np.book_key, &bk);
-		const char *title = is_bk ? bk.title : in_lib ? t.title : base_name(np.path);
+		char shown_title[sizeof bk.title];
+		const char *title = is_bk ? fmt_book_title(bk.title, shown_title, sizeof shown_title) : in_lib ? t.title : base_name(np.path);
 		if (strcmp(np.title_text, title) != 0) {
 			snprintf(np.title_text, sizeof np.title_text, "%s", title);
 			lv_label_set_text(np.title, title);

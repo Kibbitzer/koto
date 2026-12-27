@@ -7,6 +7,7 @@
 
 #include "src/app/podcasts.h"
 #include "src/core/lang.h"
+#include "src/ui/contcard.h"
 #include "src/ui/fmt.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
@@ -20,19 +21,6 @@
 #include "src/ui/ui.h"
 #include "src/ui/vlist.h"
 
-/* The Continue card, as the Audiobooks page's. */
-#define CARD_X 16
-#define CARD_W (480 - 2 * CARD_X)
-#define CARD_H 144
-#define CARD_COVER 112
-#define CARD_THUMB 160 /* the thumbnail the cover is scaled from, once, when bound */
-#define CARD_PLAY 64
-#define CARD_PAD 16
-#define CARD_TEXT_X (CARD_PAD + CARD_COVER + CARD_PAD)                        /* 144 */
-#define CARD_TEXT_W (CARD_W - CARD_PAD - CARD_PLAY - CARD_PAD - CARD_TEXT_X) /* 208 */
-#define CARD_Y (KIT_LARGE_TITLE_H + 16) /* in the list's header, under the large title */
-#define CARD_BAR_H 5 /* rows.c's progress bar */
-#define CARD_BAR_GAP 8 /* between a text line and the bar */
 #define BAND_H 48 /* the "Shows" label's band under the card */
 #define NONE_H 96 /* the note's band (two lines) under the large title, when there are no shows */
 #define STATUS_W (480 - 4 * KIT_BAR_TARGET) /* "Checking 3 of 12…" between the back target and the two icons */
@@ -49,10 +37,11 @@ static struct {
 	vlist_t *list;
 	show_t *shows;
 	size_t n;
-	lv_obj_t *card, *art, *title, *show_name, *bar, *left, *play_label;
+	contcard_t card;
+	int32_t card_h; /* the card's height in the list's header; 0: it does not show */
 	int64_t episode; /* the card's */
 	char cover[17];  /* the card's show's */
-	bool card_shown, empty;
+	bool empty;
 	/* as the page was last read: a download's progress changes none of them, so the page is not read again */
 	pod_busy_t busy;
 	int busy_i, busy_n;
@@ -147,16 +136,13 @@ static bool card_is_current(void) {
 }
 
 static void refresh_play_button(void) {
-	bool playing = card_is_current() && ui_is_playing();
-	lv_label_set_text(s.play_label, playing ? ICON_PAUSE : ICON_PLAY);
-	/* The triangle's visual weight sits left of its bounding-box centre. */
-	lv_obj_align(s.play_label, LV_ALIGN_CENTER, playing ? 0 : 1, 0);
+	contcard_set_playing(&s.card, card_is_current() && ui_is_playing());
 }
 
 static void on_card(lv_event_t *e) {
 	(void)e;
 	const ui_actions_t *a = ui_actions();
-	if (!a || !s.card_shown) return;
+	if (!a || !s.card_h) return;
 	if (card_is_current()) {
 		if (a->playpause) a->playpause();
 	} else if (a->play_episode) {
@@ -166,79 +152,29 @@ static void on_card(lv_event_t *e) {
 
 static void on_card_hold(lv_event_t *e) {
 	(void)e;
-	if (s.card_shown) podhold_episode(s.episode, NULL);
+	if (s.card_h) podhold_episode(s.episode, NULL);
 }
 
 static void bind_card_art(void) {
 	lib_album_t a;
 	memset(&a, 0, sizeof a);
 	snprintf(a.cover, sizeof a.cover, "%s", s.cover);
-	rows_art_bind(s.art, &a);
-}
-
-static void make_card(lv_obj_t *root) {
-	lv_obj_t *c = lv_obj_create(root);
-	lv_obj_remove_style_all(c);
-	lv_obj_set_size(c, CARD_W, CARD_H);
-	lv_obj_set_style_radius(c, KIT_R_CARD, 0);
-	style_pressable(c, ROLE_SURFACE, ROLE_PRESSED);
-	lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
-	lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
-	lv_obj_add_event_cb(c, on_card, LV_EVENT_SHORT_CLICKED, NULL); /* not after a hold */
-	lv_obj_add_event_cb(c, on_card_hold, LV_EVENT_LONG_PRESSED, NULL);
-	s.card = c;
-
-	s.art = rows_art_create(c, CARD_THUMB);
-	rows_art_set_bg(s.art, ROLE_SURFACE);
-	rows_art_set_shown(s.art, CARD_COVER);
-	lv_obj_set_pos(s.art, CARD_PAD, CARD_PAD);
-
-	/* CONTINUE, the episode, its show, the bar and the time left, centred together beside the cover. */
-	int x = CARD_TEXT_X, w = CARD_TEXT_W;
-	int cap = lv_font_get_line_height(type_caption), head = lv_font_get_line_height(type_headline);
-	int line = lv_font_get_line_height(type_secondary);
-	int y = (CARD_H - cap - head - line - CARD_BAR_GAP - CARD_BAR_H - CARD_BAR_GAP - cap) / 2;
-	lv_obj_t *cont = kit_section_label(c, tr("Continue"), x, y);
-	style_apply(cont, PROP_TEXT, ROLE_ACCENT, 0);
-	y += cap;
-	s.title = kit_label(c, type_headline, ROLE_TEXT, w);
-	lv_obj_set_pos(s.title, x, y);
-	y += head;
-	s.show_name = kit_label(c, type_secondary, ROLE_TEXT_DIM, w);
-	lv_obj_set_pos(s.show_name, x, y);
-	y += line + CARD_BAR_GAP;
-	s.bar = rows_bar_create(c, x, y, w);
-	y += CARD_BAR_H + CARD_BAR_GAP;
-	s.left = kit_label(c, type_caption, ROLE_TEXT_DIM, w);
-	lv_obj_set_pos(s.left, x, y);
-
-	lv_obj_t *p = lv_obj_create(c);
-	lv_obj_remove_style_all(p);
-	lv_obj_set_size(p, CARD_PLAY, CARD_PLAY);
-	lv_obj_set_pos(p, CARD_W - CARD_PAD - CARD_PLAY, (CARD_H - CARD_PLAY) / 2);
-	lv_obj_set_style_radius(p, LV_RADIUS_CIRCLE, 0);
-	style_pressable(p, ROLE_CTL_FILL, ROLE_CTL_PRESSED);
-	lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
-	lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_add_event_cb(p, on_card, LV_EVENT_SHORT_CLICKED, NULL);
-	lv_obj_add_event_cb(p, on_card_hold, LV_EVENT_LONG_PRESSED, NULL);
-	s.play_label = kit_icon(p, &icons_f36, ICON_PLAY, ROLE_ON_CTL);
-	refresh_play_button();
+	rows_art_bind(s.card.art, &a);
 }
 
 /* ---- the page ----------------------------------------------------------------------------------------------- */
 
-/* The list with its scrolling header: the large title and then, while the Continue card shows, room for the card
+/* The list with its scrolling header: the large title and then, while the Continue card shows (card: its height, else 0), room for the card
  * and the "Shows" label under it, or, with no shows, the note. The title, the card and the shows scroll together;
  * the bar's title follows the scroll. */
-static void make_list(bool card, bool empty) {
-	int32_t header_h = KIT_LARGE_TITLE_H + (card ? CARD_Y - KIT_LARGE_TITLE_H + CARD_H + BAND_H : 0) + (empty ? NONE_H : 0);
+static void make_list(int32_t card, bool empty) {
+	int32_t header_h = KIT_LARGE_TITLE_H + (card ? CONTCARD_Y - KIT_LARGE_TITLE_H + card + BAND_H : 0) + (empty ? NONE_H : 0);
 	s.list = vlist_create(s.body, KIT_ROW_H, header_h, make_row, bind_row, NULL);
 	vlist_set_fastscroll(s.list, NULL, NULL);
 	lv_obj_t *header = vlist_header(s.list);
 	kit_large_title(header, tr("Podcasts"), 0);
 	if (card) {
-		int32_t y = CARD_Y + CARD_H + BAND_H - lv_font_get_line_height(type_caption) - 8;
+		int32_t y = CONTCARD_Y + card + BAND_H - lv_font_get_line_height(type_caption) - 8;
 		kit_section_label(header, tr("Shows"), KIT_MARGIN, y);
 	}
 	if (empty) {
@@ -250,21 +186,21 @@ static void make_list(bool card, bool empty) {
 		lv_obj_set_pos(none, KIT_MARGIN, KIT_LARGE_TITLE_H + 16);
 	}
 	if (card) {
-		lv_obj_set_parent(s.card, header);
-		lv_obj_set_pos(s.card, CARD_X, CARD_Y);
+		lv_obj_set_parent(s.card.card, header);
+		lv_obj_set_pos(s.card.card, CONTCARD_X, CONTCARD_Y);
 	}
 	nav_header_track(s.header, vlist_scroller(s.list));
 }
 
-/* The list is made again only when its header changes (the card appears or goes, or the shows do). */
-static void layout(bool card, bool empty) {
-	if (s.list && card == s.card_shown && empty == s.empty) return;
+/* The list is made again only when its header changes (the card appears, goes or changes height, or the shows come or go). */
+static void layout(int32_t card, bool empty) {
+	if (s.list && card == s.card_h && empty == s.empty) return;
 	int32_t y = s.list ? vlist_scroll_y(s.list) : 0;
 	/* The card lives in the list's header: out to the page root before that goes. */
-	lv_obj_set_parent(s.card, s.scr.root);
-	lv_obj_add_flag(s.card, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_set_parent(s.card.card, s.scr.root);
+	lv_obj_add_flag(s.card.card, LV_OBJ_FLAG_HIDDEN);
 	if (s.list) vlist_destroy(s.list);
-	s.card_shown = card;
+	s.card_h = card;
 	s.empty = empty;
 	make_list(card, empty);
 	vlist_scroll_to(s.list, y);
@@ -275,22 +211,20 @@ static void refresh_card(void) {
 	ud_episode_t e;
 	ud_show_t sh;
 	bool show = ud && userdata_episode_continue(ud, &e) && userdata_show_get(ud, e.show, &sh);
-	layout(show, s.n == 0);
 	if (!show) {
-		lv_obj_add_flag(s.card, LV_OBJ_FLAG_HIDDEN);
+		layout(0, s.n == 0);
+		lv_obj_add_flag(s.card.card, LV_OBJ_FLAG_HIDDEN);
 		return;
 	}
 	s.episode = e.id;
 	char left[192] = "";
 	if (e.duration_ms > e.pos_ms) fmt_left(left, sizeof left, e.duration_ms - e.pos_ms);
-	lv_label_set_text(s.title, e.title);
-	lv_label_set_text(s.show_name, sh.title);
-	lv_label_set_text(s.left, left);
-	rows_bar_set(s.bar, e.pos_ms, e.duration_ms);
+	contcard_set(&s.card, e.title, sh.title, left, e.pos_ms, e.duration_ms);
+	layout(s.card.h, s.n == 0);
 	snprintf(s.cover, sizeof s.cover, "%s", sh.cover_key);
 	bind_card_art();
 	refresh_play_button();
-	lv_obj_remove_flag(s.card, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_remove_flag(s.card.card, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* "Checking 3 of 12…" or "Importing 3 of 14…" in the bar while one runs, in place of the title and the back
@@ -362,12 +296,12 @@ static int32_t scroll_y(void) {
 }
 
 static void now_playing_changed(void) {
-	if (visible() && s.card_shown) refresh_play_button();
+	if (visible() && s.card_h) refresh_play_button();
 }
 
 static void art_ready(void) {
 	vlist_rebind(s.list);
-	if (s.card_shown) bind_card_art();
+	if (s.card_h) bind_card_art();
 }
 
 /* A place was saved, or an episode marked: the card, and the shows' lines. */
@@ -376,7 +310,7 @@ static void book_saved(void) {
 }
 
 static void appearance_changed(void) {
-	if (s.card_shown) bind_card_art(); /* its corners were blended into the old card colour */
+	if (s.card_h) bind_card_art(); /* its corners were blended into the old card colour */
 }
 
 void podcasts_create(void) {
@@ -400,8 +334,8 @@ void podcasts_create(void) {
 	lv_obj_align(s.status, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_add_flag(s.status, LV_OBJ_FLAG_HIDDEN);
 	s.body = rows_body(root);
-	make_card(root);
-	layout(false, false);
+	contcard_create(&s.card, root, on_card, on_card_hold);
+	layout(0, false);
 	pod_listen(pod_changed);
 	style_listen(appearance_changed);
 	nav_register(SCR_PODCASTS, &s.scr);

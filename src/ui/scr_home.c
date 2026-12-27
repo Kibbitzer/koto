@@ -6,6 +6,7 @@
 #include "src/core/lang.h"
 #include "src/ui/bookload.h"
 #include "src/ui/bookprog.h"
+#include "src/ui/fmt.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/hub.h"
 #include "src/ui/kit.h"
@@ -73,14 +74,14 @@ static void set_line(int i, const char *line) {
 
 /* Audiobooks: the book played last and what is left of it, else how many books there are. */
 static void refresh_books(library_t *lib) {
-	char line[LINE_CAP], key[512], left[64];
+	char line[LINE_CAP], key[512], left[64], title[128];
 	lib_book_t book;
 	userdata_book_t saved;
 	if (bookload_latest(lib, key, sizeof key, &saved, &book)) {
 		uint64_t done, total;
 		bookload_progress(lib, &book, &saved, &done, &total);
 		bookprog_left_short(left, sizeof left, done, total, saved.finished);
-		hub_books_line(line, sizeof line, book.title, left, 0);
+		hub_books_line(line, sizeof line, fmt_book_title(book.title, title, sizeof title), left, 0);
 	} else {
 		hub_books_line(line, sizeof line, NULL, NULL, library_book_count(lib));
 	}

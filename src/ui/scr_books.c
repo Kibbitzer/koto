@@ -10,6 +10,7 @@
 #include "src/ui/bookhold.h"
 #include "src/ui/bookload.h"
 #include "src/ui/bookprog.h"
+#include "src/ui/contcard.h"
 #include "src/ui/fmt.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
@@ -22,20 +23,8 @@
 #include "src/ui/ui.h"
 #include "src/ui/vlist.h"
 
-#define CARD_X 16
-#define CARD_W (480 - 2 * CARD_X)
-#define CARD_H 144
-#define CARD_COVER 112
-#define CARD_THUMB 160 /* the thumbnail the cover is scaled from, once, when bound */
-#define CARD_PLAY 64
-#define CARD_PAD 16
-#define CARD_TEXT_X (CARD_PAD + CARD_COVER + CARD_PAD)                        /* 144 */
-#define CARD_TEXT_W (CARD_W - CARD_PAD - CARD_PLAY - CARD_PAD - CARD_TEXT_X) /* 208 */
-#define CARD_Y (KIT_LARGE_TITLE_H + 16) /* in the list's header, under the large title */
 #define BAND_H 48 /* the "All books" label's band under the card */
 #define NONE_H 72 /* the note's band under the large title, when there are no books */
-#define CARD_BAR_H 5 /* rows.c's progress bar */
-#define CARD_BAR_GAP 8 /* between a text line and the bar */
 #define FINISHED_H KIT_ROW_TEXT_H /* the "Finished" row after the books */
 #define SEG_H SEGTABS_H /* the Books / Authors / Series tabs */
 #define SEG_GAP 16 /* above the tabs */
@@ -61,9 +50,10 @@ static struct {
 	lv_obj_t *header, *toggle, *toggle_label;
 	rowcache_t *cache, *acache, *scache;
 	int tab;
-	lv_obj_t *card, *art, *title, *chapter, *bar, *left, *play_label;
+	contcard_t card;
+	int32_t card_h; /* the card's height in the lists' headers; 0: it does not show */
 	lib_book_t book;
-	bool grid_shown, card_shown, empty, authors_shown, series_shown;
+	bool grid_shown, empty, authors_shown, series_shown;
 	size_t count; /* the unfinished books listed */
 	size_t authors, series; /* the Authors and Series tabs' counts, as refresh_card read them */
 } s;
@@ -199,10 +189,7 @@ static bool card_is_current(void) {
 }
 
 static void refresh_play_button(void) {
-	bool playing = card_is_current() && ui_is_playing();
-	lv_label_set_text(s.play_label, playing ? ICON_PAUSE : ICON_PLAY);
-	/* The triangle's visual weight sits left of its bounding-box centre. */
-	lv_obj_align(s.play_label, LV_ALIGN_CENTER, playing ? 0 : 1, 0);
+	contcard_set_playing(&s.card, card_is_current() && ui_is_playing());
 }
 
 static void on_card(lv_event_t *e) {
@@ -218,14 +205,14 @@ static void on_card(lv_event_t *e) {
 
 static void on_card_hold(lv_event_t *e) {
 	(void)e;
-	if (s.card_shown) bookhold_open(&s.book);
+	if (s.card_h) bookhold_open(&s.book);
 }
 
 /* The card goes into the shown view's header, under the large title. */
 static void place_card(void) {
-	if (!s.card_shown) return;
-	lv_obj_set_parent(s.card, vlist_header(active()->list));
-	lv_obj_set_pos(s.card, CARD_X, CARD_Y);
+	if (!s.card_h) return;
+	lv_obj_set_parent(s.card.card, vlist_header(active()->list));
+	lv_obj_set_pos(s.card.card, CONTCARD_X, CONTCARD_Y);
 }
 
 static void on_finished(lv_event_t *e) {
@@ -372,7 +359,7 @@ static void make_tabs(lv_obj_t *header, int32_t y, int selected) {
 		bar_tabs[n] = TAB_SERIES;
 		names[n++] = tr("Series");
 	}
-	segtabs_select(segtabs_create(header, CARD_X, y, CARD_W, names, n, on_tab), sel);
+	segtabs_select(segtabs_create(header, CONTCARD_X, y, CONTCARD_W, names, n, on_tab), sel);
 }
 
 enum { NAV_NAME, NAV_CARET, NAV_COUNT }; /* a nav row's children */
@@ -418,14 +405,14 @@ static void on_grid_label(void *ud, size_t row, char *buf, size_t cap) {
 	fmt_place(buf, cap, row * 2 + 1, s.count);
 }
 
-/* A view's list with its scrolling header: the large title, the Continue card while it shows, then the tabs while
+/* A view's list with its scrolling header: the large title, the Continue card (card: its height, 0 none), then the tabs while
  * the library has authors or series (else the "All books" label under the card), or, with no books, the note. */
-static void make_view(view_t *v, int kind, bool card, bool empty, bool authors, bool series) {
+static void make_view(view_t *v, int kind, int32_t card, bool empty, bool authors, bool series) {
 	bool tabs = !empty && (authors || series);
-	int32_t below = card ? CARD_Y + CARD_H : KIT_LARGE_TITLE_H, header_h;
+	int32_t below = card ? CONTCARD_Y + card : KIT_LARGE_TITLE_H, header_h;
 	v->tabs_y = tabs ? below + SEG_GAP : 0;
 	if (tabs) header_h = v->tabs_y + SEG_H + SEG_BELOW;
-	else header_h = KIT_LARGE_TITLE_H + (card ? CARD_Y - KIT_LARGE_TITLE_H + CARD_H + BAND_H : 0) + (empty ? NONE_H : 0);
+	else header_h = below + (card ? BAND_H : 0) + (empty ? NONE_H : 0);
 	vlist_t *list;
 	if (kind == VIEW_GRID) list = vlist_create(v->body, ROWS_GRID_H, header_h, books_make_pair, books_bind_pair, s.cache);
 	else if (kind == VIEW_LIST) list = vlist_create(v->body, KIT_ROW_BOOK_H, header_h, books_make_row, books_bind_row, s.cache);
@@ -441,7 +428,7 @@ static void make_view(view_t *v, int kind, bool card, bool empty, bool authors, 
 	lv_obj_t *header = vlist_header(list);
 	kit_large_title(header, tr("Audiobooks"), 0);
 	if (tabs) make_tabs(header, v->tabs_y, kind == VIEW_AUTHORS ? TAB_AUTHORS : kind == VIEW_SERIES ? TAB_SERIES : TAB_BOOKS);
-	else if (card) kit_section_label(header, tr("All books"), KIT_MARGIN, CARD_Y + CARD_H + BAND_H - lv_font_get_line_height(type_caption) - 8);
+	else if (card) kit_section_label(header, tr("All books"), KIT_MARGIN, below + BAND_H - lv_font_get_line_height(type_caption) - 8);
 	if (empty) {
 		lv_obj_t *none = lv_label_create(header);
 		style_text(none, type_body, ROLE_TEXT_DIM);
@@ -450,7 +437,7 @@ static void make_view(view_t *v, int kind, bool card, bool empty, bool authors, 
 	}
 }
 
-static void make_list(view_t *v, bool grid, bool card, bool empty, bool authors, bool series) {
+static void make_list(view_t *v, bool grid, int32_t card, bool empty, bool authors, bool series) {
 	make_view(v, grid ? VIEW_GRID : VIEW_LIST, card, empty, authors, series);
 }
 
@@ -482,7 +469,7 @@ static void show_view(void) {
 	view_t *v = active();
 	if (!v->list) {
 		int kind = v == &s.grid ? VIEW_GRID : v == &s.list ? VIEW_LIST : v == &s.auth ? VIEW_AUTHORS : VIEW_SERIES;
-		make_view(v, kind, s.card_shown, s.empty, s.authors_shown, s.series_shown);
+		make_view(v, kind, s.card_h, s.empty, s.authors_shown, s.series_shown);
 	}
 	view_t *all[4] = {&s.grid, &s.list, &s.auth, &s.ser};
 	for (int i = 0; i < 4; i++) {
@@ -497,13 +484,13 @@ static void show_view(void) {
 	lv_label_set_text(s.toggle_label, s.grid_shown ? ICON_LIST : ICON_SQUARES_FOUR); /* the view it switches to */
 }
 
-/* Rebuild the lists only when their header changes (the card appears or goes, the books do, or the Authors or Series tab). */
-static void layout(bool card, bool empty, bool authors, bool series) {
-	if (card == s.card_shown && empty == s.empty && authors == s.authors_shown && series == s.series_shown) return;
+/* Rebuild the lists only when their header changes (the card appears, goes or changes height, the books come or go, or the Authors or Series tab). */
+static void layout(int32_t card, bool empty, bool authors, bool series) {
+	if (card == s.card_h && empty == s.empty && authors == s.authors_shown && series == s.series_shown) return;
 	int32_t y = active()->list ? vlist_scroll_y(active()->list) : 0;
 	/* The card lives in a list's header: out to the page root before that goes. */
-	lv_obj_set_parent(s.card, lv_obj_get_parent(s.grid.body));
-	lv_obj_add_flag(s.card, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_set_parent(s.card.card, lv_obj_get_parent(s.grid.body));
+	lv_obj_add_flag(s.card.card, LV_OBJ_FLAG_HIDDEN);
 	/* The Finished rows go with their lists; a row resized while its list goes must not reach them. */
 	s.grid.finished = s.list.finished = NULL;
 	vlist_destroy(s.grid.list); /* made again by show_view when shown */
@@ -511,7 +498,7 @@ static void layout(bool card, bool empty, bool authors, bool series) {
 	vlist_destroy(s.auth.list);
 	vlist_destroy(s.ser.list);
 	s.grid.list = s.list.list = s.auth.list = s.ser.list = NULL;
-	s.card_shown = card;
+	s.card_h = card;
 	s.empty = empty;
 	s.authors_shown = authors;
 	s.series_shown = series;
@@ -549,23 +536,20 @@ static void refresh_card(void) {
 	s.series = lib ? library_book_series_count(lib) : 0;
 	bool empty = !lib || library_book_count(lib) == 0;
 	if (empty || (s.tab == TAB_AUTHORS && !s.authors) || (s.tab == TAB_SERIES && !s.series)) s.tab = TAB_BOOKS; /* its tab went */
-	layout(show, !lib || library_book_count(lib) == 0, s.authors > 0, s.series > 0);
 	if (show) {
 		uint64_t done, total;
-		char left[64], chapter[160];
+		char left[64], chapter[160], title[sizeof s.book.title];
 		bookload_progress(lib, &s.book, &saved, &done, &total);
 		bookprog_time(left, sizeof left, done, total, &saved);
 		chapter_line(&saved, chapter, sizeof chapter);
-		kit_label_set(s.title, s.book.title);
-		kit_label_set(s.chapter, chapter);
-		kit_label_set(s.left, left);
-		rows_bar_set(s.bar, done, total);
-		rows_art_bind_book(s.art, &s.book);
-		refresh_play_button();
-		lv_obj_remove_flag(s.card, LV_OBJ_FLAG_HIDDEN);
-	} else {
-		lv_obj_add_flag(s.card, LV_OBJ_FLAG_HIDDEN);
+		contcard_set(&s.card, fmt_book_title(s.book.title, title, sizeof title), chapter, left, done, total);
 	}
+	layout(show ? s.card.h : 0, empty, s.authors > 0, s.series > 0);
+	if (show) {
+		rows_art_bind_book(s.card.art, &s.book);
+		refresh_play_button();
+	}
+	lv_obj_set_flag(s.card.card, LV_OBJ_FLAG_HIDDEN, !show);
 }
 
 static void refresh(void) {
@@ -609,7 +593,7 @@ static void book_saved(void) {
 
 static void art_ready(void) {
 	vlist_rebind(active()->list);
-	if (s.card_shown) rows_art_bind_book(s.art, &s.book);
+	if (s.card_h) rows_art_bind_book(s.card.art, &s.book);
 }
 
 static void now_playing_changed(void) {
@@ -619,59 +603,7 @@ static void now_playing_changed(void) {
 /* An appearance switch changes what the card is drawn on: its art's corners are rounded against the
  * new colour (the lists' rows are bound again by rows.c). */
 static void appearance_changed(void) {
-	if (s.card_shown) rows_art_bind_book(s.art, &s.book);
-}
-
-static void make_card(lv_obj_t *root) {
-	lv_obj_t *c = lv_obj_create(root);
-	lv_obj_remove_style_all(c);
-	lv_obj_set_size(c, CARD_W, CARD_H);
-	lv_obj_set_style_radius(c, KIT_R_CARD, 0);
-	style_pressable(c, ROLE_SURFACE, ROLE_PRESSED);
-	lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
-	lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
-	lv_obj_add_event_cb(c, on_card, LV_EVENT_SHORT_CLICKED, NULL); /* not after a hold */
-	lv_obj_add_event_cb(c, on_card_hold, LV_EVENT_LONG_PRESSED, NULL);
-	s.card = c;
-
-	/* The 160 px thumbnail, scaled once to CARD_COVER when bound and rounded against the card. */
-	s.art = rows_art_create(c, CARD_THUMB);
-	rows_art_set_bg(s.art, ROLE_SURFACE);
-	rows_art_set_shown(s.art, CARD_COVER);
-	lv_obj_set_pos(s.art, CARD_PAD, CARD_PAD);
-
-	/* CONTINUE, the title, the chapter, the bar and the time left, centred together beside the cover. */
-	int x = CARD_TEXT_X, w = CARD_TEXT_W;
-	int cap = lv_font_get_line_height(type_caption), head = lv_font_get_line_height(type_headline);
-	int line = lv_font_get_line_height(type_secondary);
-	int y = (CARD_H - cap - head - line - CARD_BAR_GAP - CARD_BAR_H - CARD_BAR_GAP - cap) / 2;
-	lv_obj_t *cont = kit_section_label(c, tr("Continue"), x, y);
-	style_apply(cont, PROP_TEXT, ROLE_ACCENT, 0);
-	y += cap;
-	s.title = kit_label(c, type_headline, ROLE_TEXT, w);
-	lv_obj_set_pos(s.title, x, y);
-	y += head;
-	s.chapter = kit_label(c, type_secondary, ROLE_TEXT_DIM, w);
-	lv_obj_set_pos(s.chapter, x, y);
-	y += line + CARD_BAR_GAP;
-	s.bar = rows_bar_create(c, x, y, w);
-	y += CARD_BAR_H + CARD_BAR_GAP;
-	s.left = kit_label(c, type_caption, ROLE_TEXT_DIM, w);
-	lv_obj_set_pos(s.left, x, y);
-
-	lv_obj_t *p = lv_obj_create(c);
-	lv_obj_remove_style_all(p);
-	lv_obj_set_size(p, CARD_PLAY, CARD_PLAY);
-	lv_obj_set_pos(p, CARD_W - CARD_PAD - CARD_PLAY, (CARD_H - CARD_PLAY) / 2);
-	lv_obj_set_style_radius(p, LV_RADIUS_CIRCLE, 0);
-	style_pressable(p, ROLE_CTL_FILL, ROLE_CTL_PRESSED);
-	lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
-	lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_add_event_cb(p, on_card, LV_EVENT_SHORT_CLICKED, NULL);
-	lv_obj_add_event_cb(p, on_card_hold, LV_EVENT_LONG_PRESSED, NULL);
-	s.play_label = kit_icon(p, &icons_f36, ICON_PLAY, ROLE_ON_CTL);
-	refresh_play_button();
-	style_listen(appearance_changed);
+	if (s.card_h) rows_art_bind_book(s.card.art, &s.book);
 }
 
 void books_create(void) {
@@ -698,8 +630,9 @@ void books_create(void) {
 	s.list.body = rows_body(root);
 	s.auth.body = rows_body(root);
 	s.ser.body = rows_body(root);
-	make_list(&s.list, false, false, false, false, false);
-	make_card(root);
+	make_list(&s.list, false, 0, false, false, false);
+	contcard_create(&s.card, root, on_card, on_card_hold);
+	style_listen(appearance_changed);
 	show_view();
 	nav_register(SCR_BOOKS, &s.scr);
 }

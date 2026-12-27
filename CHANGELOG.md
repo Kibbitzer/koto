@@ -26,6 +26,10 @@
   seconds, under **Settings > Controls > Skip back** and **Skip forward**. Turn on **Next skips
   forward** below them and the Next button on the side, or on headphones, skips that far too,
   instead of to the next chapter or episode. Music still skips tracks.
+- Long titles have two lines on the Continue card in Audiobooks and Podcasts, and in a podcast's
+  list of episodes.
+- Book titles no longer end in "(Unabridged)", which left less room for the title itself. Hold a
+  book to see its full title.
 
 ### Library and files
 - The heart in Library, now left of History, opens **Favourites** straight away, with a switch

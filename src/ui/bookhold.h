@@ -1,5 +1,5 @@
 /* A book's hold sheet (spec 4a §3): a hold on a book's row or cell (Audiobooks, Finished) or on the
- * Continue card opens it, titled with the book's title. */
+ * Continue card opens it, titled with the book's title as tagged (pages leave out "(Unabridged)": fmt_book_title). */
 #ifndef R1_UI_BOOKHOLD_H
 #define R1_UI_BOOKHOLD_H
 

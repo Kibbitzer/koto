@@ -374,9 +374,9 @@ static void bind_meta(void) {
 	lib_book_t bk;
 	library_t *lib = ui_library();
 	bool is_bk = ls.book[0] && lib && library_book_by_key(lib, ls.book, &bk);
-	char shown[256];
+	char shown[256], title[sizeof bk.title];
 	const char *artist = is_bk ? fmt_shown_name(bk.author, shown, sizeof shown) : in_lib ? fmt_shown_name(t.artist, shown, sizeof shown) : "", *album = !is_bk && in_lib ? t.album : "";
-	snprintf(ls.title_text, sizeof ls.title_text, "%s", is_bk ? bk.title : in_lib ? t.title : base_name(ls.path));
+	snprintf(ls.title_text, sizeof ls.title_text, "%s", is_bk ? fmt_book_title(bk.title, title, sizeof title) : in_lib ? t.title : base_name(ls.path));
 	snprintf(ls.sub_text, sizeof ls.sub_text, "%s%s%s", artist, artist[0] && album[0] ? DOT : "", album);
 	snprintf(ls.key, sizeof ls.key, "%s", is_bk ? bk.cover : in_lib ? t.cover : "");
 	ls.dominant = in_lib ? t.color : 0; /* Now Playing's */

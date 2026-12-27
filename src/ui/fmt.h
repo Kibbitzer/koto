@@ -45,4 +45,8 @@ void fmt_date(char *out, size_t cap, int64_t when);
  * is returned as is (same pointer). NULL gives NULL. Storage, comparisons and Last.fm keep the English. */
 const char *fmt_shown_name(const char *stored, char *buf, size_t cap);
 
+/* A book's title as pages show it: without an "(Unabridged)" or "[Unabridged]" at its end (any case), which most have
+ * and which takes the room of the words that tell books apart; "(Abridged)" stays. In buf, or as is (same pointer). */
+const char *fmt_book_title(const char *stored, char *buf, size_t cap);
+
 #endif

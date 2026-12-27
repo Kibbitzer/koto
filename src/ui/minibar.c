@@ -605,7 +605,10 @@ static const char *book_title(library_t *lib, const char *key) {
 		lib_book_t *b = malloc(sizeof *b);
 		snprintf(mb.book_key, sizeof mb.book_key, "%s", key);
 		mb.book_title[0] = '\0';
-		if (b && lib && library_book_by_key(lib, key, b)) snprintf(mb.book_title, sizeof mb.book_title, "%s", b->title);
+		if (b && lib && library_book_by_key(lib, key, b)) {
+			char shown[sizeof b->title];
+			snprintf(mb.book_title, sizeof mb.book_title, "%s", fmt_book_title(b->title, shown, sizeof shown));
+		}
 		free(b);
 	}
 	return mb.book_title;

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include "src/core/lang.h"
@@ -192,4 +193,20 @@ const char *fmt_shown_name(const char *stored, char *buf, size_t cap) {
 		}
 	}
 	return stored;
+}
+
+const char *fmt_book_title(const char *stored, char *buf, size_t cap) {
+	static const char word[] = "unabridged";
+	if (!stored) return NULL;
+	size_t n = strlen(stored), tail = sizeof word - 1 + 2;
+	while (n && stored[n - 1] == ' ') n--;
+	if (n <= tail) return stored;
+	const char *t = stored + n - tail;
+	bool round = t[0] == '(' && t[tail - 1] == ')', square = t[0] == '[' && t[tail - 1] == ']';
+	if ((!round && !square) || strncasecmp(t + 1, word, sizeof word - 1) != 0) return stored;
+	n -= tail;
+	while (n && stored[n - 1] == ' ') n--;
+	if (!n) return stored;
+	snprintf(buf, cap, "%.*s", (int)n, stored);
+	return buf;
 }

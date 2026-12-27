@@ -680,7 +680,7 @@ static void book_shown(void) {
 	const char *author = fmt_shown_name(b.author, shown, sizeof shown);
 	if (b.author[0] && left[0]) snprintf(line, sizeof line, "%s \xc2\xb7 %s", author, left);
 	else snprintf(line, sizeof line, "%s", b.author[0] ? author : left);
-	kit_label_set(w.book.title, b.title);
+	kit_label_set(w.book.title, fmt_book_title(b.title, shown, sizeof shown));
 	kit_label_set(w.book.line, line);
 	int32_t tw = RW - TEXT_X - IN;
 	int32_t fw = total ? (int32_t)(done * (uint64_t)tw / total) : 0;

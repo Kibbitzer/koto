@@ -16,6 +16,7 @@
 #include "src/core/prefs.h"
 #include "src/engine/playqueue.h"
 #include "src/ui/bookload.h"
+#include "src/ui/fmt.h"
 #include "src/ui/scr_library.h"
 #include "src/ui/sleepsheet.h"
 #include "src/ui/style.h"
@@ -92,7 +93,8 @@ static void continue_book(const ui_actions_t *u) {
 		return;
 	}
 	u->play_book(key);
-	ui_toast("%s", b.title);
+	char title[sizeof b.title];
+	ui_toast("%s", fmt_book_title(b.title, title, sizeof title));
 }
 
 /* The podcast episode begun last, or the newest downloaded; loaded already, it only plays on. */

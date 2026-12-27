@@ -1089,11 +1089,11 @@ lv_obj_t *rows_make_book(void *ud, lv_obj_t *parent) {
 
 void rows_bind_book_lead(lv_obj_t *row, const lib_book_t *b, const userdata_book_t *saved, const char *lead) {
 	uint64_t done, total;
-	char line[300];
+	char line[300], title[sizeof b->title];
 	bookload_progress(ui_library(), b, saved, &done, &total);
 	bookprog_line(line, sizeof line, lead, done, total, saved);
 	rows_art_bind_book(lv_obj_get_child(row, 0), b);
-	rows_bind(row, NULL, b->title, ROLE_TEXT, line, NULL);
+	rows_bind(row, NULL, fmt_book_title(b->title, title, sizeof title), ROLE_TEXT, line, NULL);
 	rows_bar_set(lv_obj_get_child(row, BOOK_BAR_CHILD), done, total);
 }
 
@@ -1647,8 +1647,8 @@ void rows_bind_book_cell(lv_obj_t *row, int cell, const lib_book_t *b, const use
 	uint64_t done, total;
 	bookload_progress(ui_library(), b, saved, &done, &total);
 	rows_art_bind_book(lv_obj_get_child(c, BC_ART), b);
-	set_text(c, BC_TITLE, b->title);
 	char shown[128];
+	set_text(c, BC_TITLE, fmt_book_title(b->title, shown, sizeof shown));
 	set_text(c, BC_AUTHOR, fmt_shown_name(b->author, shown, sizeof shown));
 	rows_bar_set(lv_obj_get_child(c, BC_BAR), done, total);
 }

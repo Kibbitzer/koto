@@ -45,7 +45,7 @@ STREAMING_SPOTIFY = "tap 240 236"
 SP_ROWS = {"recent": 236, "mixes": 336, "liked": 436, "playlists": 536, "albums": 636}
 BACK = "tap 36 86"
 REFRESH = "tap 444 86"  # the service home page's refresh button
-INSTRUCTION = "On your phone, open Spotify, tap the devices icon and choose HiBy R1"
+INSTRUCTION = "Open Spotify on your phone. Tap the devices icon, then choose HiBy R1."
 NO_PLAY = "Spotify won't play"
 BLOCKED = "Spotify is blocking koto"
 

@@ -62,6 +62,7 @@ typedef struct {
 	lv_obj_t *col; /* the scroller: the large title and the rows, or the card */
 	lv_obj_t *row[N_ROWS]; /* NULL: not one of the service's */
 	lv_obj_t *card, *card_alert, *card_title, *card_code, *card_note, *card_text, *card_button, *card_account, *card_chevron;
+	lv_obj_t *guide;
 	lv_obj_t *spinner; /* in the card's place while the service is being reached */
 	ui_sp_state_t st;
 	bool signin;  /* sp_signin(true) was called for the card showing */
@@ -167,6 +168,55 @@ static lv_obj_t *card_label(page_t *p, const lv_font_t *font, role_t role) {
 	return l;
 }
 
+/* Spotify's phone player and the matching entry in its Connect sheet. */
+static void guide_rect(lv_layer_t *layer, const lv_area_t *box, int x, int y, int w, int h, int radius, role_t role, int stroke) {
+	lv_draw_rect_dsc_t d;
+	lv_draw_rect_dsc_init(&d);
+	d.radius = radius;
+	d.bg_color = d.border_color = lv_color_hex(style_rgb(role));
+	d.bg_opa = stroke ? LV_OPA_TRANSP : LV_OPA_COVER;
+	d.border_width = stroke;
+	lv_area_t a = {box->x1 + x, box->y1 + y, box->x1 + x + w - 1, box->y1 + y + h - 1};
+	lv_draw_rect(layer, &d, &a);
+}
+
+static void draw_guide(lv_event_t *e) {
+	lv_area_t box;
+	lv_obj_get_coords(lv_event_get_current_target(e), &box);
+	lv_layer_t *layer = lv_event_get_layer(e);
+	guide_rect(layer, &box, 0, 0, 400, 76, 12, ROLE_PRESSED, 0);
+	guide_rect(layer, &box, 12, 12, 52, 52, 6, ROLE_SEP_CARD, 0);
+	guide_rect(layer, &box, 78, 24, 116, 9, 5, ROLE_TEXT_DIM, 0);
+	guide_rect(layer, &box, 78, 44, 76, 7, 4, ROLE_TEXT_FAINT, 0);
+	/* Highlight the monitor and speaker beside the save and play controls. */
+	guide_rect(layer, &box, 216, 7, 62, 62, 31, ROLE_SPOTIFY, 3);
+	guide_rect(layer, &box, 230, 24, 11, 3, 1, ROLE_TEXT, 0);
+	guide_rect(layer, &box, 230, 24, 3, 22, 1, ROLE_TEXT, 0);
+	guide_rect(layer, &box, 230, 43, 11, 3, 1, ROLE_TEXT, 0);
+	guide_rect(layer, &box, 236, 50, 5, 3, 1, ROLE_TEXT, 0);
+	guide_rect(layer, &box, 245, 24, 19, 29, 4, ROLE_TEXT, 3);
+	guide_rect(layer, &box, 250, 37, 9, 9, 5, ROLE_TEXT, 2);
+	guide_rect(layer, &box, 253, 30, 3, 3, 2, ROLE_TEXT, 0);
+	guide_rect(layer, &box, 24, 101, 24, 36, 5, ROLE_TEXT_DIM, 3);
+	guide_rect(layer, &box, 34, 108, 4, 4, 2, ROLE_TEXT_DIM, 0);
+	guide_rect(layer, &box, 30, 116, 12, 12, 6, ROLE_TEXT_DIM, 2);
+}
+
+static lv_obj_t *make_guide(lv_obj_t *card) {
+	lv_obj_t *guide = lv_obj_create(card);
+	lv_obj_remove_style_all(guide);
+	lv_obj_remove_flag(guide, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_set_size(guide, 400, 150);
+	lv_obj_add_event_cb(guide, draw_guide, LV_EVENT_DRAW_MAIN, NULL);
+	lv_obj_set_pos(kit_icon(guide, &icons_r32, ICON_MUSIC_NOTE, ROLE_TEXT_DIM), 22, 22);
+	lv_obj_set_pos(kit_icon(guide, &icons_r32, ICON_PLUS_CIRCLE, ROLE_TEXT), 294, 22);
+	lv_obj_set_pos(kit_icon(guide, &icons_f24, ICON_PLAY, ROLE_TEXT), 358, 26);
+	lv_obj_t *device = kit_label(guide, type_body, ROLE_TEXT, 320);
+	lv_label_set_text(device, "HiBy R1");
+	lv_obj_align(device, LV_ALIGN_LEFT_MID, 68, 44);
+	return guide;
+}
+
 static void make_card(page_t *p, lv_obj_t *root) {
 	p->card = lv_obj_create(root);
 	lv_obj_remove_style_all(p->card);
@@ -181,6 +231,7 @@ static void make_card(page_t *p, lv_obj_t *root) {
 	lv_obj_add_event_cb(p->card, on_card, LV_EVENT_CLICKED, p);
 	p->card_alert = card_label(p, type_body, ROLE_REMOVE_TEXT);
 	p->card_title = card_label(p, type_body, ROLE_TEXT);
+	if (p->svc == SVC_SPOTIFY) p->guide = make_guide(p->card);
 	p->card_code = card_label(p, type_display, ROLE_TEXT);
 	p->card_note = card_label(p, type_secondary, ROLE_TEXT_DIM);
 	p->card_text = card_label(p, type_secondary, ROLE_TEXT_DIM);
@@ -205,6 +256,7 @@ static void show_hidden(lv_obj_t *o, bool shown) {
 /* The one card: its title (the instruction line, for the sign-in card), the code to enter, a dim line, a button, a
  * chevron. */
 static void set_card(page_t *p, const char *title, const char *code, const char *text, bool button, bool tap_wifi, bool tap_retry) {
+	if (p->guide) show_hidden(p->guide, false);
 	lv_label_set_text(p->card_title, title);
 	lv_label_set_text(p->card_code, code ? code : "");
 	show_hidden(p->card_code, code != NULL);
@@ -264,14 +316,14 @@ static void show_rows(page_t *p, bool shown) {
 /* Signed out: Spotify's is done from the phone's Spotify; TIDAL's with a code entered on its site. */
 static void set_signin_card(page_t *p) {
 	if (p->svc == SVC_SPOTIFY) {
-		set_card(p, tr("On your phone, open Spotify, tap the devices icon and choose HiBy R1"), NULL,
+		set_card(p, tr("Open Spotify on your phone. Tap the devices icon, then choose HiBy R1."), NULL,
 			tr("Waiting for your phone\xE2\x80\xA6"), false, false, false);
 		card_more(p,
 			p->st.login == UI_SP_LOGIN_NEEDS_PREMIUM ? tr("Spotify refused the sign-in: that account doesn't have Premium")
 			: p->st.login == UI_SP_LOGIN_REFUSED     ? tr("Spotify refused the sign-in. Try again")
 													 : NULL,
-			tr("Your phone only signs you in. Then choose what to play here on the R1.\n\n"
-			   "Needs paid Premium; a free trial may not work. Spotify blocks some accounts, mostly newer ones."));
+			p->st.login == UI_SP_LOGIN_NEEDS_PREMIUM ? NULL : tr("Requires paid Premium. Spotify blocks some newer accounts."));
+		show_hidden(p->guide, true);
 	} else if (p->st.code[0]) {
 		char line[160];
 		/* TR: %s is a web address (link.tidal.com); the code is shown under this line. */

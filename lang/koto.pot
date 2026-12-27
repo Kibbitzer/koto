@@ -2807,9 +2807,6 @@ msgstr ""
 msgid "On the floor"
 msgstr ""
 
-msgid "On your phone, open Spotify, tap the devices icon and choose HiBy R1"
-msgstr ""
-
 msgid "One click"
 msgstr ""
 
@@ -2842,6 +2839,9 @@ msgid "Open %s and enter this code"
 msgstr ""
 
 msgid "Open Now Playing"
+msgstr ""
+
+msgid "Open Spotify on your phone. Tap the devices icon, then choose HiBy R1."
 msgstr ""
 
 #. TR: the actions a button can have that open a page: Spotify, the queue
@@ -3240,6 +3240,9 @@ msgid "ReplayGain"
 msgstr ""
 
 msgid "Require output"
+msgstr ""
+
+msgid "Requires paid Premium. Spotify blocks some newer accounts."
 msgstr ""
 
 msgid "Rescan"
@@ -4328,13 +4331,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "Your only play"
-msgstr ""
-
-msgid ""
-"Your phone only signs you in. Then choose what to play here on the R1.\n"
-"\n"
-"Needs paid Premium; a free trial may not work. Spotify blocks some accounts, "
-"mostly newer ones."
 msgstr ""
 
 msgid "Your phone or computer streams to the R1 like a pair of headphones."

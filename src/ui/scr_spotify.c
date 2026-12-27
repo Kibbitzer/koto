@@ -375,10 +375,12 @@ static void refresh(page_t *p) {
 		break;
 	/* UI_SP_OFFLINE (Wi-Fi up, the service unreachable) and UI_SP_STOPPED: Retry shows the page again (sp_retry),
 	 * which starts the helper or has it try the service again. */
-	default:
-		if (p->st.saved) set_account_card(p, tr("Couldn't load"), "");
-		else set_card(p, tr("Couldn't load. Tap to retry"), NULL, NULL, false, false, true);
+	default: {
+		bool offline = p->st.state == UI_SP_OFFLINE;
+		if (p->st.saved) set_account_card(p, offline ? tr("No connection") : tr("Couldn't load"), "");
+		else set_card(p, offline ? tr("No connection. Tap to retry") : tr("Couldn't load. Tap to retry"), NULL, NULL, false, false, true);
 		break;
+	}
 	}
 }
 

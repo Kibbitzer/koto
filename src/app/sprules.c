@@ -42,6 +42,11 @@ bool sp_list_stale(uint64_t fetched_ms, uint64_t now_ms) {
 	return fetched_ms == 0 || (now_ms >= fetched_ms && now_ms - fetched_ms >= STALE_MS);
 }
 
+uint32_t sp_list_retry_ms(const char *code, int tries, uint32_t base_ms) {
+	if (tries >= 2 || (strcmp(code, "offline") != 0 && strcmp(code, "server") != 0)) return 0;
+	return tries ? 3 * base_ms : base_ms;
+}
+
 int sp_refusal_streak(int streak, bool refused) {
 	return refused ? streak + 1 : 0;
 }

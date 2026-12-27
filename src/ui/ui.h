@@ -310,6 +310,8 @@ typedef struct {
 	bool editable; /* a playlist the account can add songs to and take them out of (its own, a collaborative one) */
 } ui_sp_item_t;
 typedef enum { UI_SP_LOADING, UI_SP_READY, UI_SP_FAILED } ui_sp_list_t;
+/* Why a list failed: Wi-Fi is off, no connection (Wi-Fi's, or the service cannot be reached), or anything else. */
+typedef enum { UI_SP_FAIL_OTHER, UI_SP_FAIL_NETWORK, UI_SP_FAIL_WIFI_OFF } ui_sp_fail_t;
 /* A song's place in Liked Songs (sp_liked): NONE when it cannot be said or changed (not Spotify's, or the liked songs
  * not in yet). */
 typedef enum { UI_SP_LIKE_NONE, UI_SP_LIKE_NO, UI_SP_LIKE_YES } ui_sp_like_t;
@@ -621,7 +623,8 @@ typedef struct {
 	 * album:<id>, mixes, mix:<id>, Spotify recent, artist:<id> and radio:<track id>, a song's radio); asks the helper when it is missing or 10 minutes old, and again for a failed one on the
 	 * call after the one that returned the failure (a screen that shows UI_SP_FAILED does not call again
 	 * until the person taps to retry); the items stay valid until ui_spotify_changed, after which a screen
-	 * asks again. sp_play: the track list's playable items from
+	 * asks again. sp_list_failed: whether key's list stands failed, and why, asking for nothing: false once the
+	 * connection that failed it is back, and a screen that shows the failure then calls sp_list again. sp_play: the track list's playable items from
 	 * the one at index start (an index into the list) as the queue, named as the list is; shuffle as for
 	 * play. sp_cover: a cover key's picture is wanted. track_meta: the metadata of a queued or listed
 	 * Spotify path (title, artist, album, duration; format "Spotify <kbps>"), or of the episode queued's file
@@ -633,6 +636,7 @@ typedef struct {
 	void (*sp_sign_out)(sp_service_t svc);
 	void (*sp_set_quality)(sp_service_t svc, int kbps);
 	ui_sp_list_t (*sp_list)(const char *key, const ui_sp_item_t **items, size_t *n);
+	bool (*sp_list_failed)(const char *key, ui_sp_fail_t *why);
 	/* A queued song's album and first artist, for Now Playing. */
 	bool (*sp_track_place)(const char *path, ui_sp_item_t *out);
 	/* Snapshot a playable row for its hold sheet, then queue it even if the list has changed. */

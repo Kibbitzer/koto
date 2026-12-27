@@ -3527,6 +3527,7 @@ static const ui_actions_t ui_actions_impl = {
 	.sp_sign_out = spotify_ui_sign_out,
 	.sp_set_quality = spotify_ui_set_quality,
 	.sp_list = spotify_ui_list,
+	.sp_list_failed = spotify_ui_list_failed,
 	.sp_track_place = spotify_ui_track_place,
 	.sp_track = spotify_ui_track,
 	.sp_queue_list = spotify_ui_queue_list,

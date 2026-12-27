@@ -147,7 +147,7 @@ class Rig:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("R1_")}
         self.env.update(SDL_VIDEODRIVER="dummy", R1_PCM="null", R1_KEYS="/nonexistent", R1_NO_REEXEC="1",
                         R1_WIFI_FAKE="1", R1_LIBRARY_ROOT=str(FIX / "lib"), R1_LIBRARY_DB=str(base / "db/library.db"),
-                        R1_SPOTIFY_BIN=str(HELPER), R1_SPOTIFY_FAKE=str(self.fake), R1_SPOTIFY_READ_MS="500")
+                        R1_SPOTIFY_BIN=str(HELPER), R1_SPOTIFY_FAKE=str(self.fake), R1_SPOTIFY_READ_MS="500", R1_SPOTIFY_RETRY_MS="100")
         run([str(BIN), "--scan"], self.env)
 
     def play(self, name, script, settings="", env=None, setup=None, paced=False):
@@ -229,6 +229,53 @@ def check_large_cover(rig):
     assert "helper lost" not in out and spstates(out)[-1]["account"] == "signed_in", out
     assert "splist: ready n=4" in out, out
     return "a cover larger than the protocol limit fails without stopping Spotify"
+
+
+def check_list_retry(rig):
+    """A list that fails is asked for again by itself: one that comes back shows without a tap; one that does not says so."""
+    failing = [*WIFI, "go spotify", "wait 800", "spfake list-fail playlists", "tapon Playlists", "wait 500", "dump"]
+    out, _ = rig.play("list_retry", [*failing, "spfake list-ok", "wait 1200", "dump"], env={"R1_SPOTIFY_RETRY_MS": "1000"})
+    waiting, came = dumps(out)
+    assert "Road" not in waiting and not any("load" in t for t in waiting), out
+    assert "Road" in came, out
+    assert "playlists failed: server (list-fail)" in out and "playlists: again in 1000 ms" in out, out
+    out, _ = rig.play("list_retry_ends", [*failing, "wait 500", "dump", "wait 1500", "spfake list-ok", "tapon Couldn't load. Tap to retry", "wait 500", "dump"])
+    _, failed, came = dumps(out)
+    assert "Couldn't load. Tap to retry" in failed and "Road" in came, out
+    assert out.count("playlists failed: server") == 3, out
+    return "a failed list is asked for twice more by itself, then says so, and a tap asks again"
+
+
+def check_list_offline(rig):
+    """Wi-Fi up but Spotify out of reach: the page says No connection, and loads once another request reaches it."""
+    out, _ = rig.play("list_offline", [*WIFI, "go spotify", "wait 800", "spfake offline", "wait 100",
+                                       "splist playlists", "wait 1200", "splist playlists", "wait 100", "spstate", "dump"])
+    assert [l[0] for l in splists(out)] == ["loading", "failed"], out
+    assert spstates(out)[-1]["account"] == "offline" and any(t.startswith("No connection") for t in dumps(out)[-1]), out
+    return "Spotify out of reach: the list fails after its tries and the page says No connection"
+
+
+def check_list_wifi(rig):
+    """A list opened with Wi-Fi off says so and loads once Wi-Fi is on; one shown as the connection drops comes back by
+    itself; one asked for while Wi-Fi has yet to connect waits, then says No connection, and still loads after."""
+    out, _ = rig.play("list_wifi", [*WIFI, "go spotify", "wait 800", "tapon Playlists", "wait 800", "dump",
+                                    "wifi off", "wait 600", "dump", "wifi on", "wait 1500", "dump",
+                                    "wifi-fake drop 1500", "wait 700", "dump", "wait 2500", "dump",
+                                    "wifi-fake drop 13000", "wait 11500", "dump", "wait 4500", "dump"])
+    shown, off, on, dropped, back, away, again = dumps(out)
+    assert "Road" in shown and "Road" in on and "Road" in back and "Road" in again, out
+    assert "Wi-Fi is off" in off, out
+    assert "Road" not in dropped and not any("retry" in t for t in dropped), out
+    assert "No connection. Tap to retry" in away, out
+    return "a list waits for Wi-Fi, says when it is off or does not connect, and loads by itself once it is back"
+
+
+def check_list_stale_kept(rig):
+    """A list on the screen stays when asking for it again fails."""
+    out, _ = rig.play("list_kept", [*WIFI, "go spotify", "wait 800", "tapon Playlists", "wait 800", BACK, "wait 600", REFRESH, "wait 600",
+                                    "spfake list-fail playlists", "tapon Playlists", "wait 1200", "dump"])
+    assert "Road" in dumps(out)[-1] and out.count("playlists failed: server") == 3, out
+    return "a list whose update fails keeps its rows"
 
 
 def check_home_refresh(rig, page, service, playlist, **kw):
@@ -1164,7 +1211,7 @@ def cover_file(image_hex):
 def main():
     with tempfile.TemporaryDirectory(prefix="r1spotify-") as tmp:
         rig = Rig(Path(tmp))
-        cases = [check_online, check_cached_names, check_wifi_states, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
+        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
                  check_seek_spotify, check_refused, check_leave_failing, check_blocked, check_plays_nothing, check_login_refused,
                  check_lost_source, check_helper_crash_twice, check_restore_offline,
                  check_wifi_off_while_playing, check_ring, check_ride, check_quality_pref, check_signout, check_not_premium, check_stopped_signout]

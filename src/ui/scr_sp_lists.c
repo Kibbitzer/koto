@@ -99,6 +99,17 @@ static ui_sp_list_t read_list(const char *key, const ui_sp_item_t **items, size_
 	return a && a->sp_list ? a->sp_list(key, items, n) : UI_SP_FAILED;
 }
 
+bool sp_list_failed(const char *key, const char **line) {
+	const ui_actions_t *a = ui_actions();
+	ui_sp_fail_t why = UI_SP_FAIL_OTHER;
+	bool failed = !a || !a->sp_list_failed || a->sp_list_failed(key, &why);
+	*line = why == UI_SP_FAIL_WIFI_OFF ? tr("Wi-Fi is off")
+			/* TR: A streaming service's list could not be loaded: Wi-Fi is not connected, or the service cannot be reached. */
+			: why == UI_SP_FAIL_NETWORK ? tr("No connection. Tap to retry")
+										: tr("Couldn't load. Tap to retry");
+	return failed;
+}
+
 /* The service's own key for a list: "albums", "tidal:albums". One text at a time. */
 static const char *svc_key(sp_service_t svc, const char *key) {
 	static char k[KEY_CAP];
@@ -137,11 +148,25 @@ static void show_line(view_t *v, const char *text, bool retry) {
 	lv_obj_set_pos(v->status, KIT_MARGIN, v->top + (bottom - v->top - lv_obj_get_height(v->status)) / 2);
 }
 
-static void set_status(view_t *v, ui_sp_list_t st) {
+static void set_status(view_t *v, ui_sp_list_t st, const char *key) {
+	const char *line;
 	v->state = st;
 	spinner_set_page(v->spinner, st == UI_SP_LOADING, v->top);
-	if (st == UI_SP_FAILED) show_line(v, tr("Couldn't load. Tap to retry"), true);
-	else lv_obj_add_flag(v->status, LV_OBJ_FLAG_HIDDEN);
+	if (st == UI_SP_FAILED) {
+		sp_list_failed(key, &line);
+		show_line(v, line, true);
+	} else {
+		lv_obj_add_flag(v->status, LV_OBJ_FLAG_HIDDEN);
+	}
+}
+
+/* A screen showing the failure does not ask again by itself (sp_list would), only its tap does, or the connection's
+ * return: true while the failure stands, its line brought up to date (Wi-Fi turned off or on meanwhile). */
+static bool still_failed(view_t *v, const char *key) {
+	const char *line;
+	if (v->state != UI_SP_FAILED || !sp_list_failed(key, &line)) return false;
+	if (strcmp(lv_label_get_text(v->status), line) != 0) show_line(v, line, true);
+	return true;
 }
 
 /* The list's count (rows, or pairs of cells in the grid) follows the items; unchanged, the rows are bound again. */
@@ -177,7 +202,7 @@ static void pl_refresh(void) {
 	const ui_sp_item_t *it;
 	size_t n;
 	ui_sp_list_t st = read_list(pl_key(), &it, &n);
-	set_status(&pl, st);
+	set_status(&pl, st, pl_key());
 	/* TR: Empty followed artists list. */
 	if (pl_kind == PL_ARTISTS && st == UI_SP_READY && !n) show_line(&pl, tr("No artists yet"), false);
 	if (pl_kind == PL_RECENT && st == UI_SP_READY && !n) show_line(&pl, tr("No recent music"), false);
@@ -333,7 +358,7 @@ static void al_refresh(void) {
 	const ui_sp_item_t *it;
 	size_t n;
 	ui_sp_list_t st = read_list(svc_key(al.svc, "albums"), &it, &n);
-	set_status(&al, st);
+	set_status(&al, st, svc_key(al.svc, "albums"));
 	if (st == UI_SP_READY && !n) show_line(&al, tr("No albums yet"), false);
 	set_count(&al, st == UI_SP_READY ? n : 0);
 }
@@ -1166,16 +1191,15 @@ static void tl_refresh(tlist_t *t) {
 	tl_bind_header(t, st, it, n);
 	tl_sync_play(t);
 	t->v.top = t->album ? albumhdr_wait_y(&t->ahdr) : t->wall.on ? wallhdr_wait_y() : PAGEHDR_BUTTONS_Y - PAGEHDR_GAP; /* no buttons while there are no songs */
-	set_status(&t->v, st);
+	set_status(&t->v, st, t->key);
 	size_t rows = st == UI_SP_READY ? n - t->skip : 0;
 	/* TR: A playlist, an album or Liked Songs on the streaming service, with nothing in it. */
 	if (st == UI_SP_READY && !rows) show_line(&t->v, t->artist ? tr("Nothing to play here") : tr("No songs yet"), false);
 	set_count(&t->v, rows);
 }
 
-/* Shown, and not showing a failure (only its tap asks again). */
 static void tl_reread(tlist_t *t) {
-	if (!landed() || !visible(&t->v) || t->v.state == UI_SP_FAILED) return;
+	if (!landed() || !visible(&t->v) || still_failed(&t->v, t->key)) return;
 	tl_refresh(t);
 	tl_refresh_bg(t);
 }
@@ -1356,10 +1380,9 @@ void sp_lists_create(void) {
 	style_listen(tl_appearance);
 }
 
-/* A screen showing the failure does not ask again by itself (sp_list would): only its tap does. */
 void sp_lists_changed(void) {
 	if (!landed()) return;
-	if (visible(&pl) && pl.state != UI_SP_FAILED) pl_refresh();
-	if (visible(&al) && al.state != UI_SP_FAILED) al_refresh();
+	if (visible(&pl) && !still_failed(&pl, pl_key())) pl_refresh();
+	if (visible(&al) && !still_failed(&al, svc_key(al.svc, "albums"))) al_refresh();
 	for (int k = 0; k < 2; k++) tl_reread(&tls[k]);
 }

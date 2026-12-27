@@ -24,6 +24,15 @@ static void test_sp_list_stale(void) {
 	CHECK(sp_list_stale(0, 2 * MIN)); /* made old (a refresh, a like) in the R1's first 10 minutes */
 }
 
+static void test_sp_list_retry_ms(void) {
+	CHECK(sp_list_retry_ms("offline", 0, 1000) == 1000);
+	CHECK(sp_list_retry_ms("server", 1, 1000) == 3000);
+	CHECK(sp_list_retry_ms("server", 2, 1000) == 0); /* enough: the page says so */
+	CHECK(sp_list_retry_ms("rate_limited", 0, 1000) == 0);
+	CHECK(sp_list_retry_ms("signed_out", 0, 1000) == 0);
+	CHECK(sp_list_retry_ms("bad_request", 0, 1000) == 0);
+}
+
 static void test_sp_refusal_streak(void) {
 	CHECK(sp_refusal_streak(0, true) == 1);
 	CHECK(sp_refusal_streak(1, true) == 2);
@@ -124,6 +133,7 @@ static void test_sp_cover_key(void) {
 void run_spotify_tests(void) {
 	RUN(test_sp_idle_stop_due);
 	RUN(test_sp_list_stale);
+	RUN(test_sp_list_retry_ms);
 	RUN(test_sp_refusal_streak);
 	RUN(test_sp_second_loss);
 	RUN(test_sp_meta_line);

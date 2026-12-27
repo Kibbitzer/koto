@@ -16,7 +16,8 @@
  * is saved with a Spotify queue and read at start-up, so a restored queue shows its titles before the
  * helper runs.
  * Host checks: R1_SPOTIFY_BIN (the helper; default /usr/bin/r1spot), R1_SPOTIFY_FAKE=<dir> (its --fake),
- * R1_SPOTIFY_IDLE_MS (the idle stop; default 300000), R1_SPOTIFY_READ_MS (spstream.h). Every line logged
+ * R1_SPOTIFY_IDLE_MS (the idle stop; default 300000), R1_SPOTIFY_RETRY_MS (a failed list's first wait; default 1000),
+ * R1_SPOTIFY_READ_MS (spstream.h). Every line logged
  * starts "spotify: "; no credential is ever logged.
  *
  * Start-up: spotify_start after wifi_start, with decoder_add_source(spstream_source()) before the engine
@@ -40,6 +41,9 @@ bool sp_idle_stop_due(uint64_t last_use_ms, uint64_t now_ms, bool page_shown, bo
 /* A list fetched 10 min ago or more is asked for again, and one made old (fetched_ms 0) at once, however soon after
  * the start (now_ms counts from boot). */
 bool sp_list_stale(uint64_t fetched_ms, uint64_t now_ms);
+/* A list that failed as code after `tries` tries by itself: how long until the next one (the first wait is base_ms, the
+ * second three times that), 0 for none: what is a moment's (offline, server) is tried twice more. */
+uint32_t sp_list_retry_ms(const char *code, int tries, uint32_t base_ms);
 /* The refusals in a row after this track: refused +1, else 0. */
 int sp_refusal_streak(int streak, bool refused);
 /* A helper loss within 60 s of the one before (last_loss_ms 0: none yet). */
@@ -109,6 +113,7 @@ void spotify_ui_set_quality(sp_service_t id, int kbps);
 ui_sp_list_t spotify_ui_list(const char *key, const ui_sp_item_t **items, size_t *n);
 void spotify_ui_play(const char *key, size_t start, int shuffle, const char *origin);
 void spotify_ui_cover(const char *cover_key);
+bool spotify_ui_list_failed(const char *key, ui_sp_fail_t *why);
 bool spotify_ui_refresh(const char *key);
 bool spotify_ui_refreshing(const char *key);
 ui_sp_like_t spotify_ui_liked(const char *path);

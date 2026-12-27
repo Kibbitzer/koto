@@ -20,6 +20,9 @@
 - After a restart, Now Playing shows the length of the song you left off on, and you can move
   its place before you press Play.
 - Lists of artists no longer say "Artist" under every name.
+- A list that fails to load is tried again by itself before the page says so, and a list opened
+  while Wi-Fi is still connecting waits for it. The page says "No connection" or "Wi-Fi is off" when
+  that is why, and loads once Wi-Fi is back. A list you are looking at stays when its update fails.
 
 ### Audiobooks and podcasts
 - Choose how far the back and forward buttons in audiobooks and podcasts skip: 15, 30, 45 or 60

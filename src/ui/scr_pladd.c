@@ -13,6 +13,7 @@
 #include "src/ui/rowcache.h"
 #include "src/ui/rows.h"
 #include "src/ui/scr_plname.h"
+#include "src/ui/scr_sp_lists.h"
 #include "src/ui/theme.h"
 #include "src/ui/ui.h"
 #include "src/ui/vlist.h"
@@ -46,12 +47,16 @@ static struct {
 	ui_sp_list_t state;
 } sp;
 
+static const char *sp_key(void) {
+	return sp_service_of(sp.path) == SVC_TIDAL ? "tidal:playlists" : "playlists";
+}
+
 /* The Spotify playlists the account can change, from the playlists list. */
 static void sp_read(void) {
 	const ui_actions_t *a = ui_actions();
 	const ui_sp_item_t *it = NULL;
 	size_t n = 0, k = 0;
-	sp.state = a && a->sp_list ? a->sp_list(sp_service_of(sp.path) == SVC_TIDAL ? "tidal:playlists" : "playlists", &it, &n) : UI_SP_FAILED;
+	sp.state = a && a->sp_list ? a->sp_list(sp_key(), &it, &n) : UI_SP_FAILED;
 	free(sp.pl);
 	sp.pl = NULL;
 	sp.n = 0;
@@ -165,8 +170,11 @@ static void bind_row(void *ud, lv_obj_t *row, size_t i) {
 	lv_obj_set_flag(list, LV_OBJ_FLAG_HIDDEN, i == 0 || (s.spotify && i > sp.n));
 	if (i != 0 && s.spotify) {
 		if (i <= sp.n) rows_bind(row, NULL, sp.pl[i - 1].name, ROLE_TEXT, NULL, NULL);
-		else if (sp.state == UI_SP_FAILED) rows_bind(row, NULL, tr("Couldn't load. Tap to retry"), ROLE_TEXT_DIM, NULL, NULL);
-		else rows_bind(row, NULL, tr("Loading\xe2\x80\xa6"), ROLE_TEXT_DIM, NULL, NULL);
+		else if (sp.state == UI_SP_FAILED) {
+			const char *line;
+			sp_list_failed(sp_key(), &line);
+			rows_bind(row, NULL, line, ROLE_TEXT_DIM, NULL, NULL);
+		} else rows_bind(row, NULL, tr("Loading\xe2\x80\xa6"), ROLE_TEXT_DIM, NULL, NULL);
 		return;
 	}
 	if (i == 0) {
@@ -207,7 +215,10 @@ static void library_changed(void) {
 }
 
 void pladd_spotify_changed(void) {
-	if (s.spotify && s.list && !lv_obj_has_flag(s.scr.root, LV_OBJ_FLAG_HIDDEN)) refresh();
+	if (!s.spotify || !s.list || lv_obj_has_flag(s.scr.root, LV_OBJ_FLAG_HIDDEN)) return;
+	const char *line;
+	if (sp.state == UI_SP_FAILED && sp_list_failed(sp_key(), &line)) vlist_rebind(s.list); /* only its tap asks again */
+	else refresh();
 }
 
 static bool available(intptr_t arg, const char *state) {

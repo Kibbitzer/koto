@@ -48,6 +48,9 @@
 #define IDLE_TICK_MS 30000
 #define WRITE_TRIES 4
 #define ID_LEN 22 /* a Spotify id's base62 */
+#define LIST_RETRY_MS 1000 /* a list that failed for a moment's reason: the first wait (sp_list_retry_ms) */
+#define NET_WAIT_MS 10000 /* a list asked for while Wi-Fi has yet to connect: loading this long, then "No connection" */
+#define LISTS_TICK_MS 100
 #define LIKES_RETRY_MS 60000 /* liked songs that failed to come are not asked for again before this */
 #define RIDE_MS 60000 /* a connection gone while a track plays: the helper is kept this long, and as long again once it is back */
 #define RIDE_RETRY_MS 1000
@@ -65,6 +68,10 @@ typedef struct {
 	uint64_t fetched_ms; /* 0: never */
 	uint64_t retry_ms;   /* a failed list is not asked for before this (a rate limit) */
 	bool failed_seen;    /* sp_list has returned the failure once: the next call asks again (a screen's retry) */
+	ui_sp_fail_t why;    /* FAILED: the reason (NETWORK also with Wi-Fi off) */
+	int tries;           /* failures in a row it was asked again after, by itself */
+	uint64_t due_ms;     /* asked again then by itself; net_wait: failed then. 0 none */
+	bool net_wait;       /* loading, not asked for yet: Wi-Fi has yet to connect */
 	bool clock_wait;     /* failed "clock" with the clock still to be set: loading, asked again once it is */
 	bool refreshing;     /* asked again by the page's refresh while its items show: a failure keeps them */
 	uint64_t used;       /* for evicting */
@@ -182,6 +189,7 @@ static svc_t svcs[SVC_COUNT] = {
 static struct {
 	reap_t reap[MAX_REAP];
 	lv_timer_t *reap_timer;
+	lv_timer_t *lists_timer; /* while a list has a due_ms */
 	bool notify_pending; /* an lv_async_call for ui_spotify_changed is out */
 } all;
 
@@ -477,6 +485,19 @@ static const char *field_text(const char *const *s, const size_t *len, size_t nf
 	return buf;
 }
 
+/* l did not come. One whose items show keeps them, and is asked for again when it is old next. */
+static void list_fail(list_t *l, ui_sp_fail_t why) {
+	l->tries = 0;
+	l->due_ms = 0;
+	l->net_wait = false;
+	if (l->state == UI_SP_READY) {
+		l->fetched_ms = now_ms();
+		return;
+	}
+	l->state = UI_SP_FAILED;
+	l->why = why;
+}
+
 /* Fills l from an OK reply's records. */
 static void list_fill(svc_t *sp, list_t *l, const uint8_t *p, size_t len) {
 	const uint8_t *q = p;
@@ -492,7 +513,7 @@ static void list_fill(svc_t *sp, list_t *l, const uint8_t *p, size_t len) {
 	if (!items || !ids) {
 		free(items);
 		free(ids);
-		l->state = UI_SP_FAILED;
+		list_fail(l, UI_SP_FAIL_OTHER);
 		return;
 	}
 	bool tracks = is_track_list(l->key), albums = strcmp(l->key, "artists") == 0 || strcmp(l->key, "albums") == 0 || strcmp(l->key, "mixes") == 0 || strcmp(l->key, "recent") == 0;
@@ -546,6 +567,7 @@ static void list_fill(svc_t *sp, list_t *l, const uint8_t *p, size_t len) {
 	l->cover_id = ids;
 	l->n = n;
 	l->state = UI_SP_READY;
+	l->tries = 0;
 	l->fetched_ms = now_ms();
 }
 
@@ -577,6 +599,7 @@ static const sp_meta_t *meta_find(const svc_t *sp, const char *path) {
 /* ---- the app channel ------------------------------------------------------------------------ */
 
 static void teardown(svc_t *sp);
+static void lists_net_back(svc_t *sp);
 static void stop_helper(svc_t *sp, const char *why, bool release);
 static void release_engine(svc_t *sp);
 static void helper_lost(svc_t *sp, const char *why);
@@ -734,6 +757,7 @@ static void account_event(svc_t *sp, const sp_frame_t *f) {
 	if ((sp->account == UI_SP_SIGNED_IN || sp->account == UI_SP_NOT_PREMIUM) && sp->user[0])
 		prefs_set(name_key(sp), sp->user);
 	likes_ask(sp);
+	if (sp->account == UI_SP_SIGNED_IN && was != UI_SP_SIGNED_IN) lists_net_back(sp);
 	if (sp->account == UI_SP_SIGNED_OUT) {
 		streaks_clear(sp);
 		forget_account(sp);
@@ -763,8 +787,93 @@ static void queue_loaded(svc_t *sp, list_t *l);
 static void list_clock_retry(svc_t *sp, list_t *l) {
 	l->clock_wait = false;
 	if (wifi_clock_sets() > 0) list_ask(sp, l);
-	else l->state = UI_SP_FAILED;
+	else list_fail(l, UI_SP_FAIL_OTHER);
 	queue_loaded(sp, l);
+}
+
+static uint32_t list_retry_base(void) {
+#if !defined(R1_TARGET)
+	const char *v = getenv("R1_SPOTIFY_RETRY_MS");
+	if (v && atoi(v) > 0) return (uint32_t)atoi(v);
+#endif
+	return LIST_RETRY_MS;
+}
+
+/* The lists due: asked for again, or failed when they waited for a connection that did not come. */
+static void lists_tick(lv_timer_t *t) {
+	bool left = false;
+	uint64_t now = now_ms();
+	EACH_SERVICE(sp)
+		for (size_t i = 0; i < MAX_LISTS; i++) {
+			list_t *l = &sp->lists[i];
+			if (!l->key[0] || !l->due_ms) continue;
+			if (now < l->due_ms) {
+				left = true;
+				continue;
+			}
+			if (l->net_wait) {
+				LOG("%s: no connection\n", l->key);
+				list_fail(l, UI_SP_FAIL_NETWORK);
+			} else {
+				l->due_ms = 0;
+				list_ask(sp, l);
+				if (l->due_ms) left = true;
+			}
+			if (l->key[0]) queue_loaded(sp, l);
+			notify();
+		}
+	if (left) return;
+	lv_timer_delete(t);
+	all.lists_timer = NULL;
+}
+
+static void list_due(list_t *l, uint32_t ms) {
+	if (!all.lists_timer) all.lists_timer = lv_timer_create(lists_tick, LISTS_TICK_MS, NULL);
+	if (all.lists_timer) l->due_ms = now_ms() + ms;
+	else list_fail(l, UI_SP_FAIL_OTHER); /* out of memory */
+}
+
+/* The connection is back, or the service reached again: a list that waited for it is asked for, and one that failed for
+ * want of it is forgotten, so that the screen showing the failure asks for it (sp_list_failed). */
+static void lists_net_back(svc_t *sp) {
+	for (size_t i = 0; i < MAX_LISTS; i++) {
+		list_t *l = &sp->lists[i];
+		if (!l->key[0]) continue;
+		if (l->net_wait) {
+			l->net_wait = false;
+			l->due_ms = 0;
+			list_ask(sp, l);
+			if (l->key[0]) queue_loaded(sp, l);
+		} else if (l->state == UI_SP_FAILED && l->why == UI_SP_FAIL_NETWORK) {
+			list_clear(l);
+		}
+	}
+	notify();
+}
+
+/* Wi-Fi was turned off: nothing to wait for. */
+static void lists_net_off(svc_t *sp) {
+	for (size_t i = 0; i < MAX_LISTS; i++)
+		if (sp->lists[i].net_wait) {
+			list_fail(&sp->lists[i], UI_SP_FAIL_NETWORK);
+			queue_loaded(sp, &sp->lists[i]);
+		}
+}
+
+/* A LIST's failure: a moment's is tried again by itself, the list loading meanwhile (or its items showing). */
+static void list_failed(svc_t *sp, list_t *l, const char *code) {
+	bool offline = strcmp(code, "offline") == 0;
+	uint32_t wait = sp_list_retry_ms(code, l->tries, list_retry_base());
+	if (wait) {
+		l->tries++;
+		if (l->state != UI_SP_READY) l->state = UI_SP_LOADING;
+		LOG("%s: again in %u ms\n", l->key, (unsigned)wait);
+		list_due(l, wait);
+		return;
+	}
+	/* Refused, or gone (a playlist deleted): the items held go too. */
+	if (!offline && strcmp(code, "server") != 0 && strcmp(code, "rate_limited") != 0) l->state = UI_SP_FAILED;
+	list_fail(l, offline ? UI_SP_FAIL_NETWORK : UI_SP_FAIL_OTHER);
 }
 
 static void save_failed(bool artist, bool on) {
@@ -856,13 +965,15 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 	pending_t r = *p;
 	p->kind = PK_NONE;
 	bool ok = f->type == SP_OK;
-	char code[24] = "", msg[64] = "";
+	char code[24] = "", msg[160] = "";
 	if (!ok) {
 		const char *s[2];
 		size_t sl[2];
 		size_t nf = sp_fields(f->payload, f->len, s, sl, 2);
 		if (nf > 0) copy_text(code, sizeof code, s[0], sl[0]);
 		if (nf > 1) copy_text(msg, sizeof msg, s[1], sl[1]);
+		char *url = strstr(msg, "http"); /* never logged: it may name the account */
+		if (url) *url = '\0';
 	}
 	if (r.kind == PK_HELLO) {
 		if (!ok) {
@@ -897,11 +1008,11 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 		} else if (refreshing && l->state == UI_SP_READY) {
 			l->fetched_ms = now_ms(); /* the old list stays; asked again in 10 min or on the next refresh */
 			ui_toast(tr("Couldn't refresh"));
-			LOG("%s: refresh failed: %s\n", l->key, code);
+			LOG("%s: refresh failed: %s (%s)\n", l->key, code, msg);
 		} else {
-			l->state = UI_SP_FAILED;
 			if (strcmp(code, "rate_limited") == 0) l->retry_ms = now_ms() + (uint64_t)strtoul(msg, NULL, 10) * 1000u;
-			LOG("%s failed: %s\n", l->key, code);
+			LOG("%s failed: %s (%s)\n", l->key, code, msg);
+			list_failed(sp, l, code);
 		}
 		queue_loaded(sp, l);
 		notify();
@@ -1354,6 +1465,7 @@ void spotify_shutdown(void) {
 	reap_wait();
 	if (all.reap_timer) lv_timer_delete(all.reap_timer);
 	all.reap_timer = NULL;
+	timer_end(&all.lists_timer);
 	EACH_SERVICE(sp) {
 		free(sp->rx);
 		sp->rx = NULL;
@@ -1447,6 +1559,7 @@ static bool ride_wait(svc_t *sp) {
 
 /* on: Wi-Fi is on (off is the person's, or a suspend's: nothing to wait for). */
 static void wifi_moved(svc_t *sp, bool on, bool connected) {
+	if (!on) lists_net_off(sp);
 	if (!connected && !on && sp->ride) {
 		sp->wifi_conn = false;
 		no_network(sp);
@@ -1471,6 +1584,7 @@ static void wifi_moved(svc_t *sp, bool on, bool connected) {
 		else LOG("the connection is back\n");
 	}
 	if (sp->page_shown && !sp->blocked) spawn(sp);
+	lists_net_back(sp);
 }
 
 void spotify_wifi_changed(bool connected) {
@@ -1823,10 +1937,19 @@ void spotify_ui_set_quality(sp_service_t id, int kbps) {
 }
 
 static void list_ask(svc_t *sp, list_t *l) {
-	if (l->asked) return;
+	if (l->asked || l->due_ms) return;
 	l->failed_seen = false;
 	if (!helper_for_request(sp)) {
-		l->state = UI_SP_FAILED;
+		ui_wifi_state_t w;
+		wifi_state(&w);
+		if (sp->blocked || wifi_connected()) list_fail(l, UI_SP_FAIL_OTHER);
+		else if (!w.on || l->state == UI_SP_READY) list_fail(l, UI_SP_FAIL_NETWORK);
+		else {
+			l->state = UI_SP_LOADING;
+			l->net_wait = true;
+			LOG("%s: waiting for the connection\n", l->key);
+			list_due(l, NET_WAIT_MS);
+		}
 		return;
 	}
 	l->asked = true;
@@ -1834,7 +1957,7 @@ static void list_ask(svc_t *sp, list_t *l) {
 	if (l->state != UI_SP_READY) l->state = UI_SP_LOADING;
 	if (!request1(sp, SP_LIST, l->key, PK_LIST, l->key) && l->key[0]) { /* not sent (a lost helper cleared the lists) */
 		l->asked = false;
-		l->state = UI_SP_FAILED;
+		list_fail(l, UI_SP_FAIL_OTHER);
 	}
 }
 
@@ -1870,6 +1993,18 @@ ui_sp_list_t spotify_ui_list(const char *key, const ui_sp_item_t **items, size_t
 	*items = l->items;
 	*n = l->n;
 	return l->state;
+}
+
+bool spotify_ui_list_failed(const char *key, ui_sp_fail_t *why) {
+	svc_t *sp = svc_of_key(key, &key);
+	const list_t *l = list_find(sp, key);
+	*why = UI_SP_FAIL_OTHER;
+	if (!l) return strlen(key) >= KEY_MAX; /* (never kept: failed for good) */
+	if (l->state != UI_SP_FAILED) return false;
+	ui_wifi_state_t w;
+	wifi_state(&w);
+	*why = l->why == UI_SP_FAIL_NETWORK && !w.on ? UI_SP_FAIL_WIFI_OFF : l->why;
+	return true;
 }
 
 bool spotify_ui_refresh(const char *key) {

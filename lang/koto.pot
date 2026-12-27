@@ -2514,6 +2514,10 @@ msgstr ""
 msgid "No connection"
 msgstr ""
 
+#. TR: A streaming service's list could not be loaded: Wi-Fi is not connected, or the service cannot be reached.
+msgid "No connection. Tap to retry"
+msgstr ""
+
 msgid "No disc number"
 msgstr ""
 

@@ -20,6 +20,11 @@
   instead of to the next chapter or episode. Music still skips tracks.
 
 ### Library and files
+- The heart in Library, now left of History, opens **Favourites** straight away, with a switch
+  between your favourite tracks and albums. The covers at the top, Play and Shuffle follow the
+  switch, and the page opens on the side you used last. A button set to open Favourites goes there too.
+- The scroll bar in Favourites, Spotify's Liked Songs and TIDAL's Tracks no longer lies over the covers
+  at the top: it appears once Play reaches the title bar.
 - Rename or move music on a computer and it keeps its favourites, play counts, book places and
   bookmarks. koto recognises the files at its next scan and updates your playlists to match,
   changing only the lines of the files that moved. Files without a title tag still follow when

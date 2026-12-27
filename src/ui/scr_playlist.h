@@ -10,7 +10,8 @@
  * header is the artist page's (PAGEHDR_*, the backdrop from the first cover):
  * the name, the tracks and their total time, Play and Shuffle; then a row per
  * track. Favourites', once a favourite has a cover, is wallhdr.h's: the covers
- * of those added last, across the top. A file playlist's bar has Edit (handles to drag the rows by, and a
+ * of the side that shows, across the top; under it a switch between the tracks and the favourite albums, which the
+ * covers, Play and Shuffle follow. A file playlist's bar has Edit (handles to drag the rows by, and a
  * button on each that removes it) and More (the queue, Rename, Delete). */
 void playlist_create(void);
 /* A scanned playlist's tracks' absolute paths in its order (the entries that are on the card), in a malloc'd array

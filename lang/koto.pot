@@ -2224,9 +2224,6 @@ msgstr ""
 msgid "Lock screen"
 msgstr ""
 
-msgid "Long-press a track to add it here"
-msgstr ""
-
 msgid "Look"
 msgstr ""
 

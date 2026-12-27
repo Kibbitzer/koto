@@ -80,17 +80,16 @@ def last_favourite(rig):
     # Use explicit press/release events. Memcheck can spend a whole 80 ms simulated tap drawing a frame.
     with (rig.base / "state/settings.ini").open("a") as settings:
         settings.write("\nnav.page_slide=0\n")
-    out = rig.run("go library", "wait 900", "finger 372 155", "wait 200", "finger up", "wait 700",
-                  "finger 220 289", "wait 200", "finger up", "wait 900", "dump", "depth",
-                  "finger 160 526", "wait 950", "finger up", "wait 700", "dump", "depth",
+    out = rig.run("go library", "wait 900", "finger 300 155", "wait 200", "finger up", "wait 1600", "dump", "depth",
+                  "finger 160 610", "wait 950", "finger up", "wait 700", "dump", "depth",
                   "finger 239 691", "wait 200", "finger up", "wait 800", "dump", "depth", runner=runner)
     page, sheet, empty = dumps(out)
     assert songs(page) == [0] and "Remove from Favourites" in [t for _, t in sheet], (page, sheet)
     labels = [t for _, t in empty]
-    assert "Long-press a track to add it here" in labels and not {"Play", "Shuffle"} & set(labels), labels
+    assert "No favourite tracks yet. Long-press a track to add it." in labels and not {"Play", "Shuffle"} & set(labels), labels
     print("ok: last favourite with a cover removed", "(Memcheck)" if runner else "(UI only)")
-    out = rig.run("go library", "wait 400", HEART, "wait 400", "dump")
-    assert "Favourite tracks" in out and "library: count:" not in out, out[-1500:]
+    out = rig.run("go library", "wait 400", HEART, "wait 900", "dump")
+    assert "No favourite tracks yet" in out and "library: count:" not in out, out[-1500:]
     print("ok: no database error logged for empty Favourites")
 
 

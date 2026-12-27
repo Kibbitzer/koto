@@ -12,5 +12,7 @@ void library_page_create(void);
  * open: Now Playing opens with it. False when there is nothing of the kind to play, or no library. */
 typedef enum { LIBRARY_SHUFFLE_FAV_ALBUMS, LIBRARY_SHUFFLE_FAV_TRACKS, LIBRARY_SHUFFLE_ALBUMS, LIBRARY_SHUFFLE_TRACKS } library_shuffle_t;
 bool library_page_shuffle(library_shuffle_t kind, bool open);
+/* The favourite albums, whole, in Albums' order or a random one; origin: the page they play from (origin.h). */
+bool library_play_fav_albums(bool shuffle, const char *origin);
 
 #endif

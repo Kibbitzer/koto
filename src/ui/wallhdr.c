@@ -73,12 +73,23 @@ void wallhdr_create(wallhdr_t *h, lv_obj_t *bar, vlist_t *list, pagebg_view_t *b
 	h->line = kit_hairline(box, KIT_MARGIN, LINE_Y, TEXT_W, ROLE_SEP);
 }
 
+int32_t wallhdr_h(void) {
+	return LINE_Y + 1;
+}
+
+void wallhdr_move(wallhdr_t *h, vlist_t *list) {
+	if (h->list == list) return;
+	h->list = list;
+	lv_obj_set_parent(h->box, vlist_header(list));
+}
+
 void wallhdr_show(wallhdr_t *h, bool on) {
 	int32_t gone = name_y() + lv_font_get_line_height(type_display); /* the scroll that takes the name under the bar */
 	if (on) {
-		vlist_set_header_h(h->list, LINE_Y + 1);
+		vlist_set_header_h(h->list, LINE_Y + 1 + h->extra);
 		nav_header_set_large_title_at(h->bar, gone); /* each time: the other header's name sets its own */
 	}
+	vlist_set_fastscroll_from(h->list, on ? BUTTONS_Y : 0); /* no bar over the covers: once Play is at the bar */
 	if (on == h->on) return;
 	h->on = on;
 	lv_obj_set_flag(h->box, LV_OBJ_FLAG_HIDDEN, !on);

@@ -371,8 +371,8 @@ def build_session(settings: Dict[str, str]) -> str:
         "#@ log ^dsp: .* eq=custom ",
         "",
         "mark history-stats",
-        # Library History clock (300, 154) -> Listening stats (200, 578), scroll, swipe back.
-        "tap 300 154",
+        # Library History clock (372, 154) -> Listening stats (200, 578), scroll, swipe back.
+        "tap 372 154",
         "sleep 600",
         "#@ sheet Listening stats",
         "tap 200 578",

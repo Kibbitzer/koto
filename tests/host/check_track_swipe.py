@@ -77,7 +77,7 @@ START = "queueadd end {}/m/39.flac"  # something loaded, so a track added does n
 FULL = "queueadd end {0}/m/39.flac {0}/m/38.flac"  # one to come: next and the end differ
 PAGES = {"Tracks": ["go tracks", "wait 500"],
          "an album": ["go album 1", "wait 500", "drag 240 600 240 200 200", "wait 1500"],
-         "Favourites": ["go library", "wait 400", "tap 372 155", "wait 400", "tapon Favourite tracks", "wait 1500"],
+         "Favourites": ["go library", "wait 400", "tap 300 155", "wait 1900"],
          "a playlist": ["go playlists", "wait 400", "tapon Mine", "wait 1500"],
          "an artist's tracks": ["go artists", "wait 400", "tapon Ann", "wait 800", "tapon All tracks \u203a", "wait 800"]}
 

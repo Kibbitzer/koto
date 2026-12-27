@@ -76,8 +76,6 @@ static struct {
 	int applied_sort;
 	bool applied_fav;
 	char applied_genre[256];
-	bool fav_visit;  /* opened with ALBUMS_FAVOURITES: the filter belongs to this history entry */
-	int kept_fav;    /* that entry's filter as its state kept it, -1 for none */
 	bool prefs_saving; /* async prefs_set pending so taps never fsync synchronously */
 	bool save_view_due, save_sort_due, save_fav_due;
 	/* What the active view currently holds, so returning via swipe-back skips redundant SQLite queries & rebinds. */
@@ -88,7 +86,7 @@ static struct {
 	int loaded_sort;
 	bool loaded_fav;
 	char loaded_genre[256];
-} s = {.kept_fav = -1};
+} s;
 
 static view_t *active(void) {
 	return s.view == V_GRID ? &s.grid : s.view == V_LIST ? &s.list : &s.flow;
@@ -148,6 +146,13 @@ static void load_prefs(void) {
 	if (!s.save_fav_due)
 		s.favourites = strcmp(prefs_get("albums.favourites", "0"), "1") == 0;
 	snprintf(s.genre_key, sizeof s.genre_key, "%s", prefs_get("albums.genre", ""));
+}
+
+lib_album_sort_t albums_sort(void) {
+	const char *sort = prefs_get("albums.sort", "title");
+	for (int i = 0; i < SORTS; i++)
+		if (strcmp(sort, sorts[i].pref) == 0) return sorts[i].sort;
+	return LIB_SORT_TITLE;
 }
 
 static void save_prefs_cb(void *ud) {
@@ -298,10 +303,8 @@ static void on_sheet(void *ud, int choice) {
 	}
 	if (choice == R_FAV) {
 		s.favourites = !s.favourites;
-		if (!s.fav_visit) { /* a favourites visit keeps it */
-			s.save_fav_due = true;
-			schedule_prefs_save();
-		}
+		s.save_fav_due = true;
+		schedule_prefs_save();
 		s.applied_fav = s.favourites;
 	} else if (choice >= R_SORT0 && choice < R_SORT0 + SORTS) {
 		s.sort = choice - R_SORT0;
@@ -513,10 +516,8 @@ static bool owns_touch(int32_t x, int32_t y) {
 /* ---- screen ---------------------------------------------------------------- */
 
 static void show(intptr_t arg, int32_t scroll_y) {
+	(void)arg;
 	load_prefs();
-	s.fav_visit = arg == ALBUMS_FAVOURITES;
-	if (s.fav_visit) s.favourites = s.kept_fav >= 0 ? s.kept_fav == 1 : true; /* on, or as the sheet left it */
-	s.kept_fav = -1;
 	bool same = s.loaded && s.loaded_view == s.view && s.loaded_lib == ui_library() && s.loaded_gen == ui_library_gen() &&
 		s.loaded_sort == s.sort && s.loaded_fav == s.favourites && strcmp(s.loaded_genre, s.genre_key) == 0 &&
 		s.sort == s.applied_sort && s.favourites == s.applied_fav && strcmp(s.genre_key, s.applied_genre) == 0;
@@ -544,16 +545,6 @@ static int32_t scroll_y(void) {
 	return place_now();
 }
 
-/* A favourites visit keeps its filter in its history entry, so a back to it (or a back swipe's preview) shows
- * it again; any other visit keeps nothing and reads albums.favourites. */
-static void save_state(char *out, size_t cap) {
-	snprintf(out, cap, "%s", s.fav_visit ? (s.favourites ? "1" : "0") : "");
-}
-
-static void restore_state(const char *state) {
-	s.kept_fav = state[0] ? state[0] == '1' : -1;
-}
-
 static void library_changed(void) {
 	if (!lv_obj_has_flag(s.scr.root, LV_OBJ_FLAG_HIDDEN)) refresh();
 	else s.loaded = false;
@@ -568,7 +559,7 @@ void albums_create(void) {
 	lv_obj_t *root = nav_make_root();
 	/* No now_playing_changed: an album shows no mark for the track playing. */
 	s.scr = (nav_screen_t){.root = root, .show = show, .scroll_y = scroll_y, .library_changed = library_changed,
-		.art_ready = art_ready, .save_state = save_state, .restore_state = restore_state, .owns_touch = owns_touch};
+		.art_ready = art_ready, .owns_touch = owns_touch};
 	s.header = nav_header(root, tr("Albums"), true);
 	nav_header_set_right(s.header, 2 * KIT_BAR_TARGET); /* the toggle and the sort button */
 	/* Transparent at rest, so the bar's hairline shows through them while a list is scrolled. */

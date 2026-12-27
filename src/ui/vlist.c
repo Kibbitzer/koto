@@ -41,6 +41,7 @@ struct vlist {
 	bool fs_disallowed; /* vlist_set_fastscroll_allowed(false): the page's A-Z strip shows */
 	bool fs_overlay, fs_autohide; /* as the page asked (vlist_set_fastscroll_overlay); fs_ovl/fs_auto add the pref */
 	bool fs_clear; /* vlist_set_fastscroll_clear: the bar leaves the rows' handles their touches */
+	int32_t fs_start; /* vlist_set_fastscroll_from; 0: the bar is the whole page's */
 	bool fs_long; /* the rows' hysteresis (fs_shown), whatever else holds the bar back */
 	bool fs_visible; /* the bar is shown (for an autohiding overlay: may show) */
 	bool fs_pending;
@@ -113,7 +114,7 @@ static int32_t fs_view_h(const vlist_t *v) {
 
 static void fs_update_thumb(vlist_t *v) {
 	if (!v->fs || !v->fs_visible || !v->scroller) return;
-	v->fs_thumb = fs_thumb(fs_view_h(v), content_h(v), lv_obj_get_scroll_y(v->scroller), fastscroll_track_h(v->fs), FS_MIN_THUMB);
+	v->fs_thumb = fs_thumb(fs_view_h(v), content_h(v) - v->fs_start, lv_obj_get_scroll_y(v->scroller) - v->fs_start, fastscroll_track_h(v->fs), FS_MIN_THUMB);
 	fastscroll_set_thumb(v->fs, v->fs_thumb.y, v->fs_thumb.len);
 }
 
@@ -170,6 +171,8 @@ static void refresh(vlist_t *v, bool force) {
 	}
 }
 
+static void fs_show_widget(vlist_t *v);
+
 /* An overlay when the page asks (the covers) or the pref is Fading; a Fading list's overlay always fades. */
 static bool fs_ovl(const vlist_t *v) {
 	return v->fs_overlay || fastscroll_mode() == FASTSCROLL_FADING;
@@ -194,6 +197,7 @@ static void on_scroll(lv_event_t *e) {
 	vlist_t *v = lv_event_get_user_data(e);
 	refresh(v, false);
 	if (!v->fs_visible) return;
+	fs_show_widget(v);
 	fs_update_thumb(v);
 	if (fs_ovl(v)) fastscroll_reveal(v->fs);
 }
@@ -301,13 +305,14 @@ void vlist_set_header_h(vlist_t *v, int32_t header_h) {
 	for (size_t i = 0; i < v->pool; i++)
 		if (v->bound[i] != UNBOUND) lv_obj_set_y(v->rows[i], (int32_t)row_y(v, v->bound[i]));
 	refresh(v, false);
+	fs_show_widget(v);
 	fs_update_thumb(v);
 }
 
 /* The rows' width: the scroller's less the page's inset or the bar's column, whichever is wider (an overlay
  * takes none, but for rows with controls at their right edge). True when it changed. */
 static bool apply_width(vlist_t *v) {
-	int32_t col = !v->fs_visible || (fs_ovl(v) && !v->fs_clear) ? 0 : AZSTRIP_ROWS_W;
+	int32_t col = !v->fs_visible || (v->fs_start && !v->fs_clear) || (fs_ovl(v) && !v->fs_clear) ? 0 : AZSTRIP_ROWS_W;
 	int32_t inset = v->right_inset > col ? v->right_inset : col;
 	lv_obj_update_layout(v->scroller);
 	int32_t w = lv_obj_get_width(v->scroller) - inset;
@@ -381,7 +386,7 @@ static bool fs_make(vlist_t *v) {
 /* The widget shows the bar while vlist does and the list is not hidden; placed again each time it appears. */
 static void fs_show_widget(vlist_t *v) {
 	if (!v->fs) return;
-	bool on = v->fs_visible && !v->hidden;
+	bool on = v->fs_visible && !v->hidden && (!v->fs_start || lv_obj_get_scroll_y(v->scroller) >= v->fs_start);
 	if (on == v->fs_widget_on) return;
 	v->fs_widget_on = on;
 	if (on) fastscroll_layout(v->fs, v->fs_to_bottom);
@@ -536,10 +541,10 @@ static size_t top_index(const vlist_t *v) {
  * finger); with bubble, the bubble then names the row at the top. */
 static void fs_apply(vlist_t *v, bool bubble) {
 	v->fs_pending = false;
-	int32_t view = fs_view_h(v), content = content_h(v), track = fastscroll_track_h(v->fs);
+	int32_t from = v->fs_start, view = fs_view_h(v), content = content_h(v) - from, track = fastscroll_track_h(v->fs);
 	int32_t len = fs_thumb(view, content, 0, track, FS_MIN_THUMB).len;
-	vlist_scroll_to(v, v->fs_grab ? fs_scroll_moved(v->fs_scroll0, v->fs_y - v->fs_y0, track, len, view, content)
-	                              : fs_scroll_for(v->fs_y, track, len, view, content));
+	vlist_scroll_to(v, from + (v->fs_grab ? fs_scroll_moved(v->fs_scroll0 - from, v->fs_y - v->fs_y0, track, len, view, content)
+	                                      : fs_scroll_for(v->fs_y, track, len, view, content)));
 	v->fs_applied = true;
 	v->fs_applied_y = v->fs_y;
 	if (!bubble || v->n == 0) return;
@@ -639,6 +644,14 @@ void vlist_set_fastscroll_allowed(vlist_t *v, bool allowed) {
 	if (!v || v->fs_disallowed == !allowed) return;
 	v->fs_disallowed = !allowed;
 	if (fs_update(v)) refresh(v, true);
+}
+
+void vlist_set_fastscroll_from(vlist_t *v, int32_t y) {
+	if (!v || v->fs_start == y) return;
+	v->fs_start = y;
+	fs_show_widget(v);
+	fs_update_thumb(v);
+	if (v->scroller && apply_width(v)) refresh(v, true);
 }
 
 void vlist_set_fastscroll_overlay(vlist_t *v, bool overlay, bool autohide) {

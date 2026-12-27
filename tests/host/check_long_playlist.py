@@ -14,7 +14,7 @@ BIN = REPO / "build/host/koto"
 SONG = REPO / "build/fixtures/album_1.flac"
 N = 6000
 GONE = {2, 40, 41, 1500, 2999, N - 1}  # entries whose files are not on the card
-HEART = "tap 372 155"  # in Library's bar
+HEART = "tap 300 155"  # in Library's bar
 
 
 class Rig:
@@ -91,7 +91,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="r1longpl-") as tmp:
         rig = Rig(Path(tmp))
         opened = {"a playlist": (["go playlists", "wait 400", "tapon Long"], there),
-                  "Favourites": (["go library", "wait 400", HEART, "wait 400", "tapon Favourite tracks"], music)}
+                  "Favourites": (["go library", "wait 400", HEART], music)}
         for what, (path, want) in opened.items():
             for soon in (True, False):
                 wait = "wait 30" if soon else "wait 4000"

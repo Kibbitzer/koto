@@ -24,6 +24,7 @@ typedef struct {
 	uint32_t color[PAGEBG_WALL]; /* their dominant colours, 0 not known */
 	style_ink_t ink;    /* Back's */
 	bool on;            /* the list's header is this one */
+	int32_t extra;      /* room under it for a control of the page's own (Favourites' switch), 0 at first */
 } wallhdr_t;
 
 /* The header in list's (whose bar and backdrop these are), not shown until wallhdr_show. */
@@ -31,6 +32,10 @@ void wallhdr_create(wallhdr_t *h, lv_obj_t *bar, vlist_t *list, pagebg_view_t *b
 	lv_event_cb_t on_shuffle, void *ud);
 /* Shown in the list's header, at its height; or not, and the caller sets the height and the bar's title for its own. */
 void wallhdr_show(wallhdr_t *h, bool on);
+/* The header goes to another list of the page's, under the same bar: before the wallhdr_show that sizes it there. */
+void wallhdr_move(wallhdr_t *h, vlist_t *list);
+/* Its height without extra. */
+int32_t wallhdr_h(void);
 /* The name, the line under it, and Play and Shuffle (buttons: there are songs), Play in Spotify's green or the accent. */
 void wallhdr_set(wallhdr_t *h, const char *name, const char *meta, bool buttons, bool green);
 /* The albums whose covers it shows, the newest first (their cover and color; one without a cover is passed over). */

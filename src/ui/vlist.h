@@ -77,6 +77,9 @@ void vlist_set_fastscroll_allowed(vlist_t *, bool allowed);
  * and only the right FS_CLEAR_W of its column takes touches, so a press on a handle's icon is never the bar's. */
 enum { FS_CLEAR_W = 32 };
 void vlist_set_fastscroll_clear(vlist_t *, bool clear);
+/* For a header that is a picture: the bar shows once the list has scrolled y, its track then runs from there to the last
+ * row, and the rows, which end left of it by themselves, keep their full width. 0 (at first): from the page's top. */
+void vlist_set_fastscroll_from(vlist_t *, int32_t y);
 void vlist_set_fastscroll_overlay(vlist_t *, bool overlay, bool autohide);
 /* The bar's column runs to the parent's bottom (no mini player under the list: a sheet, the recap) rather than
  * ending above the mini player. Off by default. */

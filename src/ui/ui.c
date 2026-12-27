@@ -1882,7 +1882,8 @@ bool ui_open_page(ui_page_t page) {
 	} else if (page != UI_PAGE_FAVOURITES) {
 		bool card = page == UI_PAGE_BOOKS || page == UI_PAGE_SEARCH || page == UI_PAGE_ALBUMS || page == UI_PAGE_ARTISTS;
 		if (card && !ui_library()) why = tr("No card");
-	} else if (ui_library() && !library_has_favourites(ui_library())) {
+	} else if (ui_library() && !library_has_favourites(ui_library()) &&
+		!library_album_count(ui_library(), &(lib_album_query_t){.favourites = true})) {
 		why = tr("No favourites yet");
 	}
 	if (why) {

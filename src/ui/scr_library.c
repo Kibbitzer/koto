@@ -68,53 +68,50 @@ static bool fav_tracks(void) {
 	return library_has_favourites(ui_library());
 }
 
-enum { FAV_ALBUMS, FAV_TRACKS };
-
-static void on_fav_sheet(void *ud, int choice) {
-	(void)ud;
-	if (choice == FAV_ALBUMS && fav_albums()) {
-		nav_go(SCR_ALBUMS, ALBUMS_FAVOURITES);
-	} else if (choice == FAV_TRACKS && fav_tracks()) {
-		nav_go(SCR_PLAYLIST, 0); /* the Favourites page */
-	}
-}
-
 static void on_history(lv_event_t *e) {
 	sheet_pop_from(lv_event_get_current_target_obj(e));
 	history_open_sheet();
 }
 
 static void on_heart(lv_event_t *e) {
-	sheet_pop_from(lv_event_get_current_target_obj(e));
-	sheet_row_t rows[2] = {
-		[FAV_ALBUMS] = {.kind = SHEET_ROW_VALUE, .text = tr("Favourite albums"), .dim = fav_albums() == 0},
-		[FAV_TRACKS] = {.kind = SHEET_ROW_VALUE, .text = tr("Favourite tracks"), .dim = !fav_tracks()},
-	};
-	sheet_open_rows(tr("Favourites"), rows, 2, on_fav_sheet, NULL);
+	(void)e;
+	nav_go(SCR_PLAYLIST, 0); /* the Favourites page */
+}
+
+static void on_heart_press(lv_event_t *e) {
+	(void)e;
 	playlist_favourites_prepare();
 }
 
 enum { SH_FAV_ALBUMS = LIBRARY_SHUFFLE_FAV_ALBUMS, SH_FAV_TRACKS = LIBRARY_SHUFFLE_FAV_TRACKS,
 	SH_ALBUMS = LIBRARY_SHUFFLE_ALBUMS, SH_TRACKS = LIBRARY_SHUFFLE_TRACKS };
 
-/* The query's albums played in a random order, each one's tracks together and in track order, with the engine's
- * shuffle off: as many of them, at random, as LIB_QUEUE_PLAY_MAX tracks need. */
-static bool shuffle_albums(bool favourites, bool open) {
+/* The query's albums played, each one's tracks together and in track order, with the engine's shuffle off: in a random
+ * order, as many of them, at random, as LIB_QUEUE_PLAY_MAX tracks need; or in the query's, the first that do. */
+static bool play_albums(const lib_album_query_t *q, bool shuffle, const char *origin, bool open) {
 	library_t *lib = ui_library();
 	const ui_actions_t *act = ui_actions();
 	if (!lib || !act) return false;
 	bool played = false;
-	lib_album_query_t q = {.favourites = favourites};
-	size_t na = library_album_count(lib, &q);
+	size_t na = library_album_count(lib, q);
 	lib_album_t *albums = na ? malloc(na * sizeof *albums) : NULL;
-	na = albums ? library_albums(lib, &q, 0, na, albums) : 0;
+	na = albums ? library_albums(lib, q, 0, na, albums) : 0;
 	size_t *counts = na ? malloc(na * sizeof *counts) : NULL;
 	size_t *picked = na ? malloc(na * sizeof *picked) : NULL;
 	char ***paths = na ? calloc(na, sizeof *paths) : NULL;
 	size_t total = 0;
 	if (counts && picked && paths) {
 		for (size_t i = 0; i < na; i++) counts[i] = (size_t)albums[i].tracks;
-		na = albums_pick(counts, na, (uint32_t)rand() ^ lv_tick_get(), LIB_QUEUE_PLAY_MAX, picked);
+		if (shuffle) {
+			na = albums_pick(counts, na, (uint32_t)rand() ^ lv_tick_get(), LIB_QUEUE_PLAY_MAX, picked);
+		} else {
+			size_t k = 0;
+			for (size_t sum = 0; k < na && sum < LIB_QUEUE_PLAY_MAX; k++) {
+				picked[k] = k;
+				sum += counts[k];
+			}
+			na = k;
+		}
 		for (size_t i = 0; i < na; i++) {
 			lib_track_query_t tq = {.scope = LIB_TRACKS_ALBUM, .id = albums[picked[i]].id};
 			counts[i] = library_track_paths(lib, &tq, &paths[i]);
@@ -125,14 +122,15 @@ static bool shuffle_albums(bool favourites, bool open) {
 	}
 	size_t *order = total ? malloc(total * sizeof *order) : NULL;
 	const char **flat = total ? malloc(total * sizeof *flat) : NULL;
-	if (order && flat && album_blocks(counts, na, (uint32_t)rand() ^ lv_tick_get(), order) == total) {
+	for (size_t i = 0; order && !shuffle && i < total; i++) order[i] = i;
+	if (order && flat && (!shuffle || album_blocks(counts, na, (uint32_t)rand() ^ lv_tick_get(), order) == total)) {
 		size_t k = 0;
 		for (size_t i = 0; i < na; i++)
 			for (size_t j = 0; j < counts[i]; j++) flat[k++] = paths[i][j];
 		const char **play = malloc(total * sizeof *play);
 		if (play) {
 			for (size_t i = 0; i < total; i++) play[i] = flat[order[i]];
-			act->play(play, total, 0, 0, favourites ? tr("Favourite albums") : tr("Albums"), "");
+			act->play(play, total, 0, 0, q->favourites ? tr("Favourite albums") : tr("Albums"), origin);
 			if (open) nowplaying_open_soon();
 			played = true;
 			free(play);
@@ -163,7 +161,13 @@ bool library_page_shuffle(library_shuffle_t kind, bool open) {
 	if (!ui_library()) return false;
 	bool fav = kind == LIBRARY_SHUFFLE_FAV_ALBUMS || kind == LIBRARY_SHUFFLE_FAV_TRACKS;
 	bool albums = kind == LIBRARY_SHUFFLE_FAV_ALBUMS || kind == LIBRARY_SHUFFLE_ALBUMS;
-	return albums ? shuffle_albums(fav, open) : shuffle_tracks(fav, open);
+	lib_album_query_t q = {.favourites = fav};
+	return albums ? play_albums(&q, true, "", open) : shuffle_tracks(fav, open);
+}
+
+bool library_play_fav_albums(bool shuffle, const char *origin) {
+	lib_album_query_t q = {.favourites = true, .sort = albums_sort()};
+	return play_albums(&q, shuffle, origin, false);
 }
 
 static void on_shuffle_sheet(void *ud, int choice) {
@@ -326,18 +330,20 @@ void library_page_create(void) {
 	style_text(search_label, type_label, ROLE_HEADER); /* as the back label */
 	lv_label_set_text(search_label, tr("Search"));
 	lv_obj_center(search_label);
-	/* The shuffle, the heart and History's clock at the right end of the large title's block, as tall as it: the list
-	 * would cut a 72 px target at its top. In from the edge by what ends the last one's glyph level with Search's text. */
+	/* The heart, History's clock and the shuffle at the right end of the large title's block, as tall as it: the list
+	 * would cut a 72 px target at its top. The heart, tapped most, is the one with a free side. In from the edge by what
+	 * ends the last one's glyph level with Search's text. */
 	lv_point_t sz;
 	lv_text_get_size(&sz, tr("Search"), type_label, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 	int32_t in = LV_MAX((SEARCH_W - sz.x) / 2 - (KIT_BAR_TARGET - BAR_GLYPH_W) / 2, 0);
 	static const struct {
 		const char *glyph;
 		lv_event_cb_t cb;
-	} btns[] = {{ICON_SHUFFLE, on_shuffle}, {ICON_HEART, on_heart}, {ICON_CLOCK_COUNTER_CLOCKWISE, on_history}};
+	} btns[] = {{ICON_SHUFFLE, on_shuffle}, {ICON_CLOCK_COUNTER_CLOCKWISE, on_history}, {ICON_HEART, on_heart}};
 	for (int i = 0; i < 3; i++) {
 		lv_obj_t *b = kit_icon_button(top, btns[i].glyph, 480 - in - (i + 1) * KIT_BAR_TARGET, 0, btns[i].cb, NULL);
 		lv_obj_set_height(b, KIT_LARGE_TITLE_H);
+		if (btns[i].cb == on_heart) lv_obj_add_event_cb(b, on_heart_press, LV_EVENT_PRESSED, NULL);
 	}
 
 	static const struct {

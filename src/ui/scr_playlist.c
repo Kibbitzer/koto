@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "src/core/lang.h"
+#include "src/core/prefs.h"
 #include "src/library/m3u.h"
 #include "src/library/plfile.h"
 #include "src/library/userdata.h"
@@ -24,8 +25,13 @@
 #include "src/ui/pagebg.h"
 #include "src/ui/pagehdr.h"
 #include "src/ui/playbtn.h"
+#include "src/ui/rowcache.h"
 #include "src/ui/rows.h"
+#include "src/ui/scr_album.h"
+#include "src/ui/scr_albums.h"
+#include "src/ui/scr_library.h"
 #include "src/ui/scr_plname.h"
+#include "src/ui/segtabs.h"
 #include "src/ui/sheet.h"
 #include "src/ui/theme.h"
 #include "src/ui/thumbs.h"
@@ -45,6 +51,11 @@
 #define LIST_TOP (KIT_STATUS_H + KIT_TOPBAR_H) /* where the list is on the screen */
 #define AUTOSCROLL_MS 16
 #define FILE_CAP 1100
+/* Favourites' switch, under its header's buttons and as wide as them. */
+#define SEG_W (480 - 2 * KIT_MARGIN)
+#define SEG_ROOM (SEGTABS_H + 8) /* and the gap to the rows */
+#define SEG_UP 4             /* it starts this far into the header's foot, which was a hairline's */
+#define EMPTY_H 120          /* the line that says why the side has no rows */
 /* The entries are looked up a slice at a time (a playlist may have thousands): the first of them before the page shows,
  * the rest behind it, WORK_MS of every WORK_TICK_MS, or of every WORK_HOLD_MS while the page moves. */
 #define SLICE 32
@@ -62,6 +73,13 @@ static struct {
 	lv_obj_t *header, *meta, *play, *shuffle, *edit, *edit_label, *more, *flt;
 	pagehdr_t hdr;    /* the mosaic (Favourites' heart), the name and the hairline */
 	wallhdr_t wall;   /* Favourites' header in hdr's place, when any of them has a cover */
+	/* Favourites has two sides, its tracks (list) and its albums, a list each; the header is in the one that shows. */
+	vlist_t *albums;
+	rowcache_t *album_rows;
+	size_t n_albums;
+	bool on_albums;  /* never for a file playlist */
+	int kept;        /* the side a history entry had (SIDE_*), -1 for none: the one used last */
+	lv_obj_t *seg, *empty;
 	pagebg_view_t bg; /* the backdrop, from the mosaic's first cover, or the wall */
 	vlist_t *list;
 	bool favourites;
@@ -98,7 +116,22 @@ static struct {
 	int32_t row_w; /* the rows' width as last bound: 480, or less beside the fast-scroll bar */
 	lv_timer_t *drag_timer;
 	lv_indev_t *drag_indev;
-} s;
+} s = {.kept = -1};
+
+enum { SIDE_TRACKS, SIDE_ALBUMS };
+/* In the history entry, the queue's origin and favourites.side; an origin from before the switch has none: tracks. */
+static const char *const side_names[] = {"tracks", "albums"};
+
+/* The list that shows. */
+static vlist_t *shown(void) {
+	return s.on_albums ? s.albums : s.list;
+}
+
+/* What tells the page's queue apart from its other side's (playbtn.h); NULL for a file playlist. */
+static const char *side_key(void) {
+	if (!s.favourites) return NULL;
+	return !s.on_albums && origin_is(ui_playing_origin(), SCR_PLAYLIST, 0, "") ? "" : side_names[s.on_albums];
+}
 
 static int64_t now_ms(void) {
 	struct timespec ts;
@@ -153,20 +186,29 @@ static void on_tap(lv_event_t *e) {
 	request(PLAY_ROW, vlist_index_of(lv_event_get_current_target(e)));
 }
 
+static void play_fav_albums(bool shuffle) {
+	char origin[600];
+	origin_now(origin, sizeof origin);
+	library_play_fav_albums(shuffle, origin);
+}
+
 static void on_play(lv_event_t *e) {
 	(void)e;
-	if (!playbtn_toggle(SCR_PLAYLIST, (intptr_t)s.id, NULL)) request(PLAY, 0);
+	if (playbtn_toggle(SCR_PLAYLIST, (intptr_t)s.id, side_key())) return;
+	if (s.on_albums) play_fav_albums(false);
+	else request(PLAY, 0);
 }
 
 static void sync_play(void) {
-	playbtn_t st = playbtn_state(SCR_PLAYLIST, (intptr_t)s.id, NULL);
+	playbtn_t st = playbtn_state(SCR_PLAYLIST, (intptr_t)s.id, side_key());
 	playbtn_set(s.play, st);
 	playbtn_set(s.wall.play, st);
 }
 
 static void on_shuffle(lv_event_t *e) {
 	(void)e;
-	request(SHUFFLE, 0);
+	if (s.on_albums) play_fav_albums(true);
+	else request(SHUFFLE, 0);
 }
 
 static void refresh(int32_t scroll_y);
@@ -176,7 +218,7 @@ static void refresh_bg(void);
 /* A favourite was added or removed from the sheet. */
 static void after_favourite(void) {
 	if (!s.favourites) return;
-	refresh(vlist_scroll_y(s.list));
+	refresh(vlist_scroll_y(shown()));
 	refresh_bg();
 }
 
@@ -344,20 +386,57 @@ static size_t covers_of(char *const *paths, size_t n, bool art, size_t max, lib_
 	return k;
 }
 
+static bool has_cover(const lib_album_t *a, size_t n, const char *cover) {
+	for (size_t i = 0; i < n; i++)
+		if (strcmp(a[i].cover, cover) == 0) return true;
+	return false;
+}
+
+/* Up to PAGEBG_WALL of the favourite albums that have a cover, put after out's k, those not in it. */
+static size_t add_fav_albums(size_t k, lib_album_t *out) {
+	if (k == PAGEBG_WALL || !ui_library()) return k;
+	lib_album_t *more = malloc(2 * PAGEBG_WALL * sizeof *more);
+	lib_album_query_t q = {.favourites = true, .sort = albums_sort()};
+	size_t m = more ? library_albums(ui_library(), &q, 0, 2 * PAGEBG_WALL, more) : 0;
+	for (size_t i = 0; i < m && k < PAGEBG_WALL; i++)
+		if (more[i].cover[0] && !has_cover(out, k, more[i].cover)) out[k++] = more[i];
+	free(more);
+	return k;
+}
+
+/* A side's wall: its own covers, then the other side's where it has too few. */
+static size_t wall_covers(bool albums, char *const *paths, size_t n, lib_album_t *out) {
+	if (!albums) return add_fav_albums(covers_of(paths, n, true, PAGEBG_WALL, out), out);
+	size_t k = add_fav_albums(0, out);
+	lib_album_t *more = k < PAGEBG_WALL ? malloc(PAGEBG_WALL * sizeof *more) : NULL;
+	size_t m = more ? covers_of(paths, n, true, PAGEBG_WALL, more) : 0;
+	for (size_t i = 0; i < m && k < PAGEBG_WALL; i++)
+		if (!has_cover(out, k, more[i].cover)) out[k++] = more[i];
+	free(more);
+	return k;
+}
+
+/* The side a visit opens on: the one used last. */
+static bool last_side(void) {
+	return strcmp(prefs_get("favourites.side", ""), side_names[SIDE_ALBUMS]) == 0;
+}
+
 void playlist_favourites_prepare(void) {
 	char **paths = NULL;
 	size_t n = ui_library() ? library_favourite_paths(ui_library(), COVER_SCAN, &paths) : 0;
 	n = keep_there(paths, n, true);
 	lib_album_t *albums = malloc(PAGEBG_WALL * sizeof *albums);
-	for (size_t k = albums ? covers_of(paths, n, true, PAGEBG_WALL, albums) : 0; k-- > 0;)
-		thumbs_prefetch(albums[k].cover, PAGEBG_W / PAGEBG_WALL_SIDE);
+	bool side = last_side();
+	for (int other = 1; albums && other >= 0; other--) /* the newest asked for is read first: the side that opens */
+		for (size_t k = wall_covers(side != other, paths, n, albums); k-- > 0;)
+			thumbs_prefetch(albums[k].cover, PAGEBG_W / PAGEBG_WALL_SIDE);
 	free(albums);
 	library_free_paths(paths, n);
 }
 
 /* The albums for a file playlist's mosaic; for Favourites' wall, those with a cover. */
 static void pick_covers(void) {
-	s.n_covers = covers_of(s.paths, s.n, s.favourites, s.favourites ? PAGEBG_WALL : MOSAIC_COVERS, s.covers);
+	s.n_covers = s.favourites ? wall_covers(s.on_albums, s.paths, s.n, s.covers) : covers_of(s.paths, s.n, false, MOSAIC_COVERS, s.covers);
 	if (s.favourites) wallhdr_covers(&s.wall, s.covers, s.n_covers);
 }
 
@@ -366,13 +445,30 @@ static void set_name(void);
 /* The header the list has: Favourites' wall when there is a cover for it, else the picture with the name beside it. */
 static void pick_header(void) {
 	bool wall = s.favourites && s.n_covers;
-	bool was = s.wall.on;
+	bool was = s.wall.on, empty = s.favourites && !(s.on_albums ? s.n_albums : s.n);
+	int32_t extra = !s.favourites ? 0 : empty ? SEG_ROOM + EMPTY_H : SEG_ROOM;
+	int32_t foot = (wall ? wallhdr_h() : PAGEHDR_H) - SEG_UP;
+	lv_obj_t *head = vlist_header(shown());
+	if (lv_obj_get_parent(s.hdr.box) != head) {
+		lv_obj_set_parent(s.hdr.box, head);
+		lv_obj_set_parent(s.seg, head);
+		lv_obj_set_parent(s.empty, head);
+	}
+	wallhdr_move(&s.wall, shown());
+	s.wall.extra = extra;
+	lv_obj_set_y(s.seg, foot);
+	lv_obj_set_y(s.empty, foot + SEG_ROOM + 12);
+	lv_obj_set_flag(s.seg, LV_OBJ_FLAG_HIDDEN, !s.favourites);
+	lv_obj_set_flag(s.empty, LV_OBJ_FLAG_HIDDEN, !empty);
+	if (empty) kit_label_set(s.empty, s.on_albums ? tr("No favourite albums yet. Long-press an album to add it.")
+		: tr("No favourite tracks yet. Long-press a track to add it."));
 	lv_obj_set_flag(s.hdr.box, LV_OBJ_FLAG_HIDDEN, wall);
 	wallhdr_show(&s.wall, wall);
 	if (wall) s.hdr.behind = 0; /* the rows lie on the page's own colour, below the wall */
-	else if (was) {
-		vlist_set_header_h(s.list, PAGEHDR_H);
-		set_name();
+	else {
+		vlist_set_header_h(shown(), PAGEHDR_H + extra);
+		if (s.favourites) vlist_set_fastscroll_from(shown(), PAGEHDR_BUTTONS_Y); /* as under the wall */
+		if (was) set_name();
 	}
 }
 
@@ -391,23 +487,23 @@ static bool visible(void) {
  * when nothing changed. */
 static void refresh_bg(void) {
 	if (s.wall.on) {
-		wallhdr_bind_bg(&s.wall, s.n > 0);
+		wallhdr_bind_bg(&s.wall, false); /* the switch stands at its foot */
 		return;
 	}
 	const lib_album_t *a = NULL;
 	for (size_t i = 0; !a && i < s.n_covers; i++)
 		if (s.covers[i].cover[0]) a = &s.covers[i];
 	bool over = pagebg_view_bind_playlist(&s.bg, a ? a->cover : "", a ? a->color : 0, PAGEHDR_FADE_Y,
-		vlist_scroll_y(s.list));
+		vlist_scroll_y(shown()));
 	pagehdr_over_begin(&s.hdr, &s.bg, over);
 	bind_art();
-	pagehdr_over_end(&s.hdr, &s.bg, true);
+	pagehdr_over_end(&s.hdr, &s.bg, !s.favourites);
 }
 
 static void on_scroll(lv_event_t *e) {
 	(void)e;
 	if (s.wall.on) wallhdr_scrolled(&s.wall);
-	else pagebg_view_scroll(&s.bg, vlist_scroll_y(s.list));
+	else pagebg_view_scroll(&s.bg, vlist_scroll_y(shown()));
 }
 
 static void swipe_cancelled(void) {
@@ -417,8 +513,10 @@ static void swipe_cancelled(void) {
 /* The header's line ("4 tracks · 16 min", the time once it is known) and buttons for s.n entries; empty says why. */
 static void set_meta(const char *empty) {
 	char text[256];
-	if (s.n) fmt_tracks(text, sizeof text, s.n);
-	if (s.n && s.total_ms) {
+	bool any = s.on_albums ? s.n_albums > 0 : s.n > 0;
+	if (s.on_albums) fmt_albums(text, sizeof text, s.n_albums);
+	else if (s.n || s.favourites) fmt_tracks(text, sizeof text, s.n);
+	if (!s.on_albums && s.n && s.total_ms) {
 		char len[48];
 		fmt_listen(len, sizeof len, s.total_ms);
 		size_t k = strlen(text);
@@ -433,12 +531,12 @@ static void set_meta(const char *empty) {
 		/* TR: %1$s is the most entries kept, %2$s the playlist's real count (a number each). */
 		snprintf(text + k, sizeof text - k, tr("The first %1$s of %2$s"), max, all);
 	}
-	const char *meta = s.n ? text : empty;
+	const char *meta = s.n || s.favourites ? text : empty; /* a side of Favourites says why under the switch */
 	if (s.pending && s.checked < s.n) meta = tr("Loading\xe2\x80\xa6");
-	if (s.wall.on) wallhdr_set(&s.wall, s.name, meta, s.n > 0, false);
+	if (s.wall.on) wallhdr_set(&s.wall, s.name, meta, any, false);
 	kit_label_set(s.meta, meta);
 	lv_obj_t *b[] = {s.play, s.shuffle};
-	for (int k = 0; k < 2; k++) lv_obj_set_flag(b[k], LV_OBJ_FLAG_HIDDEN, !s.n);
+	for (int k = 0; k < 2; k++) lv_obj_set_flag(b[k], LV_OBJ_FLAG_HIDDEN, !any);
 }
 
 /* The header's name, and the line under it as tall as the rest of the column beside the picture: a note ("No tracks of
@@ -454,7 +552,6 @@ static void set_name(void) {
 static void sync_bar(void);
 
 static const char *empty_text(void) {
-	if (s.favourites) return tr("Long-press a track to add it here");
 	return s.missing ? tr("No tracks of this playlist are on the card") : tr("No tracks yet. Long-press a track or album to add it.");
 }
 
@@ -549,12 +646,12 @@ static void work_tick(lv_timer_t *t) {
 	uint32_t still = touch_still_ms();
 	if (!still && (s.checked < s.n || s.refresh_due)) return;
 	if (s.refresh_due && !s.pending) {
-		refresh(vlist_scroll_y(s.list));
+		refresh(vlist_scroll_y(shown()));
 		refresh_bg();
 		return;
 	}
 	/* Give the page slide and scrolling priority, but not a continuously scrolling title. */
-	bool moving = still < STILL_MS || lv_obj_is_scrolling(vlist_scroller(s.list)) ||
+	bool moving = still < STILL_MS || lv_obj_is_scrolling(vlist_scroller(shown())) ||
 		(lv_anim_count_running() > 0 && lv_tick_elaps(s.work_from) < WORK_HOLD_MS);
 	if (!s.pending && moving && lv_tick_elaps(s.work_at) < WORK_HOLD_MS) return;
 	int64_t t0 = now_ms();
@@ -681,11 +778,112 @@ static void free_paths(void) {
 static void refresh(int32_t scroll_y) {
 	free_paths();
 	s.n = ui_library() ? library_favourite_paths(ui_library(), 0, &s.paths) : 0;
-	work_start(scroll_y);
+	work_start(s.on_albums ? 0 : scroll_y);
+	rowcache_clear(s.album_rows);
+	s.n_albums = ui_library() ? library_album_count(ui_library(), &(lib_album_query_t){.favourites = true}) : 0;
 	pick_covers();
 	pick_header();
 	vlist_set_count(s.list, s.n);
+	if (s.on_albums) vlist_set_count(s.albums, (s.n_albums + 1) / 2);
 	set_meta(empty_text());
+}
+
+/* ---- Favourites' albums, and the switch --------------------------------------------- */
+
+static size_t fetch_albums(void *ud, size_t offset, size_t limit, void *out) {
+	(void)ud;
+	lib_album_query_t q = {.favourites = true, .sort = albums_sort()};
+	return ui_library() ? library_albums(ui_library(), &q, offset, limit, out) : 0;
+}
+
+static const lib_album_t *cell_album(lv_obj_t *cell) {
+	return rowcache_get(s.album_rows, vlist_index_of(lv_obj_get_parent(cell)) * 2 + (size_t)lv_obj_get_index(cell));
+}
+
+static void on_cell_press(lv_event_t *e) {
+	album_prepare(cell_album(lv_event_get_current_target_obj(e)));
+}
+
+static void on_cell_tap(lv_event_t *e) {
+	lv_obj_t *cell = lv_event_get_current_target_obj(e);
+	const lib_album_t *a = cell_album(cell);
+	if (!a) return;
+	nav_hero_from(lv_obj_get_child(cell, 0));
+	nav_go(SCR_ALBUM, (intptr_t)a->id);
+}
+
+static void on_cell_long(lv_obj_t *cell) {
+	const lib_album_t *a = cell_album(cell);
+	if (a) rows_album_sheet(a, after_favourite);
+}
+
+static lv_obj_t *make_pair(void *ud, lv_obj_t *parent) {
+	lv_obj_t *r = rows_make_album_pair(ud, parent);
+	for (int c = 0; c < 2; c++) {
+		lv_obj_t *cell = lv_obj_get_child(r, c);
+		lv_obj_add_event_cb(cell, on_cell_tap, LV_EVENT_SHORT_CLICKED, NULL);
+		lv_obj_add_event_cb(cell, on_cell_press, LV_EVENT_PRESSED, NULL);
+		rows_on_long_press(cell, on_cell_long);
+	}
+	return r;
+}
+
+static void bind_pair(void *ud, lv_obj_t *row, size_t i) {
+	(void)ud;
+	for (int c = 0; c < 2; c++) rows_bind_album_cell(row, c, rowcache_get(s.album_rows, i * 2 + (size_t)c), NULL);
+}
+
+static void albums_label(void *ud, size_t row, char *buf, size_t cap) {
+	(void)ud;
+	fmt_place(buf, cap, row * 2 + 1, s.n_albums);
+}
+
+/* The side's list in view and its half of the switch lit; the header is pick_header's to move. */
+static void side_show(void) {
+	vlist_set_hidden(s.list, s.on_albums);
+	vlist_set_hidden(s.albums, !s.on_albums);
+	nav_header_track(s.header, vlist_scroller(shown()));
+	segtabs_select(s.seg, s.on_albums ? SIDE_ALBUMS : SIDE_TRACKS);
+}
+
+/* The header stays where it is: both sides have it at the same height. */
+static void on_side(int side) {
+	bool albums = side == SIDE_ALBUMS;
+	if (!s.favourites || albums == s.on_albums) return;
+	int32_t y = vlist_scroll_y(shown());
+	cancel_request();
+	s.on_albums = albums;
+	prefs_set("favourites.side", side_names[albums]);
+	side_show();
+	pick_covers();
+	pick_header();
+	if (albums) vlist_set_count(s.albums, (s.n_albums + 1) / 2);
+	else vlist_rebind(s.list); /* covers that came in while it was hidden */
+	set_meta(empty_text());
+	sync_play();
+	vlist_scroll_to(shown(), y);
+	refresh_bg();
+}
+
+static void make_seg(void) {
+	lv_obj_t *head = vlist_header(s.list);
+	const char *const names[] = {tr("Tracks"), tr("Albums")};
+	s.seg = segtabs_create(head, KIT_MARGIN, 0, SEG_W, names, 2, on_side);
+	s.empty = lv_label_create(head);
+	style_text(s.empty, type_label, ROLE_TEXT_DIM);
+	lv_label_set_long_mode(s.empty, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_width(s.empty, SEG_W);
+	lv_obj_set_x(s.empty, KIT_MARGIN);
+	lv_obj_add_flag(s.empty, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* A history entry keeps its side, so Back to it shows it again whatever another visit chose since. */
+static void save_side(char *out, size_t cap) {
+	snprintf(out, cap, "%s", s.favourites ? side_names[s.on_albums] : "");
+}
+
+static void restore_side(const char *state) {
+	s.kept = strcmp(state, side_names[SIDE_ALBUMS]) == 0 ? SIDE_ALBUMS : SIDE_TRACKS;
 }
 
 /* The playlist file whole, NUL-terminated (len bytes before the NUL); NULL with why when it
@@ -1074,6 +1272,10 @@ static void show(intptr_t arg, int32_t scroll_y) {
 	s.total_ms = 0;
 	s.editing = s.dirty = false;
 	s.favourites = arg == 0;
+	int side = s.kept >= 0 ? s.kept : last_side();
+	s.kept = -1;
+	s.on_albums = s.favourites && side == SIDE_ALBUMS;
+	side_show();
 	s.id = arg;
 	s.file[0] = '\0';
 	lib_playlist_t p;
@@ -1096,12 +1298,12 @@ static void show(intptr_t arg, int32_t scroll_y) {
 	}
 	sync_bar();
 	sync_play();
-	vlist_scroll_to(s.list, scroll_y);
+	vlist_scroll_to(shown(), scroll_y);
 	refresh_bg(); /* and the mosaic */
 }
 
 static int32_t scroll_y(void) {
-	return vlist_scroll_y(s.list);
+	return vlist_scroll_y(shown());
 }
 
 /* A scan may add or remove favourites' files, and make a file entry's title known. */
@@ -1113,7 +1315,7 @@ static void library_changed(void) {
 			work_on();
 			return;
 		}
-		refresh(vlist_scroll_y(s.list));
+		refresh(vlist_scroll_y(shown()));
 		refresh_bg();
 	} else {
 		pick_covers();
@@ -1124,7 +1326,7 @@ static void library_changed(void) {
 }
 
 static void rebind(void) {
-	if (visible()) vlist_rebind(s.list);
+	if (visible()) vlist_rebind(shown());
 }
 
 /* The entry the mark just left or came to: a bind reads the library for each row, and only these two change. */
@@ -1168,10 +1370,16 @@ void playlist_create(void) {
 	lv_obj_t *root = nav_make_root();
 	s.scr = (nav_screen_t){.root = root, .show = show, .scroll_y = scroll_y, .library_changed = library_changed,
 						   .now_playing_changed = now_playing_changed, .play_state_changed = play_state_changed, .art_ready = art_ready, .available = available,
-						   .hide = hide, .owns_touch = owns_touch, .swipe_cancelled = swipe_cancelled, .backdrop = true};
+						   .hide = hide, .owns_touch = owns_touch, .swipe_cancelled = swipe_cancelled, .save_state = save_side, .restore_state = restore_side,
+						   .backdrop = true};
 	s.header = nav_header(root, tr("Playlist"), true);
 	s.list = vlist_create(rows_body(root), KIT_ROW_H, PAGEHDR_H, make_row, bind_row, NULL);
 	vlist_set_fastscroll(s.list, NULL, NULL);
+	s.album_rows = rowcache_create(sizeof(lib_album_t), 16, 4, fetch_albums, NULL);
+	s.albums = vlist_create(lv_obj_get_parent(vlist_scroller(s.list)), ROWS_GRID_H, PAGEHDR_H, make_pair, bind_pair, NULL);
+	vlist_set_fastscroll(s.albums, albums_label, NULL);
+	vlist_set_hidden(s.albums, true);
+	lv_obj_add_event_cb(vlist_scroller(s.albums), on_scroll, LV_EVENT_SCROLL, NULL);
 	s.row_w = 480;
 	nav_header_track(s.header, vlist_scroller(s.list));
 	lv_obj_add_event_cb(vlist_scroller(s.list), on_scroll, LV_EVENT_SCROLL, NULL);
@@ -1208,6 +1416,7 @@ void playlist_create(void) {
 	s.shuffle = pagehdr_button(&s.hdr, KIT_BUTTON_SECONDARY, ICON_SHUFFLE, tr("Shuffle"), on_shuffle, NULL);
 	pagehdr_place_buttons(s.play, s.shuffle);
 	wallhdr_create(&s.wall, s.header, s.list, &s.bg, on_play, on_shuffle, NULL);
+	make_seg();
 	pagebg_view_create(&s.bg, root); /* behind the bar and the list */
 	style_listen(appearance_changed);
 	nav_register(SCR_PLAYLIST, &s.scr);

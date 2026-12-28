@@ -198,7 +198,7 @@
  *   spplay <key> <start> [shuffle]  the sp_play action: the list's playable items from item <start> as the queue
  *   splistopen <key> <title>   opens SCR_SP_LIST on that list (sp_list_open, as a row's tap does)
  *   spfake <line>              a FAKE frame to the helper (r1spot --fake; its refuse, unplayable, drop-after, net-back,
- *                              slow-read, crash, blocking, signed-out, reject, phone-signin, list-fail, list-slow, list-ok, like-gone,
+ *                              slow-read, crash, blocking, signed-out, reject, phone-signin, list-fail, list-slow, list-limited, list-ok, like-gone,
  *                              offline, online, not-premium, premium lines)
  *   spservice <spotify|tidal>  the service spstate (which then adds TIDAL's "spcode: <code> <url> failed=<0|1>" while
  *                              a code shows or failed), spquality, sppage, spsignin and spsignout are about (Spotify)

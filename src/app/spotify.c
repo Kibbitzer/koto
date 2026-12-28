@@ -151,7 +151,8 @@ typedef struct {
 	size_t nlikes;
 	bool likes_in, likes_asked;
 	uint64_t likes_ms, likes_retry_ms;
-	uint64_t likes_seq, like_seq; /* seq as the ids were asked for, and as a LIKE was last done */
+	uint64_t likes_seq;   /* seq as the ids were asked for */
+	uint64_t likes_after; /* and as they last changed (a LIKE done, or Liked Songs differs): ids asked for before are old */
 	long likes_gap;    /* how many more ids there are than songs in Liked Songs, as the two last agreed: it leaves out those
 	                    * with no metadata, and the end of a very long list */
 	bool likes_settle; /* the ids out were asked for as the two differed: likes_gap is what comes */
@@ -405,6 +406,15 @@ static void likes_set(svc_t *sp, const char *id, bool on) {
 	sp->nlikes++;
 }
 
+/* A later LIKE of the same song is out too (the slots are in no order): it is the one that counts. */
+static bool like_again(const svc_t *sp, const pending_t *p) {
+	for (size_t i = 0; i < MAX_PENDING; i++) {
+		const pending_t *q = &sp->pend[i];
+		if (q->kind == PK_LIKE && (int32_t)(q->id - p->id) > 0 && !strcmp(q->key + 1, p->key + 1)) return true;
+	}
+	return false;
+}
+
 /* The LIST likes reply: one id a record. The LIKEs still out are applied over it (it may have left before them). */
 static void likes_fill(svc_t *sp, const uint8_t *p, size_t len) {
 	size_t cap = 0;
@@ -429,7 +439,7 @@ static void likes_fill(svc_t *sp, const uint8_t *p, size_t len) {
 	sp->likes_in = true;
 	sp->likes_ms = now_ms();
 	for (size_t i = 0; i < MAX_PENDING; i++)
-		if (sp->pend[i].kind == PK_LIKE) likes_set(sp, sp->pend[i].key + 1, sp->pend[i].key[0] == '1');
+		if (sp->pend[i].kind == PK_LIKE && !like_again(sp, &sp->pend[i])) likes_set(sp, sp->pend[i].key + 1, sp->pend[i].key[0] == '1');
 }
 
 static list_t *list_find(svc_t *sp, const char *key) {
@@ -680,7 +690,7 @@ static void send_quality(svc_t *sp) {
 
 /* Spotify's liked songs' ids are asked for (with the account signed in and the helper running) when there are none
  * yet, or they are old (10 minutes; 2 as a page of the service shows, spotify_ui_page), and not again within
- * LIKES_RETRY_MS of a failure or before a rate limit is over. */
+ * LIKES_RETRY_MS of a failure when there are none, or before a rate limit is over. */
 static void likes_ask(svc_t *sp) {
 	if (sp->likes_asked || sp->app_fd < 0 || sp->account != UI_SP_SIGNED_IN) return;
 	uint64_t now = now_ms();
@@ -697,6 +707,7 @@ static void likes_check(svc_t *sp, const list_t *l) {
 	for (size_t i = 0; same && i < l->n; i++) same = likes_has(sp, l->items[i].id);
 	if (same) return;
 	sp->likes_settle = true;
+	sp->likes_after = ++sp->seq; /* (some may be out already, from before) */
 	sp->likes_ms = 0;
 	likes_ask(sp);
 }
@@ -1047,7 +1058,7 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 			LOG("%s: overtaken by a change\n", l->key);
 			l->fetched_ms = overtaken ? 0 : now_ms();
 			l->tries = 0;
-			l->refreshing = false;
+			if (l->refreshing) list_ask(sp, l); /* the button's, on a page that does not ask */
 		} else if (ok) {
 			l->refreshing = false;
 			list_fill(sp, l, f->payload, f->len);
@@ -1084,9 +1095,9 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 		}
 	} else if (r.kind == PK_LIKES) {
 		sp->likes_asked = false;
-		if (ok && sp->likes_in && sp->like_seq > sp->likes_seq) {
-			/* May be from before a LIKE done meanwhile: the ids held have it, so they stay and are asked for again. */
-			LOG("likes: overtaken by a like\n");
+		if (ok && sp->likes_in && sp->likes_after > sp->likes_seq) {
+			/* May be from before a LIKE done meanwhile, which the ids held have: they stay and are asked for again. */
+			LOG("likes: overtaken by a change\n");
 			sp->likes_ms = 0;
 			likes_ask(sp);
 		} else if (ok) {
@@ -1096,14 +1107,15 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 			notify();
 		} else {
 			uint64_t wait = strcmp(code, "rate_limited") == 0 ? (uint64_t)strtoul(msg, NULL, 10) * 1000u : 0;
-			sp->likes_retry_ms = now_ms() + (wait > LIKES_RETRY_MS ? wait : LIKES_RETRY_MS);
+			if (!wait && !sp->likes_in) wait = LIKES_RETRY_MS;
+			sp->likes_retry_ms = now_ms() + wait;
 			if (sp->likes_in) sp->likes_ms = now_ms(); /* the old ones stay, for another 10 minutes */
 			LOG("likes failed: %s\n", code);
 		}
 	} else if (r.kind == PK_LIKE) {
 		bool on = r.key[0] == '1';
 		if (ok) {
-			sp->like_seq = ++sp->seq;
+			sp->likes_after = ++sp->seq;
 			list_wrote(sp, list_find(sp, "liked"));
 			LOG("%s\n", on ? "liked" : "unliked");
 		} else {
@@ -1921,7 +1933,8 @@ void spotify_ui_state(sp_service_t id, ui_sp_state_t *out) {
 	out->liked = -1;
 	const list_t *liked = list_find(sp, "liked");
 	out->liked_in = liked && liked->state == UI_SP_READY;
-	if (sp->likes_in) out->liked = (int)sp->nlikes;
+	/* As many as Liked Songs shows, but all of a list too long for it. */
+	if (sp->likes_in) out->liked = (int)sp->nlikes - (sp->likes_gap > 0 && sp->nlikes <= MAX_ITEMS ? (int)sp->likes_gap : 0);
 	else if (out->liked_in) out->liked = (int)liked->n;
 }
 
@@ -2086,7 +2099,7 @@ bool spotify_ui_refresh(const char *key) {
 	if (l && l->state == UI_SP_READY && l->asked) {
 		l->refreshing = true; /* on its way, asked for by itself */
 	} else if (l && l->state == UI_SP_READY) {
-		if (!helper_for_request(sp)) { /* the list stays as it is */
+		if (now_ms() < l->retry_ms || !helper_for_request(sp)) { /* a rate limit, or no helper: the list stays as it is */
 			ui_toast(tr("Couldn't refresh"));
 			return false;
 		}

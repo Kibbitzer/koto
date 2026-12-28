@@ -720,9 +720,10 @@ def check_edit_overtaken(rig):
 def check_likes_gap(rig):
     """A liked song Spotify has no metadata for is not in Liked Songs: the ids are read once more for it, not each time."""
     out, _ = rig.play("likes_gap", [*WIFI, "go spotify", "wait 800", "spfake like-all", "spfake like-gone",
-                                    *[REFRESH, "wait 800"] * 4])
+                                    *[REFRESH, "wait 800"] * 4, "dump"])
     log = sp_log(out)
     assert log.count("liked: 6 items") == 4 and log.count("likes: 7") == 1, f"likes_gap: {log}\n{out}"
+    assert "6 songs" in dumps(out)[0], f"likes_gap: the count is not the list's {dumps(out)[0]}\n{out}"
     return "a liked song with no metadata does not have the hearts read again each time"
 
 
@@ -736,6 +737,51 @@ def check_refresh_retry(rig):
     assert "Couldn't refresh" in failed and "4 songs" in failed, f"refresh_retry: {failed}\n{out}"
     assert out.count("liked failed: server") == 3, out
     return "a refresh that fails is tried twice more, then says so and keeps the list"
+
+
+def check_refresh_limited(rig):
+    """A rate limit is waited out: neither the button nor opening the old list asks again before it is over."""
+    out, _ = rig.play("refresh_limited", [*WIFI, "go spotify", "wait 800", "spfake list-limited liked", REFRESH, "wait 400", "dump",
+                                          "spfake list-ok", REFRESH, "wait 300", REFRESH, "wait 300", "splist liked", "wait 900",
+                                          "splist liked", "wait 2000", REFRESH, "wait 500"], env={"R1_SPOTIFY_STALE_MS": "500"})
+    log = sp_log(out)
+    assert "Couldn't refresh" in dumps(out)[0], out
+    asks = [m for m in log if m.startswith("liked")]
+    assert asks == ["liked: 4 items", "liked: refresh", "liked failed: rate_limited (3)", "liked: refresh", "liked: 4 items"], \
+        f"refresh_limited: {asks}\n{out}"
+    return "a rate limit is waited out, by the button too"
+
+
+def check_refresh_after_failure(rig):
+    """The hearts' ids failed to come a moment ago: a refresh that brings another liked song has them read all the same."""
+    out, _ = rig.play("after_failure", [*WIFI, "go spotify", "wait 800", "tapon Playlists", "wait 1200", "spfake list-fail likes",
+                                        BACK, "wait 800", "spfake list-ok", "spfake like-all", REFRESH, "wait 800", "dump"],
+                      env={"R1_SPOTIFY_STALE_MS": "1000"})
+    assert "likes failed: server" in sp_log(out), out
+    assert "6 songs" in dumps(out)[0], f"after_failure: {dumps(out)[0]} {sp_log(out)}\n{out}"
+    return "a refresh reads the hearts' ids again soon after they failed"
+
+
+def check_refresh_ids_out(rig):
+    """Liked Songs, refreshed while an older read of the ids is out: that answer is not taken for the hearts."""
+    out, _ = rig.play("ids_out", [*WIFI, "go spotify", "wait 800", "tapon Playlists", "wait 1200", "spfake list-slow likes",
+                                  BACK, "wait 800", "spfake list-ok", "spfake like-all", REFRESH, "wait 4500", "dump"],
+                      env={"R1_SPOTIFY_STALE_MS": "1000"})
+    assert "6 songs" in dumps(out)[0] and sp_log(out)[-2] == "likes: 6", f"ids_out: {dumps(out)[0]} {sp_log(out)}\n{out}"
+    return "ids asked for before Liked Songs changed are read again"
+
+
+def check_refresh_overtaken(rig):
+    """A song unliked while the button's refresh is out: the older answer is dropped and Liked Songs asked for again at once."""
+    road = [f"splistopen playlist:{P01} Road", "wait 600"]
+    start = [*WIFI, "go spotify", "wait 800"]
+    hold = held(where(rig, "refresh_ov_row", [*start, *road], "Forty-Four", paced=True), str(rig.base / "ov.png"))
+    out, _ = rig.play("refresh_ov", [*start, "spfake like-all", "spfake list-slow liked", REFRESH, "wait 100", *road, hold,
+                                     "wait 300", "sheettap Remove from Liked Songs", "wait 700", "spfake list-ok", "wait 3500"],
+                      paced=True)
+    log = sp_log(out)
+    assert "liked: overtaken by a change" in log and "liked: 5 items" in log, f"refresh_ov: {log}\n{out}"
+    return "a refresh overtaken by an unlike is asked for again"
 
 
 def check_home_count(rig):
@@ -1295,7 +1341,7 @@ def cover_file(image_hex):
 def main():
     with tempfile.TemporaryDirectory(prefix="r1spotify-") as tmp:
         rig = Rig(Path(tmp))
-        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_likes_elsewhere, check_like_overtaken, check_edit_overtaken, check_likes_gap, check_refresh_retry, check_home_count, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
+        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_likes_elsewhere, check_like_overtaken, check_edit_overtaken, check_likes_gap, check_refresh_retry, check_refresh_limited, check_refresh_after_failure, check_refresh_ids_out, check_refresh_overtaken, check_home_count, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
                  check_seek_spotify, check_refused, check_leave_failing, check_blocked, check_plays_nothing, check_login_refused,
                  check_lost_source, check_helper_crash_twice, check_restore_offline,
                  check_wifi_off_while_playing, check_ring, check_ride, check_quality_pref, check_signout, check_not_premium, check_stopped_signout]

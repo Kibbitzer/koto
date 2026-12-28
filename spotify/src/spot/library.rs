@@ -269,6 +269,9 @@ async fn do_list(ctx: &Arc<Ctx>, key: &str) -> Result<Vec<Vec<String>>, Failure>
         if ctx.fake_account.failing(key) {
             return Err((ErrCode::Server, "list-fail".into()));
         }
+        if ctx.fake_account.limited(key) {
+            return Err((ErrCode::RateLimited, "3".into()));
+        }
         let rows = fake_list(key, &ctx.fake_account);
         if ctx.fake_account.slow(key) {
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;

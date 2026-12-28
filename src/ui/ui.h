@@ -651,7 +651,7 @@ typedef struct {
 	void (*sp_cover)(const char *cover_key);
 	/* sp_refresh: the page's refresh button. Every list is made old (each is asked for again when next shown) and
 	 * key's, showing, is asked for again now; its items show meanwhile, and stay when that fails (tried again
-	 * by itself first; a toast says so). False when it could not be asked (no helper; toasted). sp_refreshing: key's list is being asked for
+	 * by itself first; a toast says so). False when it could not be asked (no helper, a rate limit; toasted). sp_refreshing: key's list is being asked for
 	 * again for the button (not by itself, as an old one is) while its items show. */
 	bool (*sp_refresh)(const char *key);
 	bool (*sp_refreshing)(const char *key);

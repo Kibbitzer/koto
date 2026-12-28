@@ -1,4 +1,4 @@
-//! `--fake` account: the script lines for the account side (signed-out, phone-signin, reject, reject-free, list-fail, list-slow, list-ok, like-gone,
+//! `--fake` account: the script lines for the account side (signed-out, phone-signin, reject, reject-free, list-fail, list-slow, list-limited, list-ok, like-gone,
 //! offline, online, not-premium, premium). `list-fail like` makes LIKE fail too, `list-fail edit` PL_EDIT and PL_CREATE. The liked
 //! songs start as fake::LIKED and follow the LIKEs; a playlist's songs start as fake.rs's and follow the PL_EDITs. `script` is called by app.rs for a FAKE frame; the canned data itself is in fake.rs and
 //! library.rs. `check` is the fake's `Sessions::session()`: what a LIST, COVER or OPEN finds the account in.
@@ -19,6 +19,8 @@ pub struct State {
     fail: Mutex<HashSet<String>>,
     /// LIST keys whose answer, read at once, takes 4 s to come (`list-slow`) until `list-ok`.
     slow: Mutex<HashSet<String>>,
+    /// LIST keys that answer ERR rate_limited, 3 s to wait (`list-limited`), until `list-ok`.
+    limited: Mutex<HashSet<String>>,
     /// `offline` until `online`: Spotify cannot be reached, so a request finds the account Offline.
     net_down: AtomicBool,
     /// `not-premium` until `premium`: the account, and any the "phone" signs in, has no Premium.
@@ -62,6 +64,10 @@ fn signed_in(ctx: &Ctx) -> Account {
 impl State {
     pub fn failing(&self, key: &str) -> bool {
         self.fail.lock().unwrap().contains(key)
+    }
+
+    pub fn limited(&self, key: &str) -> bool {
+        self.limited.lock().unwrap().contains(key)
     }
 
     pub fn slow(&self, key: &str) -> bool {
@@ -184,7 +190,11 @@ pub fn script(ctx: &Arc<Ctx>, line: &str) -> bool {
         (Some("list-slow"), Some(key)) => {
             ctx.fake_account.slow.lock().unwrap().insert(key.to_string());
         }
+        (Some("list-limited"), Some(key)) => {
+            ctx.fake_account.limited.lock().unwrap().insert(key.to_string());
+        }
         (Some("list-ok"), None) => {
+            ctx.fake_account.limited.lock().unwrap().clear();
             ctx.fake_account.fail.lock().unwrap().clear();
             ctx.fake_account.slow.lock().unwrap().clear();
         }

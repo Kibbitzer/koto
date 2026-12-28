@@ -260,8 +260,8 @@ enum {
 	Q_BOOK_COUNT,
 	Q_BOOKS,
 	Q_BOOK_BY_KEY,
-	Q_SHELF_COUNT_UNFINISHED,
-	Q_SHELF_UNFINISHED,
+	Q_BOOKS_OF_COUNT,
+	Q_BOOKS_OF,
 	Q_FINISHED_SINCE,
 	Q_SHELF_FINISHED,
 	Q_GENRE_COUNT,
@@ -382,8 +382,19 @@ enum {
 	" (SELECT count(*) FROM tracks WHERE album_id = a.id AND is_book = 1),"                                        \
 	" (SELECT coalesce(sum(duration_ms), 0) FROM tracks WHERE album_id = a.id AND is_book = 1),"                   \
 	" f.series, f.series_part, f.series_key, f.author_key" BOOK_FROM
-/* The shelves (user.books, ATTACHed as user): a book is finished when its key's row says so. */
-#define BOOK_UNFINISHED " AND NOT EXISTS (SELECT 1 FROM user.books u WHERE u.key = f.path AND u.finished = 1)"
+/* The books to show (?4, a lib_book_show_t), by user.books (ATTACHed as user): 3 finished when its key's row says so,
+ * else 1 begun with a saved place past the book's very start, else 2 new; 0 is 1 and 2. */
+#define BOOK_SHOW                                                                                                  \
+	" AND coalesce((SELECT CASE WHEN u.finished = 1 THEN 3 WHEN u.pos_ms > 0 OR u.file <> u.key THEN 1 ELSE 2 END"  \
+	" FROM user.books u WHERE u.key = f.path), 2) BETWEEN max(?4, 1) AND CASE ?4 WHEN 0 THEN 2 ELSE ?4 END"
+/* Their order (?1, a lib_book_sort_t): a term is NULL, the same for every book, in the other sorts. By author as an
+ * author's page lists them, the books with none last; by played_at or added the latest first, those never played last. */
+#define BOOK_SORT                                                                                                  \
+	" ORDER BY CASE ?1 WHEN 1 THEN f.author_key = '' WHEN 2 THEN"                                                  \
+	" coalesce((SELECT -played_at FROM user.books WHERE key = f.path), 0) WHEN 3 THEN -f.added END,"               \
+	" CASE ?1 WHEN 1 THEN f.author_key END, CASE ?1 WHEN 1 THEN f.series_key = '' END,"                            \
+	" CASE ?1 WHEN 1 THEN f.series_key END, CASE ?1 WHEN 1 THEN f.series_num IS NULL END,"                         \
+	" CASE ?1 WHEN 1 THEN f.series_num END, a.title_key, f.path"
 #define BOOK_FINISHED(cond) " AND f.path IN (SELECT key FROM user.books WHERE finished = 1" cond ")"
 /* By author and by series (?1 = the key), every book finished or not. The books' albums are found by the key's index
  * first (any file of theirs having it), then kept when their first file has it. A series' order: by number (none
@@ -478,8 +489,8 @@ static const char *const ui_sql[Q_COUNT] = {
 	[Q_BOOK_COUNT] = "SELECT count(DISTINCT album_id) FROM tracks WHERE is_book = 1",
 	[Q_BOOKS] = BOOK_COLS " ORDER BY a.title_key, f.path LIMIT ?2 OFFSET ?3",
 	[Q_BOOK_BY_KEY] = BOOK_COLS " AND f.path = ?1",
-	[Q_SHELF_COUNT_UNFINISHED] = "SELECT count(*)" BOOK_FROM BOOK_UNFINISHED,
-	[Q_SHELF_UNFINISHED] = BOOK_COLS BOOK_UNFINISHED " ORDER BY a.title_key, f.path LIMIT ?2 OFFSET ?3",
+	[Q_BOOKS_OF_COUNT] = "SELECT count(*)" BOOK_FROM BOOK_SHOW,
+	[Q_BOOKS_OF] = BOOK_COLS BOOK_SHOW BOOK_SORT " LIMIT ?2 OFFSET ?3",
 	[Q_FINISHED_SINCE] = "SELECT count(*)" BOOK_FROM BOOK_FINISHED(" AND played_at >= ?1"),
 	[Q_SHELF_FINISHED] = BOOK_COLS BOOK_FINISHED("")
 						 " ORDER BY (SELECT played_at FROM user.books WHERE key = f.path) DESC, f.path LIMIT ?2 OFFSET ?3",
@@ -2673,17 +2684,41 @@ size_t library_books(library_t *l, size_t offset, size_t limit, lib_book_t *out)
 	return book_page(l, Q_BOOKS, offset, limit, out);
 }
 
-/* Unattached, the shelves' queries (which name user.books) are never prepared: every book is unfinished. */
-size_t library_shelf_count(library_t *l, lib_shelf_t shelf) {
+/* Unattached, the shelves' queries (which name user.books) are never prepared: every book is unfinished and none begun. */
+size_t library_books_count_of(library_t *l, lib_book_show_t show) {
 	if (!l || !l->user_attached)
-		return shelf == LIB_SHELF_UNFINISHED ? library_book_count(l) : 0;
-	return shelf == LIB_SHELF_UNFINISHED ? count_of(l, Q_SHELF_COUNT_UNFINISHED, 0) : count_of(l, Q_FINISHED_SINCE, INT64_MIN);
+		return show == LIB_BOOKS_BEGUN || show == LIB_BOOKS_FINISHED ? 0 : library_book_count(l);
+	sqlite3_stmt *s = query(l, Q_BOOKS_OF_COUNT);
+	if (!s)
+		return 0;
+	sqlite3_bind_int(s, 4, (int)show);
+	size_t n = sqlite3_step(s) == SQLITE_ROW ? (size_t)sqlite3_column_int64(s, 0) : 0;
+	done(s);
+	return n;
+}
+
+size_t library_books_of(library_t *l, lib_book_sort_t sort, lib_book_show_t show, size_t offset, size_t limit,
+								lib_book_t *out) {
+	if (!l || !l->user_attached)
+		return show == LIB_BOOKS_BEGUN || show == LIB_BOOKS_FINISHED ? 0 : book_page(l, Q_BOOKS, offset, limit, out);
+	sqlite3_stmt *s = query(l, Q_BOOKS_OF);
+	if (!s)
+		return 0;
+	sqlite3_bind_int(s, 1, (int)sort);
+	sqlite3_bind_int(s, 4, (int)show);
+	return book_page(l, Q_BOOKS_OF, offset, limit, out);
+}
+
+size_t library_shelf_count(library_t *l, lib_shelf_t shelf) {
+	if (shelf == LIB_SHELF_UNFINISHED)
+		return library_books_count_of(l, LIB_BOOKS_UNFINISHED);
+	return library_finished_since(l, INT64_MIN);
 }
 
 size_t library_shelf_books(library_t *l, lib_shelf_t shelf, size_t offset, size_t limit, lib_book_t *out) {
-	if (!l || !l->user_attached)
-		return shelf == LIB_SHELF_UNFINISHED ? book_page(l, Q_BOOKS, offset, limit, out) : 0;
-	return book_page(l, shelf == LIB_SHELF_UNFINISHED ? Q_SHELF_UNFINISHED : Q_SHELF_FINISHED, offset, limit, out);
+	if (shelf == LIB_SHELF_UNFINISHED)
+		return library_books_of(l, LIB_BOOK_SORT_TITLE, LIB_BOOKS_UNFINISHED, offset, limit, out);
+	return l && l->user_attached ? book_page(l, Q_SHELF_FINISHED, offset, limit, out) : 0;
 }
 
 size_t library_finished_since(library_t *l, int64_t since) {

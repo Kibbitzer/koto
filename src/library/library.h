@@ -333,6 +333,15 @@ bool library_book_by_key(library_t *l, const char *key, lib_book_t *out);
 typedef enum { LIB_SHELF_UNFINISHED, LIB_SHELF_FINISHED } lib_shelf_t;
 size_t library_shelf_count(library_t *l, lib_shelf_t shelf);
 size_t library_shelf_books(library_t *l, lib_shelf_t shelf, size_t offset, size_t limit, lib_book_t *out);
+/* The books in an order (TITLE: as the shelf; AUTHOR: by author key, none last, an author's as library_author_books;
+ * PLAYED: the latest played_at first, then those never played; ADDED: the newest first; ties by title key then key):
+ * the UNFINISHED ones, of those the ones BEGUN (a saved place past the very start) or NEW (the others), or the
+ * FINISHED ones. Without user.db attached they are by title, and none is begun or finished. */
+typedef enum { LIB_BOOK_SORT_TITLE, LIB_BOOK_SORT_AUTHOR, LIB_BOOK_SORT_PLAYED, LIB_BOOK_SORT_ADDED } lib_book_sort_t;
+typedef enum { LIB_BOOKS_UNFINISHED, LIB_BOOKS_BEGUN, LIB_BOOKS_NEW, LIB_BOOKS_FINISHED } lib_book_show_t;
+size_t library_books_count_of(library_t *l, lib_book_show_t show);
+size_t library_books_of(library_t *l, lib_book_sort_t sort, lib_book_show_t show, size_t offset, size_t limit,
+								lib_book_t *out);
 /* How many of the library's books are finished with played_at (wall-clock seconds) at or after since; 0 without
  * user.db attached. */
 size_t library_finished_since(library_t *l, int64_t since);

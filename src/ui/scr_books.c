@@ -20,27 +20,57 @@
 #include "src/ui/rowcache.h"
 #include "src/ui/rows.h"
 #include "src/ui/segtabs.h"
+#include "src/ui/sheet.h"
+#include "src/ui/sortsheet.h"
 #include "src/ui/theme.h"
 #include "src/ui/ui.h"
 #include "src/ui/vlist.h"
 
-#define BAND_H 48 /* the "All books" label's band under the card */
+#define BAND_H 48 /* the "Unfinished" label's band under the card */
 #define FINISHED_H KIT_ROW_TEXT_H /* the "Finished" row after the books */
 #define SEG_H SEGTABS_H /* the Books / Authors / Series tabs */
 #define SEG_GAP 16 /* above the tabs */
 #define SEG_BELOW 8 /* between the tabs and the first row */
 #define STATE_SEP '\x1f' /* an author's or a series' page state: the key, this, the name */
+#define NOTHING_H 156 /* the note and its button when no book is what the filter shows */
+#define NOTHING_BTN_Y 68
+#define NOTHING_BTN_W 260
 
 enum { TAB_BOOKS, TAB_AUTHORS, TAB_SERIES };
 enum { VIEW_GRID, VIEW_LIST, VIEW_AUTHORS, VIEW_SERIES };
 
+/* The sort button's sheet: the sorts, then which books show. */
+#define SORTS 4
+#define SHOWS 4
+enum { R_SORT0, R_SHOW = R_SORT0 + SORTS, R_SHOW0, R_COUNT = R_SHOW0 + SHOWS };
+
+static const struct {
+	const char *pref, *label;
+	lib_book_sort_t sort;
+} sorts[SORTS] = {
+	{"title", TR_MARK("Title"), LIB_BOOK_SORT_TITLE},
+	{"author", TR_MARK("Author"), LIB_BOOK_SORT_AUTHOR},
+	{"played", TR_MARK("Recently played"), LIB_BOOK_SORT_PLAYED},
+	{"added", TR_MARK("Recently added"), LIB_BOOK_SORT_ADDED},
+};
+
+static const struct {
+	const char *pref, *label;
+	lib_book_show_t show;
+} shows[SHOWS] = {
+	{"all", TR_MARK("Unfinished"), LIB_BOOKS_UNFINISHED},
+	{"begun", TR_MARK("In progress"), LIB_BOOKS_BEGUN},
+	{"new", TR_MARK("Not started"), LIB_BOOKS_NEW},
+	{"finished", TR_MARK("Finished"), LIB_BOOKS_FINISHED},
+};
+
 /* One of the two views: a body and its vlist. The header scrolls with the list (the large title, the card
- * and the "All books" band), so each list has its own; the one card moves between them. So does the
+ * and the "Unfinished" band), so each list has its own; the one card moves between them. So does the
  * "Finished" row, in the list's scroller after its last row. */
 typedef struct {
 	lv_obj_t *body;
 	vlist_t *list;
-	lv_obj_t *finished;
+	lv_obj_t *finished, *nothing; /* nothing: the note (its first child) and a button */
 	emptypage_t none; /* in the header, with no books */
 	int32_t header_h, tabs_y; /* tabs_y: the scroll at which the tabs reach the top */
 } view_t;
@@ -48,14 +78,16 @@ typedef struct {
 static struct {
 	nav_screen_t scr;
 	view_t grid, list, auth, ser;
-	lv_obj_t *header, *toggle, *toggle_label;
+	lv_obj_t *header, *toggle, *toggle_label, *sort_button;
 	rowcache_t *cache, *acache, *scache;
 	int tab;
+	int sort, show; /* indexes into sorts and shows */
+	int laid_show; /* as the lists' headers were made for */
 	contcard_t card;
 	int32_t card_h; /* the card's height in the lists' headers; 0: it does not show */
 	lib_book_t book;
 	bool grid_shown, empty, authors_shown, series_shown;
-	size_t count; /* the unfinished books listed */
+	size_t count; /* the books listed */
 	size_t authors, series; /* the Authors and Series tabs' counts, as refresh_card read them */
 } s;
 
@@ -71,7 +103,7 @@ static size_t shelf_count(lib_shelf_t shelf) {
 
 static size_t fetch(void *ud, size_t offset, size_t limit, void *out) {
 	(void)ud;
-	return ui_library() ? library_shelf_books(ui_library(), LIB_SHELF_UNFINISHED, offset, limit, out) : 0;
+	return ui_library() ? library_books_of(ui_library(), sorts[s.sort].sort, shows[s.show].show, offset, limit, out) : 0;
 }
 
 /* ---- the book rows, shared with the Finished page ---------------------------------------------- */
@@ -327,6 +359,18 @@ static void on_series_label(void *ud, size_t row, char *buf, size_t cap) {
 
 static void show_view(void);
 static void refresh(void);
+static void choose(int sort, int show);
+
+static void clear_filter(void *ud) {
+	(void)ud;
+	choose(s.sort, 0);
+}
+
+/* The button goes with its list as that is made again: not in its own event. */
+static void on_show_unfinished(lv_event_t *e) {
+	(void)e;
+	lv_async_call(clear_filter, NULL);
+}
 
 static void switch_tab(int tab) {
 	if (tab == s.tab) return;
@@ -394,10 +438,18 @@ void books_nav_row_set(lv_obj_t *row, size_t count, bool shown) {
 	else lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
 }
 
-/* "Finished" in the list's scroller after its last row; hidden. */
+/* "Finished" in the list's scroller after its last row, and the note where the rows would be; hidden. */
 static void make_finished_row(view_t *v) {
 	v->finished = books_nav_row(vlist_scroller(v->list), tr("Finished"), 0, on_finished);
 	lv_obj_add_flag(v->finished, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_t *n = v->nothing = lv_obj_create(vlist_scroller(v->list));
+	lv_obj_remove_style_all(n);
+	lv_obj_set_size(n, 480, NOTHING_H);
+	lv_obj_set_y(n, v->header_h);
+	lv_obj_remove_flag(n, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(n, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_set_pos(kit_label(n, type_body, ROLE_TEXT_DIM, 480 - 2 * KIT_MARGIN), KIT_MARGIN, 16);
+	kit_button(n, KIT_BUTTON_SECONDARY, NULL, tr("Show unfinished"), KIT_MARGIN, NOTHING_BTN_Y, NOTHING_BTN_W, on_show_unfinished, NULL);
 }
 
 /* The cover grid's fast-scroll bubble: the place of the top row's first book. */
@@ -414,7 +466,7 @@ static void say_empty(view_t *v) {
 }
 
 /* A view's list with its scrolling header: the large title, the Continue card (card: its height, 0 none), then the tabs while
- * the library has authors or series (else the "All books" label under the card), or, with no books, how to add some. */
+ * the library has authors or series (else what the list shows under the card), or, with no books, how to add some. */
 static void make_view(view_t *v, int kind, int32_t card, bool empty, bool authors, bool series) {
 	bool tabs = !empty && (authors || series);
 	int32_t below = card ? CONTCARD_Y + card : KIT_LARGE_TITLE_H, header_h;
@@ -427,7 +479,7 @@ static void make_view(view_t *v, int kind, int32_t card, bool empty, bool author
 	else if (kind == VIEW_AUTHORS) list = vlist_create(v->body, KIT_ROW_H, header_h, make_author_row, bind_author_row, NULL);
 	else list = vlist_create(v->body, KIT_ROW_BOOK_H, header_h, make_series_row, bind_series_row, NULL);
 	v->list = list;
-	v->finished = NULL;
+	v->finished = v->nothing = NULL;
 	v->header_h = header_h;
 	if (kind == VIEW_GRID) vlist_set_fastscroll_overlay(list, true, azstrip_autohide()); /* on the covers, as Albums' strip */
 	vlist_set_fastscroll(list, kind == VIEW_GRID ? on_grid_label : kind == VIEW_AUTHORS ? on_author_label
@@ -436,7 +488,7 @@ static void make_view(view_t *v, int kind, int32_t card, bool empty, bool author
 	lv_obj_t *header = vlist_header(list);
 	kit_large_title(header, tr("Audiobooks"), 0);
 	if (tabs) make_tabs(header, v->tabs_y, kind == VIEW_AUTHORS ? TAB_AUTHORS : kind == VIEW_SERIES ? TAB_SERIES : TAB_BOOKS);
-	else if (card) kit_section_label(header, tr("All books"), KIT_MARGIN, below + BAND_H - lv_font_get_line_height(type_caption) - 8);
+	else if (card) kit_section_label(header, tr(shows[s.show].label), KIT_MARGIN, below + BAND_H - lv_font_get_line_height(type_caption) - 8);
 	if (empty) say_empty(v);
 }
 
@@ -444,7 +496,8 @@ static void make_list(view_t *v, bool grid, int32_t card, bool empty, bool autho
 	make_view(v, grid ? VIEW_GRID : VIEW_LIST, card, empty, authors, series);
 }
 
-/* The books' rows, then the "Finished" row while any book is finished. */
+/* The books' rows (or that the filter leaves none), then the "Finished" row while any book is
+ * finished and no filter is on. */
 static void set_count(void) {
 	view_t *v = active();
 	if (v == &s.auth || v == &s.ser) {
@@ -452,10 +505,15 @@ static void set_count(void) {
 		vlist_set_count(v->list, v == &s.auth ? s.authors : s.series);
 		return;
 	}
-	size_t n = shelf_count(LIB_SHELF_UNFINISHED), rows = s.grid_shown ? (n + 1) / 2 : n;
-	size_t finished = shelf_count(LIB_SHELF_FINISHED);
+	lib_book_show_t which = shows[s.show].show;
+	size_t n = ui_library() ? library_books_count_of(ui_library(), which) : 0, rows = s.grid_shown ? (n + 1) / 2 : n;
+	size_t finished = which == LIB_BOOKS_UNFINISHED ? shelf_count(LIB_SHELF_FINISHED) : 0;
+	bool nothing = n == 0 && !s.empty && which != LIB_BOOKS_UNFINISHED;
 	s.count = n;
-	vlist_set_bottom_extra(v->list, finished ? FINISHED_H : 0);
+	if (nothing) lv_label_set_text(lv_obj_get_child(v->nothing, 0), which == LIB_BOOKS_BEGUN ? tr("No books in progress") :
+		which == LIB_BOOKS_NEW ? tr("No books left to start") : tr("No finished books"));
+	lv_obj_set_flag(v->nothing, LV_OBJ_FLAG_HIDDEN, !nothing);
+	vlist_set_bottom_extra(v->list, nothing ? NOTHING_H : finished ? FINISHED_H : 0);
 	vlist_set_count(v->list, rows);
 	if (finished) {
 		books_nav_row_set(v->finished, finished, true);
@@ -479,23 +537,26 @@ static void show_view(void) {
 		if (all[i] == v) lv_obj_remove_flag(all[i]->body, LV_OBJ_FLAG_HIDDEN);
 		else lv_obj_add_flag(all[i]->body, LV_OBJ_FLAG_HIDDEN);
 	}
-	if (s.tab == TAB_BOOKS) lv_obj_remove_flag(s.toggle, LV_OBJ_FLAG_HIDDEN);
-	else lv_obj_add_flag(s.toggle, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_set_flag(s.toggle, LV_OBJ_FLAG_HIDDEN, s.tab != TAB_BOOKS);
+	lv_obj_set_flag(s.sort_button, LV_OBJ_FLAG_HIDDEN, s.tab != TAB_BOOKS);
+	sortsheet_set_dot(s.sort_button, shows[s.show].show != LIB_BOOKS_UNFINISHED);
 	place_card();
 	if (s.grid.list) vlist_set_fastscroll_overlay(s.grid.list, true, azstrip_autohide()); /* the pref may have changed */
 	nav_header_track(s.header, vlist_scroller(active()->list));
 	lv_label_set_text(s.toggle_label, s.grid_shown ? ICON_LIST : ICON_SQUARES_FOUR); /* the view it switches to */
 }
 
-/* Rebuild the lists only when their header changes (the card appears, goes or changes height, the books come or go, or the Authors or Series tab). */
+/* Rebuild the lists only when their header changes (the card appears or goes, the books come or go, the filter, or the Authors or Series tab). */
 static void layout(int32_t card, bool empty, bool authors, bool series) {
-	if (card == s.card_h && empty == s.empty && authors == s.authors_shown && series == s.series_shown) return;
+	if (card == s.card_h && empty == s.empty && authors == s.authors_shown && series == s.series_shown &&
+		s.show == s.laid_show)
+		return;
 	int32_t y = active()->list ? vlist_scroll_y(active()->list) : 0;
 	/* The card lives in a list's header: out to the page root before that goes. */
 	lv_obj_set_parent(s.card.card, lv_obj_get_parent(s.grid.body));
 	lv_obj_add_flag(s.card.card, LV_OBJ_FLAG_HIDDEN);
 	/* The Finished rows go with their lists; a row resized while its list goes must not reach them. */
-	s.grid.finished = s.list.finished = NULL;
+	s.grid.finished = s.list.finished = s.grid.nothing = s.list.nothing = NULL;
 	vlist_destroy(s.grid.list); /* made again by show_view when shown */
 	vlist_destroy(s.list.list);
 	vlist_destroy(s.auth.list);
@@ -505,6 +566,7 @@ static void layout(int32_t card, bool empty, bool authors, bool series) {
 	s.empty = empty;
 	s.authors_shown = authors;
 	s.series_shown = series;
+	s.laid_show = s.show;
 	show_view();
 	set_count();
 	vlist_scroll_to(active()->list, y);
@@ -547,7 +609,7 @@ static void refresh_card(void) {
 		chapter_line(&saved, chapter, sizeof chapter);
 		contcard_set(&s.card, fmt_book_title(s.book.title, title, sizeof title), chapter, left, done, total);
 	}
-	layout(show ? s.card.h : 0, empty, s.authors > 0, s.series > 0);
+	layout(show ? CONTCARD_H : 0, empty, s.authors > 0, s.series > 0);
 	if (show) {
 		rows_art_bind_book(s.card.art, &s.book);
 		refresh_play_button();
@@ -574,8 +636,42 @@ static void on_toggle(lv_event_t *e) {
 	vlist_scroll_to(active()->list, 0);
 }
 
+static void choose(int sort, int show) {
+	if (sort != s.sort) prefs_set("books.sort", sorts[sort].pref);
+	if (show != s.show) prefs_set("books.show", shows[show].pref);
+	s.sort = sort;
+	s.show = show;
+	/* A different list, from its top: the tabs stay where they were, or higher. */
+	int32_t y = vlist_scroll_y(active()->list);
+	show_view();
+	refresh();
+	vlist_scroll_to(active()->list, LV_MIN(y, active()->tabs_y));
+}
+
+static void on_sheet(void *ud, int choice) {
+	(void)ud;
+	if (choice >= R_SORT0 && choice < R_SORT0 + SORTS) choose(choice - R_SORT0, s.show);
+	else if (choice >= R_SHOW0 && choice < R_SHOW0 + SHOWS) choose(s.sort, choice - R_SHOW0);
+}
+
+static void on_sort(lv_event_t *e) {
+	sheet_row_t rows[R_COUNT] = {[R_SHOW] = {.kind = SHEET_ROW_LABEL, .text = tr("Show")}};
+	for (int i = 0; i < SORTS; i++)
+		rows[R_SORT0 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(sorts[i].label), .checked = i == s.sort};
+	for (int i = 0; i < SHOWS; i++)
+		rows[R_SHOW0 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(shows[i].label), .checked = i == s.show};
+	sheet_pop_from(lv_event_get_current_target_obj(e));
+	sheet_open_rows(tr("Sort & filter"), rows, R_COUNT, on_sheet, NULL);
+}
+
 static void show(intptr_t arg, int32_t scroll_y) {
 	(void)arg;
+	const char *sort = prefs_get("books.sort", ""), *which = prefs_get("books.show", "");
+	s.sort = s.show = 0;
+	for (int i = 0; i < SORTS; i++)
+		if (strcmp(sort, sorts[i].pref) == 0) s.sort = i;
+	for (int i = 0; i < SHOWS; i++)
+		if (strcmp(which, shows[i].pref) == 0) s.show = i;
 	s.grid_shown = strcmp(prefs_get("books.view", "list"), "grid") == 0; /* anything else is the list */
 	show_view();
 	refresh();
@@ -624,8 +720,9 @@ void books_create(void) {
 	};
 	s.header = nav_header(root, tr("Audiobooks"), true);
 	nav_header_set_large_title(s.header, true);
-	nav_header_set_right(s.header, KIT_BAR_TARGET); /* the toggle */
-	s.toggle = kit_icon_button(s.header, ICON_SQUARES_FOUR, 480 - KIT_BAR_TARGET, 0, on_toggle, NULL);
+	nav_header_set_right(s.header, 2 * KIT_BAR_TARGET); /* as Albums: the toggle, then sort */
+	s.toggle = kit_icon_button(s.header, ICON_SQUARES_FOUR, 480 - 2 * KIT_BAR_TARGET, 0, on_toggle, NULL);
+	s.sort_button = sortsheet_button(s.header, 480 - KIT_BAR_TARGET, on_sort, NULL);
 	s.toggle_label = lv_obj_get_child(s.toggle, 0);
 	s.cache = rowcache_create(sizeof(lib_book_t), 32, 4, fetch, NULL);
 	s.acache = rowcache_create(sizeof(lib_book_author_t), 32, 4, author_fetch, NULL);

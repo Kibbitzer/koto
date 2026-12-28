@@ -3207,6 +3207,70 @@ static void test_library_author_books_order(void) {
 	series_env_free(&e, l, w);
 }
 
+static void books_as(library_t *l, lib_book_sort_t sort, lib_book_show_t show, char *out, size_t cap) {
+	lib_book_t b[8];
+	size_t n = library_books_of(l, sort, show, 0, 8, b);
+	CHECK(n == library_books_count_of(l, show));
+	book_titles(b, n, out, cap);
+}
+
+/* The Books tab's orders and what it shows. */
+static void test_library_books_of(void) {
+	env_t e;
+	library_writer_t *w;
+	library_t *l = series_env(&e, &w);
+	if (!l)
+		return;
+	/* Added in this order. */
+	series_book(w, "Nobody's", "", "", "", "");
+	series_book(w, "Dune", "Zoe", "", "", "");
+	series_book(w, "Second", "Ann", "", "Saga", "2");
+	series_book(w, "Done", "Ann", "", "", "");
+	series_book(w, "Third", "Ann", "", "Saga", "3");
+	series_book(w, "Apart", "Ann", "", "", "");
+	char t[160];
+	/* Not attached: by title, none begun or finished. */
+	books_as(l, LIB_BOOK_SORT_PLAYED, LIB_BOOKS_UNFINISHED, t, sizeof t);
+	CHECK(strcmp(t, "Apart,Done,Dune,Nobody's,Second,Third") == 0);
+	books_as(l, LIB_BOOK_SORT_TITLE, LIB_BOOKS_BEGUN, t, sizeof t);
+	CHECK(strcmp(t, "") == 0);
+	books_as(l, LIB_BOOK_SORT_TITLE, LIB_BOOKS_FINISHED, t, sizeof t);
+	CHECK(strcmp(t, "") == 0);
+
+	userdata_t *ud = open_user(&e, l);
+	userdata_book_t p = {.file = "Audiobooks/Dune/1.flac", .pos_ms = 5000, .played_at = 100};
+	CHECK(userdata_book_put(ud, "Audiobooks/Dune/1.flac", &p));
+	put_book(ud, "Audiobooks/Done/1.flac", true, 200);
+	/* In its second file, at the start of it. */
+	p = (userdata_book_t){.file = "Audiobooks/Third/2.flac", .played_at = 300};
+	CHECK(userdata_book_put(ud, "Audiobooks/Third/1.flac", &p));
+	put_book(ud, "Audiobooks/Second/1.flac", false, 400); /* started again: at its very start */
+
+	books_as(l, LIB_BOOK_SORT_TITLE, LIB_BOOKS_UNFINISHED, t, sizeof t);
+	CHECK(strcmp(t, "Apart,Dune,Nobody's,Second,Third") == 0);
+	books_as(l, LIB_BOOK_SORT_AUTHOR, LIB_BOOKS_UNFINISHED, t, sizeof t);
+	CHECK(strcmp(t, "Second,Third,Apart,Dune,Nobody's") == 0);
+	books_as(l, LIB_BOOK_SORT_PLAYED, LIB_BOOKS_UNFINISHED, t, sizeof t);
+	CHECK(strcmp(t, "Second,Third,Dune,Apart,Nobody's") == 0);
+	books_as(l, LIB_BOOK_SORT_ADDED, LIB_BOOKS_UNFINISHED, t, sizeof t);
+	CHECK(strcmp(t, "Apart,Third,Second,Dune,Nobody's") == 0);
+	books_as(l, LIB_BOOK_SORT_PLAYED, LIB_BOOKS_BEGUN, t, sizeof t);
+	CHECK(strcmp(t, "Third,Dune") == 0);
+	books_as(l, LIB_BOOK_SORT_TITLE, LIB_BOOKS_NEW, t, sizeof t);
+	CHECK(strcmp(t, "Apart,Nobody's,Second") == 0);
+	books_as(l, LIB_BOOK_SORT_TITLE, LIB_BOOKS_FINISHED, t, sizeof t);
+	CHECK(strcmp(t, "Done") == 0);
+	put_book(ud, "Audiobooks/Apart/1.flac", true, 500);
+	books_as(l, LIB_BOOK_SORT_PLAYED, LIB_BOOKS_FINISHED, t, sizeof t);
+	CHECK(strcmp(t, "Apart,Done") == 0);
+	put_book(ud, "Audiobooks/Apart/1.flac", false, 50);
+	/* A page of an order. */
+	lib_book_t b;
+	CHECK(library_books_of(l, LIB_BOOK_SORT_ADDED, LIB_BOOKS_UNFINISHED, 3, 1, &b) == 1 && strcmp(b.title, "Dune") == 0);
+	userdata_close(ud);
+	series_env_free(&e, l, w);
+}
+
 /* The Series list: A-Z by key, the most common spelling, "Various authors" when its books' authors differ, its first
  * book's cover; a book whose second file names another series counts once, under its first file's. */
 static void test_library_series_list(void) {
@@ -5030,6 +5094,7 @@ void run_library_tests(void) {
 	RUN(test_library_book_authors);
 	RUN(test_library_book_series_order);
 	RUN(test_library_author_books_order);
+	RUN(test_library_books_of);
 	RUN(test_library_series_list);
 	RUN(test_library_series_author_gaps);
 	RUN(test_library_series_rekey);

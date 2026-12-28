@@ -6,7 +6,6 @@
 #include "src/ui/rows.h"
 #include "src/ui/theme.h"
 
-#define H_MIN 144
 #define COVER 112
 #define THUMB 160 /* the thumbnail the cover is scaled from, once, when bound */
 #define PLAY 64
@@ -17,11 +16,15 @@
 #define BAR_H 5 /* rows.c's progress bar */
 #define BAR_GAP 8 /* between a text line and the bar */
 #define WIDE_PAD 12 /* over and under the texts of a card with a long title */
+#define TWO_SPACE (-4) /* between a title's two lines */
+#define TWO_UP 2 /* the texts, off the button */
+#define TWO_PLAY 44 /* the button under a title of two lines */
+#define TWO_EDGE 8 /* and from the card's bottom */
 
 void contcard_create(contcard_t *c, lv_obj_t *parent, lv_event_cb_t tap, lv_event_cb_t hold) {
 	lv_obj_t *o = c->card = lv_obj_create(parent);
 	lv_obj_remove_style_all(o);
-	lv_obj_set_size(o, CONTCARD_W, H_MIN);
+	lv_obj_set_size(o, CONTCARD_W, CONTCARD_H);
 	lv_obj_set_style_radius(o, KIT_R_CARD, 0);
 	style_pressable(o, ROLE_SURFACE, ROLE_PRESSED);
 	lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
@@ -33,6 +36,7 @@ void contcard_create(contcard_t *c, lv_obj_t *parent, lv_event_cb_t tap, lv_even
 	c->art = rows_art_create(o, THUMB);
 	rows_art_set_bg(c->art, ROLE_SURFACE);
 	rows_art_set_shown(c->art, COVER);
+	lv_obj_set_pos(c->art, PAD, (CONTCARD_H - COVER) / 2);
 
 	c->head = kit_section_label(o, tr("Continue"), TEXT_X, 0);
 	style_apply(c->head, PROP_TEXT, ROLE_ACCENT, 0);
@@ -65,24 +69,26 @@ void contcard_set(contcard_t *c, const char *title, const char *line, const char
 	int32_t cap = lv_font_get_line_height(type_caption), sec = lv_font_get_line_height(type_secondary);
 	bool wide = text_h(title, type_headline, TEXT_W) > lv_font_get_line_height(type_headline);
 	const lv_font_t *font = wide ? type_button : type_headline; /* a little smaller: more of a long title fits */
-	int32_t one = lv_font_get_line_height(font), title_h = one;
-	if (wide && text_h(title, font, FULL_W) > one) title_h = 2 * one;
-	int32_t texts = cap + title_h + sec + BAR_GAP + BAR_H + BAR_GAP + cap;
-	c->h = wide ? LV_MAX(texts + 2 * WIDE_PAD, H_MIN) : H_MIN;
+	int32_t one = lv_font_get_line_height(font);
+	bool two = wide && text_h(title, font, FULL_W) > one; /* the second line takes the place of the line under it */
+	int32_t title_h = two ? 2 * one + TWO_SPACE : one, play = two ? TWO_PLAY : PLAY;
+	if (two) sec = 0;
 
-	lv_obj_set_height(c->card, c->h);
-	lv_obj_set_pos(c->art, PAD, (c->h - COVER) / 2);
-	int32_t y = (c->h - texts) / 2;
+	int32_t y = (CONTCARD_H - (cap + title_h + sec + BAR_GAP + BAR_H + BAR_GAP + cap)) / 2 - (two ? TWO_UP : 0);
 	lv_obj_set_y(c->head, y);
 	y += cap;
 	style_text(c->title, font, ROLE_TEXT);
+	lv_obj_set_style_text_line_space(c->title, two ? TWO_SPACE : 0, 0);
 	lv_obj_set_size(c->title, wide ? FULL_W : TEXT_W, title_h);
 	lv_obj_set_pos(c->title, TEXT_X, y);
 	kit_label_set(c->title, title);
 	y += title_h;
 	/* Beside every text, or beside those under a long title. */
-	int32_t play_y = wide ? y + (c->h - WIDE_PAD - y - PLAY) / 2 : (c->h - PLAY) / 2;
-	lv_obj_set_pos(c->play, CONTCARD_W - PAD - PLAY, play_y);
+	int32_t play_y = two ? CONTCARD_H - TWO_EDGE - play : wide ? y + (CONTCARD_H - WIDE_PAD - y - play) / 2 : (CONTCARD_H - play) / 2;
+	lv_obj_set_size(c->play, play, play);
+	lv_obj_set_pos(c->play, CONTCARD_W - PAD - play, play_y);
+	style_text(c->play_label, two ? &icons_f24 : &icons_f36, ROLE_ON_CTL);
+	lv_obj_set_flag(c->line, LV_OBJ_FLAG_HIDDEN, two);
 	lv_obj_set_pos(c->line, TEXT_X, y);
 	kit_label_set(c->line, line);
 	y += sec + BAR_GAP;

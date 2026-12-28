@@ -25,12 +25,16 @@
   that is why, and loads once Wi-Fi is back. A list you are looking at stays when its update fails.
 
 ### Audiobooks and podcasts
+- Sort and filter the Books tab in Audiobooks: by title, author, recently played or recently added,
+  and by unfinished, in progress, not started or finished.
+- Books you haven't started no longer have an empty progress bar in the list.
 - Choose how far the back and forward buttons in audiobooks and podcasts skip: 15, 30, 45 or 60
   seconds, under **Settings > Controls > Skip back** and **Skip forward**. Turn on **Next skips
   forward** below them and the Next button on the side, or on headphones, skips that far too,
   instead of to the next chapter or episode. Music still skips tracks.
 - Long titles have two lines on the Continue card in Audiobooks and Podcasts, and in a podcast's
-  list of episodes.
+  list of episodes. On the card the second line takes the place of the author, chapter or show, so
+  the card stays the same size.
 - Book titles no longer end in "(Unabridged)", which left less room for the title itself. Hold a
   book to see its full title.
 

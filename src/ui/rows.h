@@ -126,7 +126,8 @@ void rows_bar_set(lv_obj_t *bar, uint64_t done, uint64_t total);
 /* An audiobook row: 64 px art, title, "author · time left" (or "Finished", or the total
  * when not started) and, under them, a progress bar (child 5). */
 lv_obj_t *rows_make_book(void *ud, lv_obj_t *parent);
-/* saved NULL: not started. The progress is read from the book's files (bookload_progress). */
+/* saved NULL: not started. The progress is read from the book's files (bookload_progress); a book
+ * not begun has no bar (in a grid's cell it has an empty one, between the cover and the title). */
 void rows_bind_book(lv_obj_t *row, const lib_book_t *b, const userdata_book_t *saved);
 /* rows_bind_book with lead in place of the author ("Book 2"); "" leaves the state alone ("3 h 10 min left"). */
 void rows_bind_book_lead(lv_obj_t *row, const lib_book_t *b, const userdata_book_t *saved, const char *lead);

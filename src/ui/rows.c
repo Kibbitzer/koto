@@ -1094,7 +1094,9 @@ void rows_bind_book_lead(lv_obj_t *row, const lib_book_t *b, const userdata_book
 	bookprog_line(line, sizeof line, lead, done, total, saved);
 	rows_art_bind_book(lv_obj_get_child(row, 0), b);
 	rows_bind(row, NULL, fmt_book_title(b->title, title, sizeof title), ROLE_TEXT, line, NULL);
-	rows_bar_set(lv_obj_get_child(row, BOOK_BAR_CHILD), done, total);
+	lv_obj_t *bar = lv_obj_get_child(row, BOOK_BAR_CHILD);
+	show(bar, done > 0); /* a book not begun has none: an empty one reads as a second divider */
+	rows_bar_set(bar, done, total);
 }
 
 void rows_bind_book(lv_obj_t *row, const lib_book_t *b, const userdata_book_t *saved) {

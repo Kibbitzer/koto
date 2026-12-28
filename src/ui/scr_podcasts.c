@@ -196,7 +196,7 @@ static void make_list(int32_t card, bool empty) {
 	nav_header_track(s.header, vlist_scroller(s.list));
 }
 
-/* The list is made again only when its header changes (the card appears, goes or changes height, or the shows come or go). */
+/* The list is made again only when its header changes (the card appears, goes, or the shows come or go). */
 static void layout(int32_t card, bool empty) {
 	if (s.list && card == s.card_h && empty == s.empty) return;
 	int32_t y = s.list ? vlist_scroll_y(s.list) : 0;
@@ -224,7 +224,7 @@ static void refresh_card(void) {
 	char left[192] = "";
 	if (e.duration_ms > e.pos_ms) fmt_left(left, sizeof left, e.duration_ms - e.pos_ms);
 	contcard_set(&s.card, e.title, sh.title, left, e.pos_ms, e.duration_ms);
-	layout(s.card.h, s.n == 0);
+	layout(CONTCARD_H, s.n == 0);
 	snprintf(s.cover, sizeof s.cover, "%s", sh.cover_key);
 	bind_card_art();
 	refresh_play_button();

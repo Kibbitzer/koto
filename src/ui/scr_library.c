@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "src/core/lang.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fmt.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
@@ -33,6 +34,7 @@ enum { ROW_ALBUMS, ROW_ARTISTS, ROW_TRACKS, ROW_PLAYLISTS, ROW_FOLDERS, N_ROWS }
 #define ADDED_Y (KIT_LARGE_TITLE_H + N_ROWS * ROW_H) /* where the rows end */
 #define ADDED_HEAD_GAP 16 /* from the rows to the heading */
 #define ADDED_HEAD_H 64   /* and to the covers */
+#define HELP_BELOW 8      /* with no music, how to add some, there instead, and this under it: two lines end clear of the mini player */
 
 static struct {
 	nav_screen_t scr;
@@ -40,9 +42,10 @@ static struct {
 	char count[N_ROWS][24]; /* what each row shows: a refresh that changes nothing sets nothing */
 	vlist_t *list;
 	lv_obj_t *added_name; /* the heading */
+	lv_obj_t *help; /* with no music: how to add some */
 	lib_album_t added[ADDED_N];
 	size_t n_added;
-	bool loaded;
+	bool no_music, loaded;
 	library_t *loaded_lib;
 	uint32_t loaded_gen;
 } lp;
@@ -207,6 +210,7 @@ static void refresh_counts(void) {
 	set_count(ROW_ARTISTS, c.artists);
 	set_count(ROW_TRACKS, c.tracks);
 	set_count(ROW_PLAYLISTS, library_playlist_count(lib));
+	lp.no_music = !c.tracks && !ui_scanning();
 }
 
 /* ---- Recently added ------------------------------------------------------------- */
@@ -215,7 +219,17 @@ static void refresh_added(void) {
 	static const lib_album_query_t q = {.sort = LIB_SORT_RECENT};
 	lp.n_added = ui_library() ? library_albums(ui_library(), &q, 0, ADDED_N, lp.added) : 0;
 	lv_obj_set_flag(lp.added_name, LV_OBJ_FLAG_HIDDEN, lp.n_added == 0);
-	vlist_set_header_h(lp.list, ADDED_Y + (lp.n_added ? ADDED_HEAD_H : 0));
+	bool help = !lp.n_added && lp.no_music;
+	int32_t help_h = 0;
+	if (help) {
+		char text[400];
+		emptypage_music_help(text, sizeof text, true);
+		kit_label_set(lp.help, text);
+		lv_obj_update_layout(lp.help);
+		help_h = ADDED_HEAD_GAP + lv_obj_get_height(lp.help) + HELP_BELOW; /* a long folder takes more lines: the page scrolls */
+	}
+	lv_obj_set_flag(lp.help, LV_OBJ_FLAG_HIDDEN, !help);
+	vlist_set_header_h(lp.list, ADDED_Y + (lp.n_added ? ADDED_HEAD_H : help_h));
 	vlist_set_count(lp.list, (lp.n_added + 1) / 2);
 }
 
@@ -364,6 +378,11 @@ void library_page_create(void) {
 	lp.added_name = kit_label(top, type_title, ROLE_TEXT, 480 - 2 * KIT_MARGIN);
 	lv_obj_set_pos(lp.added_name, KIT_MARGIN, ADDED_Y + ADDED_HEAD_GAP);
 	lv_label_set_text(lp.added_name, tr("Recently added"));
+	lp.help = lv_label_create(top);
+	style_text(lp.help, type_secondary, ROLE_TEXT_DIM);
+	lv_label_set_long_mode(lp.help, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_width(lp.help, 480 - 2 * KIT_MARGIN);
+	lv_obj_set_pos(lp.help, KIT_MARGIN, ADDED_Y + ADDED_HEAD_GAP);
 	refresh_added();
 	nav_register(SCR_LIBRARY, &lp.scr);
 }

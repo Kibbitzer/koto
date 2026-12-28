@@ -16,6 +16,7 @@
 #include "src/decoders/tags.h"
 #include "src/library/dirlist.h"
 #include "src/library/text.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fmt.h"
 #include "src/ui/files.h"
 #include "src/ui/folderpath.h"
@@ -57,6 +58,7 @@ _Static_assert(NAV_MAX > FOLDERPATH_LEVELS, "history must hold every folder leve
 typedef struct {
 	nav_screen_t scr;
 	lv_obj_t *header, *pathline, *note;
+	emptypage_t empty; /* Folders' root with nothing in it: no music on the card */
 	lv_obj_t *status;  /* Files: copy progress (accent, clickable) or card/folder size (dim) at the path line's right */
 	lv_obj_t *spinner; /* Files: small ring at the path line's right while a subdirectory's size is being counted */
 	vlist_t *list;
@@ -381,8 +383,16 @@ static void load(inst_t *in, const char *path, int level) {
 	vlist_set_count(in->list, in->n);
 	if (n < 0) lv_label_set_text(in->note, tr("Can't open this folder"));
 	else if (n == 0) lv_label_set_text(in->note, in->files ? tr("This folder is empty") : tr("Nothing to play here"));
-	if (in->n) lv_obj_add_flag(in->note, LV_OBJ_FLAG_HIDDEN);
-	else lv_obj_remove_flag(in->note, LV_OBJ_FLAG_HIDDEN);
+	bool no_music = n == 0 && level == 0 && !in->files;
+	lv_obj_set_flag(in->note, LV_OBJ_FLAG_HIDDEN, in->n || no_music);
+	if (no_music) {
+		emptypage_say_t say = {.glyph = ICON_FOLDER_SIMPLE};
+		snprintf(say.head, sizeof say.head, "%s", tr("No music yet"));
+		emptypage_music_help(say.text, sizeof say.text, false);
+		emptypage_show(&in->empty, in->scr.root, KIT_TOPBAR_H, EMPTYPAGE_H, &say);
+	} else {
+		emptypage_hide(&in->empty);
+	}
 	vlist_scroll_to(in->list, 0);
 }
 
@@ -724,9 +734,11 @@ static void on_status(lv_event_t *e) {
 		if (visible(&g.inst[k])) vlist_rebind_if(g.inst[k].list, mark_moved);     \
 	}                                                                             \
 	/* a scan makes titles and durations known; the folder is read again when     \
-	 * next shown */                                                              \
+	 * next shown, or now while it says there is no music */                      \
 	static void scanned##k(void) {                                                \
-		g.inst[k].stale = true;                                                   \
+		inst_t *in = &g.inst[k];                                                  \
+		in->stale = true;                                                         \
+		if (visible(in) && emptypage_shown(&in->empty)) load(in, in->path, in->loaded); \
 		rebind##k();                                                              \
 	}
 HOOKS(0)

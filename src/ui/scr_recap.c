@@ -10,6 +10,7 @@
 #include "src/library/library.h"
 #include "src/library/userdata.h"
 #include "src/ui/backdrop.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fmt.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
@@ -20,6 +21,7 @@
 #include "src/ui/recapview.h"
 #include "src/ui/recapwall.h"
 #include "src/ui/rows.h"
+#include "src/ui/scr_history.h"
 #include "src/ui/style.h"
 #include "src/ui/theme.h"
 #include "src/ui/thumbs.h"
@@ -72,6 +74,7 @@ static struct {
 	lv_timer_t *snap_wait; /* a hero picture due once the page stops sliding (hero_snap_soon) */
 	entry_t entries[MAX_PERIODS];
 	int n;
+	emptypage_t none; /* before the first recap */
 	art_slot_t arts[MAX_PERIODS * 4 + 4];
 	int narts;
 	uint16_t *blur; /* the hero's backdrop, 480 x HERO_H, owned by the page while it is shown */
@@ -554,7 +557,7 @@ static void build(void) {
 	localtime_r(&now, &tm);
 	char line[192];
 	recap_ready_line(tm.tm_year + 1900, tm.tm_mon + 1, line, sizeof line);
-	/* Dim, not faint: before the first recap it is the page's only text, and it keeps 4.5:1 or more. */
+	/* Dim, not faint: it is the page's answer to when, and keeps 4.5:1 or more. */
 	lv_obj_t *l = kit_label(box, &inter_regular_20, ROLE_TEXT_DIM, 480 - 2 * KIT_MARGIN);
 	lv_obj_set_pos(l, KIT_MARGIN, NOTE_Y);
 	lv_label_set_text(l, line);
@@ -575,6 +578,13 @@ static void build(void) {
 			build_row(box, i, y);
 			y += ROW_H;
 		}
+	}
+	if (s.n == 0) {
+		emptypage_say_t say = {.glyph = ICON_CHART_BAR, .secondary = {tr("Listening stats"), NULL, history_open_listening}};
+		snprintf(say.head, sizeof say.head, "%s", tr("No recaps yet"));
+		snprintf(say.text, sizeof say.text, "%s", tr("Every month you listen to music gets one, with your top songs, artists and albums."));
+		emptypage_show(&s.none, box, y, EMPTYPAGE_H - y, &say);
+		y = EMPTYPAGE_H;
 	}
 	lv_obj_set_height(box, y + kit_bottom_pad());
 }

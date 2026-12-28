@@ -445,7 +445,7 @@ static void on_books_dir_picked(const char *abs_or_null) {
 	refresh_library();
 }
 
-static void open_library_dir_picker(bool books) {
+void settings_pick_library_folder(bool books) {
 	if (!ui_library()) {
 		ui_toast(tr("No SD card inserted"));
 		return;
@@ -806,10 +806,10 @@ static void on_row(lv_event_t *e) {
 		nav_go(SCR_LISTS, 0);
 		break;
 	case ROW_MUSIC_DIR:
-		open_library_dir_picker(false);
+		settings_pick_library_folder(false);
 		break;
 	case ROW_BOOKS_DIR:
-		open_library_dir_picker(true);
+		settings_pick_library_folder(true);
 		break;
 	case ROW_RESCAN: /* a scan's start shows in the row; one that cannot start says so, as the panel's tile */
 		if (a && a->rescan && !a->rescan()) ui_toast(ui_scanning() ? tr("Already scanning") : tr("Can't scan right now"));

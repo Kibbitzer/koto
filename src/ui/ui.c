@@ -16,6 +16,7 @@
 #include "src/ui/backdrop.h"
 #include "src/ui/coverflow.h"
 #include "src/ui/cpanel.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/files.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
@@ -242,23 +243,6 @@ bool ui_is_playing(void) {
 
 bool ui_scanning(void) {
 	return ui.scanning;
-}
-
-void ui_library_empty_line(ui_empty_page_t page, char *buf, size_t cap) {
-	if (ui.scanning) {
-		/* One sentence per page, so a language can inflect the page's name. */
-		const char *line;
-		switch (page) {
-		case UI_EMPTY_ALBUMS: line = tr("Looking for music on the card\xe2\x80\xa6 Albums appear here as they're found."); break;
-		case UI_EMPTY_ARTISTS: line = tr("Looking for music on the card\xe2\x80\xa6 Artists appear here as they're found."); break;
-		case UI_EMPTY_TRACKS: line = tr("Looking for music on the card\xe2\x80\xa6 Tracks appear here as they're found."); break;
-		default: line = tr("Looking for music on the card\xe2\x80\xa6 Genres appear here as they're found."); break;
-		}
-		snprintf(buf, cap, "%s", line);
-	} else {
-		snprintf(buf, cap, "%s", tr("No music found on the card. Connect the R1 to a computer and copy your music onto it. "
-									"It's added when you disconnect."));
-	}
 }
 
 bool ui_go(const char *page) {
@@ -1950,6 +1934,7 @@ void ui_library_event(const lib_event_t *ev) {
 		loading_library_event(ev);
 		nav_foreach(notify_library);
 		settings_scan_changed();
+		emptypage_scan_ended(true);
 		cpanel_changed();
 		mem_log("the scan's end", true);
 		break;
@@ -1962,6 +1947,7 @@ void ui_library_event(const lib_event_t *ev) {
 		nav_foreach(notify_library); /* the playlist lists, with the rows just applied */
 		ui_toast(tr("Library scan failed: %s"), ev->message);
 		settings_scan_changed();
+		emptypage_scan_ended(false);
 		cpanel_changed();
 		break;
 	case LIB_COVERS_PROGRESS:

@@ -655,7 +655,8 @@ typedef struct {
 	bool (*sp_refresh)(const char *key);
 	bool (*sp_refreshing)(const char *key);
 	/* sp_liked: whether a Spotify path's song is in Liked Songs, from the liked songs' ids the app keeps (asked for
-	 * when the account signs in, and again when 10 minutes old; ui_spotify_changed when they come). sp_like adds it
+	 * when the account signs in, and again when 10 minutes old or when Liked Songs, read again, differs;
+	 * ui_spotify_changed when they come). sp_like adds it
 	 * (on) or takes it out: the change shows at once and is sent; a failure puts it back with a toast (and
 	 * ui_spotify_changed). False when it could not be sent (toasted). */
 	ui_sp_like_t (*sp_liked)(const char *path);
@@ -877,11 +878,6 @@ void ui_library_event(const lib_event_t *ev);
 void ui_cover_progress(size_t checked, size_t total);
 /* A scan runs, as the events say: from LIB_SCAN_STARTED to LIB_SCAN_DONE or LIB_SCAN_FAILED. */
 bool ui_scanning(void);
-/* The dim line of a library list (Albums, Artists, Tracks, Genres) with nothing in it and no filter to blame: while a
- * scan runs, that it looks for music and that the page's items show as they are found (a sentence per page);
- * else that the card has no music, and how to add some. The pages hear LIB_SCAN_STARTED as a library change too. */
-typedef enum { UI_EMPTY_ALBUMS, UI_EMPTY_ARTISTS, UI_EMPTY_TRACKS, UI_EMPTY_GENRES } ui_empty_page_t;
-void ui_library_empty_line(ui_empty_page_t page, char *buf, size_t cap);
 /* A toast: a pill just over the mini player (its bottom at y 704) for 3 s; a new one replaces it. */
 void ui_toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* The same with an icon: glyph (an ICON_* string of icons_r24) left of the text. */

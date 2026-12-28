@@ -21,6 +21,8 @@ void settings_night_changed(void);
 void settings_wifi_changed(void);
 /* A scan started or ended (ui_scanning): top-level Library, Rescan library and the articles switch. */
 void settings_scan_changed(void);
+/* The picker of the music or the audiobooks folder, as the Library page's rows open it; a choice scans the card again. */
+void settings_pick_library_folder(bool books);
 /* Screen off / on (ui_screen): pauses Display's animated previews while the panel is dark. */
 void settings_screen(bool on);
 

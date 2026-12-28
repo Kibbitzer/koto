@@ -9,7 +9,8 @@
  * stations saved) and the search button in the bar, then the saved stations in order, each with its logo (the radio
  * icon while it has none), its name and "Netherlands · MP3 128 kbps". A tap plays the station, every saved one
  * queued from it, and opens Now Playing; a hold offers "Remove from Radio". Edit shows drag handles: a drag moves a
- * station, Done (or leaving the page) saves the order. None saved: "No stations yet" and a Search row. */
+ * station, Done (or leaving the page) saves the order. None saved: "No stations yet" and a Find a station
+ * button. */
 void radio_page_create(void);
 /* ui_radio_changed: the page reads the stations again (while shown, and not in Edit). */
 void radio_page_changed(void);

@@ -83,7 +83,9 @@ static void refresh_books(library_t *lib) {
 		bookprog_left_short(left, sizeof left, done, total, saved.finished);
 		hub_books_line(line, sizeof line, fmt_book_title(book.title, title, sizeof title), left, 0);
 	} else {
-		hub_books_line(line, sizeof line, NULL, NULL, library_book_count(lib));
+		size_t books = library_book_count(lib);
+		if (!books && !ui_scanning()) snprintf(line, sizeof line, "%s", tr("No audiobooks yet"));
+		else hub_books_line(line, sizeof line, NULL, NULL, books);
 	}
 	set_line(ROW_BOOKS, line);
 }
@@ -94,7 +96,8 @@ static void refresh_lines(void) {
 	char line[LINE_CAP];
 	size_t albums, tracks;
 	library_music_counts(lib, &albums, &tracks); /* not library_counts: the artists and books are not shown */
-	hub_library_line(line, sizeof line, albums, tracks);
+	if (!albums && !tracks && !ui_scanning()) snprintf(line, sizeof line, "%s", tr("No music yet"));
+	else hub_library_line(line, sizeof line, albums, tracks);
 	set_line(ROW_LIBRARY, line);
 	refresh_books(lib);
 }

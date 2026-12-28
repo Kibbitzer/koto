@@ -11,6 +11,7 @@
 #include "src/ui/bookload.h"
 #include "src/ui/bookprog.h"
 #include "src/ui/contcard.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fmt.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
@@ -24,7 +25,6 @@
 #include "src/ui/vlist.h"
 
 #define BAND_H 48 /* the "All books" label's band under the card */
-#define NONE_H 72 /* the note's band under the large title, when there are no books */
 #define FINISHED_H KIT_ROW_TEXT_H /* the "Finished" row after the books */
 #define SEG_H SEGTABS_H /* the Books / Authors / Series tabs */
 #define SEG_GAP 16 /* above the tabs */
@@ -41,6 +41,7 @@ typedef struct {
 	lv_obj_t *body;
 	vlist_t *list;
 	lv_obj_t *finished;
+	emptypage_t none; /* in the header, with no books */
 	int32_t header_h, tabs_y; /* tabs_y: the scroll at which the tabs reach the top */
 } view_t;
 
@@ -405,14 +406,21 @@ static void on_grid_label(void *ud, size_t row, char *buf, size_t cap) {
 	fmt_place(buf, cap, row * 2 + 1, s.count);
 }
 
+/* No books: looking for some, or how to add them. */
+static void say_empty(view_t *v) {
+	emptypage_say_t say;
+	emptypage_library(EMPTY_BOOKS, &say);
+	emptypage_show(&v->none, vlist_header(v->list), KIT_LARGE_TITLE_H, EMPTYPAGE_TITLE_H, &say);
+}
+
 /* A view's list with its scrolling header: the large title, the Continue card (card: its height, 0 none), then the tabs while
- * the library has authors or series (else the "All books" label under the card), or, with no books, the note. */
+ * the library has authors or series (else the "All books" label under the card), or, with no books, how to add some. */
 static void make_view(view_t *v, int kind, int32_t card, bool empty, bool authors, bool series) {
 	bool tabs = !empty && (authors || series);
 	int32_t below = card ? CONTCARD_Y + card : KIT_LARGE_TITLE_H, header_h;
 	v->tabs_y = tabs ? below + SEG_GAP : 0;
 	if (tabs) header_h = v->tabs_y + SEG_H + SEG_BELOW;
-	else header_h = below + (card ? BAND_H : 0) + (empty ? NONE_H : 0);
+	else header_h = below + (card ? BAND_H : 0) + (empty ? EMPTYPAGE_TITLE_H : 0);
 	vlist_t *list;
 	if (kind == VIEW_GRID) list = vlist_create(v->body, ROWS_GRID_H, header_h, books_make_pair, books_bind_pair, s.cache);
 	else if (kind == VIEW_LIST) list = vlist_create(v->body, KIT_ROW_BOOK_H, header_h, books_make_row, books_bind_row, s.cache);
@@ -429,12 +437,7 @@ static void make_view(view_t *v, int kind, int32_t card, bool empty, bool author
 	kit_large_title(header, tr("Audiobooks"), 0);
 	if (tabs) make_tabs(header, v->tabs_y, kind == VIEW_AUTHORS ? TAB_AUTHORS : kind == VIEW_SERIES ? TAB_SERIES : TAB_BOOKS);
 	else if (card) kit_section_label(header, tr("All books"), KIT_MARGIN, below + BAND_H - lv_font_get_line_height(type_caption) - 8);
-	if (empty) {
-		lv_obj_t *none = lv_label_create(header);
-		style_text(none, type_body, ROLE_TEXT_DIM);
-		lv_label_set_text(none, tr("No audiobooks in your library"));
-		lv_obj_set_pos(none, KIT_MARGIN, KIT_LARGE_TITLE_H + 16);
-	}
+	if (empty) say_empty(v);
 }
 
 static void make_list(view_t *v, bool grid, int32_t card, bool empty, bool authors, bool series) {
@@ -558,6 +561,7 @@ static void refresh(void) {
 	rowcache_clear(s.scache);
 	refresh_card();
 	set_count();
+	if (s.empty) say_empty(active()); /* a scan started or ended, or the folder is another */
 }
 
 /* The other view: a different list, from the top. */

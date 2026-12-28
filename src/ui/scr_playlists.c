@@ -8,6 +8,7 @@
 #include "src/core/lang.h"
 #include "src/core/prefs.h"
 #include "src/library/plfile.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
@@ -41,7 +42,8 @@ static const struct {
 /* Row i is the scanned playlist i, in the chosen sort. */
 static struct {
 	nav_screen_t scr;
-	lv_obj_t *header, *empty;
+	lv_obj_t *header;
+	emptypage_t empty;
 	vlist_t *list;
 	rowcache_t *cache;
 	int sort; /* an index into sorts */
@@ -153,9 +155,13 @@ static void on_sort(lv_event_t *e) {
 	sheet_open_rows(tr("Sort"), rows, SORTS, on_sort_chosen, NULL);
 }
 
+static void new_playlist(void) {
+	plname_open_create(NULL, 0);
+}
+
 static void on_plus(lv_event_t *e) {
 	(void)e;
-	plname_open_create(NULL, 0);
+	new_playlist();
 }
 
 static lv_obj_t *make_row(void *ud, lv_obj_t *parent) {
@@ -208,7 +214,14 @@ static void refresh(void) {
 	size_t n = ui_library() ? library_playlist_count(ui_library()) : 0;
 	rowcache_clear(s.cache);
 	vlist_set_count(s.list, n);
-	lv_obj_set_flag(s.empty, LV_OBJ_FLAG_HIDDEN, n > 0 || !ui_library());
+	if (n > 0 || !ui_library()) {
+		emptypage_hide(&s.empty);
+		return;
+	}
+	emptypage_say_t say = {.glyph = ICON_PLAYLIST, .primary = {tr("New playlist"), ICON_PLUS, new_playlist}};
+	snprintf(say.head, sizeof say.head, "%s", tr("No playlists yet"));
+	snprintf(say.text, sizeof say.text, "%s", tr("Make one here, or copy .m3u8 playlists onto the card with your music."));
+	emptypage_show(&s.empty, s.scr.root, KIT_TOPBAR_H, EMPTYPAGE_H, &say);
 }
 
 static void show(intptr_t arg, int32_t scroll_y) {
@@ -241,14 +254,5 @@ void playlists_create(void) {
 	nav_header_set_right(s.header, 2 * KIT_BAR_TARGET); /* the "+", then the sort button at the edge (as Albums') */
 	kit_icon_button(s.header, ICON_PLUS, 480 - 2 * KIT_BAR_TARGET, 0, on_plus, NULL);
 	sortsheet_button(s.header, 480 - KIT_BAR_TARGET, on_sort, NULL);
-	/* the empty-list line, at the top of the body */
-	s.empty = lv_label_create(root);
-	style_text(s.empty, type_body, ROLE_TEXT_DIM);
-	lv_label_set_long_mode(s.empty, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_width(s.empty, 480 - 2 * KIT_MARGIN);
-	lv_obj_set_pos(s.empty, KIT_MARGIN, KIT_TOPBAR_H + 24);
-	lv_obj_remove_flag(s.empty, LV_OBJ_FLAG_CLICKABLE);
-	lv_label_set_text(s.empty, tr("No playlists yet. Tap + to make one."));
-	lv_obj_add_flag(s.empty, LV_OBJ_FLAG_HIDDEN);
 	nav_register(SCR_PLAYLISTS, &s.scr);
 }

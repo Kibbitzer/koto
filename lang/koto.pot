@@ -739,6 +739,9 @@ msgstr ""
 msgid "Albums"
 msgstr ""
 
+msgid "Albums appear here as they're found."
+msgstr ""
+
 msgid "All"
 msgstr ""
 
@@ -822,6 +825,9 @@ msgid "Artist"
 msgstr ""
 
 msgid "Artists"
+msgstr ""
+
+msgid "Artists appear here as they're found."
 msgstr ""
 
 msgid "Ask"
@@ -962,6 +968,9 @@ msgid "Bookmarks"
 msgstr ""
 
 msgid "Books"
+msgstr ""
+
+msgid "Books appear here as they're found."
 msgstr ""
 
 msgid "Brown noise"
@@ -1144,6 +1153,9 @@ msgstr ""
 msgid "Choose a preset below"
 msgstr ""
 
+msgid "Choose another folder"
+msgstr ""
+
 msgid "Choose another name"
 msgstr ""
 
@@ -1224,6 +1236,14 @@ msgstr ""
 msgid "Connect"
 msgstr ""
 
+msgid ""
+"Connect the R1 to a computer and copy your music onto the card. It's added "
+"when you disconnect."
+msgstr ""
+
+msgid "Connect the R1 to a computer to copy music onto the card."
+msgstr ""
+
 msgid "Connected"
 msgstr ""
 
@@ -1279,10 +1299,25 @@ msgstr ""
 msgid "Copy '%s'?"
 msgstr ""
 
+msgid "Copy .m4b files onto the card, or files with the genre Audiobook."
+msgstr ""
+
+#. TR: %s is a folder on the card, as "Music" or "Music › New".
+#, c-format
+msgid ""
+"Copy .m4b files, or files with the genre Audiobook, into this folder on the "
+"card: %s"
+msgstr ""
+
 msgid "Copy cancelled"
 msgstr ""
 
 msgid "Copy to…"
+msgstr ""
+
+#. TR: %s is a folder on the card, as "Audiobooks" or "Books › New".
+#, c-format
+msgid "Copy your books into this folder on the card: %s"
 msgstr ""
 
 #. TR: %1$zu is the file being copied, %2$zu how many there are.
@@ -1696,6 +1731,11 @@ msgstr ""
 msgid "Equalizer: %s"
 msgstr ""
 
+msgid ""
+"Every month you listen to music gets one, with your top songs, artists and "
+"albums."
+msgstr ""
+
 msgid "FILE"
 msgstr ""
 
@@ -1801,6 +1841,12 @@ msgstr ""
 
 #, c-format
 msgid "Filter %ld: no Q"
+msgstr ""
+
+msgid "Find a podcast"
+msgstr ""
+
+msgid "Find a station"
 msgstr ""
 
 msgid "Finish"
@@ -1909,6 +1955,9 @@ msgid "Genre"
 msgstr ""
 
 msgid "Genres"
+msgstr ""
+
+msgid "Genres appear here as they're found."
 msgstr ""
 
 msgid "Gestures"
@@ -2235,19 +2284,19 @@ msgstr ""
 msgid "Lock screen"
 msgstr ""
 
+msgid "Long-press a track to add it."
+msgstr ""
+
+msgid "Long-press an album to add it."
+msgstr ""
+
 msgid "Look"
 msgstr ""
 
-msgid "Looking for music on the card… Albums appear here as they're found."
+msgid "Looking for audiobooks…"
 msgstr ""
 
-msgid "Looking for music on the card… Artists appear here as they're found."
-msgstr ""
-
-msgid "Looking for music on the card… Genres appear here as they're found."
-msgstr ""
-
-msgid "Looking for music on the card… Tracks appear here as they're found."
+msgid "Looking for music…"
 msgstr ""
 
 msgid "Lossless (FLAC)"
@@ -2275,6 +2324,9 @@ msgid "Made For You"
 msgstr ""
 
 msgid "Make Top 100 playlist"
+msgstr ""
+
+msgid "Make one here, or copy .m3u8 playlists onto the card with your music."
 msgstr ""
 
 msgctxt "month in date short"
@@ -2489,7 +2541,7 @@ msgstr ""
 msgid "No artists with favourites in %s"
 msgstr ""
 
-msgid "No artists with favourites yet."
+msgid "No artists with favourites yet"
 msgstr ""
 
 #. TR: Empty followed artists list.
@@ -2499,7 +2551,7 @@ msgstr ""
 msgid "No audiobook in progress"
 msgstr ""
 
-msgid "No audiobooks in your library"
+msgid "No audiobooks yet"
 msgstr ""
 
 msgid "No book to continue"
@@ -2530,6 +2582,9 @@ msgstr ""
 msgid "No favourite albums in %s"
 msgstr ""
 
+msgid "No favourite albums yet"
+msgstr ""
+
 msgid "No favourite albums yet. Long-press an album to add it."
 msgstr ""
 
@@ -2539,6 +2594,9 @@ msgstr ""
 
 #, c-format
 msgid "No favourite tracks in %s"
+msgstr ""
+
+msgid "No favourite tracks yet"
 msgstr ""
 
 msgid "No favourite tracks yet. Long-press a track to add it."
@@ -2569,9 +2627,7 @@ msgstr ""
 msgid "No mixes yet"
 msgstr ""
 
-msgid ""
-"No music found on the card. Connect the R1 to a computer and copy your music "
-"onto it. It's added when you disconnect."
+msgid "No music found on the card"
 msgstr ""
 
 msgid "No music yet"
@@ -2594,16 +2650,19 @@ msgstr ""
 msgid "No playlists yet"
 msgstr ""
 
-msgid "No playlists yet. Tap + to make one."
+msgid "No podcast to continue"
 msgstr ""
 
-msgid "No podcast to continue"
+msgid "No podcasts yet"
 msgstr ""
 
 msgid "No profiles saved"
 msgstr ""
 
 msgid "No r1.upt on the card"
+msgstr ""
+
+msgid "No recaps yet"
 msgstr ""
 
 msgid "No recent music"
@@ -2613,9 +2672,6 @@ msgid "No results"
 msgstr ""
 
 msgid "No shows found"
-msgstr ""
-
-msgid "No shows yet. Tap + to search or import."
 msgstr ""
 
 msgid "No songs yet"
@@ -3369,6 +3425,9 @@ msgstr ""
 msgid "Saves over the profile called %s"
 msgstr ""
 
+msgid "Scan again"
+msgstr ""
+
 msgid "Scanning…"
 msgstr ""
 
@@ -3403,10 +3462,18 @@ msgstr ""
 msgid "Search failed"
 msgstr ""
 
+msgid ""
+"Search for a show, or bring yours from another app as an .opml file on the "
+"card."
+msgstr ""
+
 msgid "Search podcasts"
 msgstr ""
 
 msgid "Search stations"
+msgstr ""
+
+msgid "Search stations from around the world and save the ones you like."
 msgstr ""
 
 msgid "Searching…"
@@ -4054,6 +4121,9 @@ msgstr ""
 msgid "Tracks"
 msgstr ""
 
+msgid "Tracks appear here as they're found."
+msgstr ""
+
 msgid "Transition"
 msgstr ""
 
@@ -4446,6 +4516,11 @@ msgid "koto %s is downloaded: install it in Settings > System"
 msgstr ""
 
 msgid "koto is up to date"
+msgstr ""
+
+#. TR: %s is a folder on the card, as "Music" or "Music › New".
+#, c-format
+msgid "koto only looks for music in this folder on the card: %s"
 msgstr ""
 
 #. TR: %s is a version, "0.10.0"

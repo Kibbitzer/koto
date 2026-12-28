@@ -5,7 +5,9 @@
 
 #include "src/core/lang.h"
 #include "src/core/prefs.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fmt.h"
+#include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
 #include "src/ui/nav.h"
 #include "src/ui/rowcache.h"
@@ -18,7 +20,7 @@ static struct {
 	nav_screen_t scr;
 	vlist_t *list;
 	rowcache_t *cache;
-	lv_obj_t *none; /* the note shown when the library has no genre tags (or no music) */
+	emptypage_t none; /* the library has no genre tags (or no music) */
 	const char *pref; /* the preference this visit picks */
 } s = {.pref = "albums.genre"};
 
@@ -64,16 +66,15 @@ static void refresh(void) {
 	size_t genres = ui_library() ? library_genre_count(ui_library()) : 0;
 	vlist_set_count(s.list, 1 + genres);
 	if (genres) {
-		lv_obj_add_flag(s.none, LV_OBJ_FLAG_HIDDEN);
+		emptypage_hide(&s.none);
 		return;
 	}
 	lib_counts_t c = {0};
 	if (ui_library()) library_counts(ui_library(), &c);
-	char text[300];
-	if (c.tracks) snprintf(text, sizeof text, "%s", tr("No genre tags in your library"));
-	else ui_library_empty_line(UI_EMPTY_GENRES, text, sizeof text); /* scanning, or no music on the card */
-	lv_label_set_text(s.none, text);
-	lv_obj_remove_flag(s.none, LV_OBJ_FLAG_HIDDEN);
+	emptypage_say_t say = {.glyph = ICON_MUSIC_NOTES};
+	if (c.tracks) snprintf(say.head, sizeof say.head, "%s", tr("No genre tags in your library"));
+	else emptypage_library(EMPTY_GENRES, &say); /* scanning, or no music on the card */
+	emptypage_show(&s.none, s.scr.root, KIT_TOPBAR_H + KIT_ROW_H, EMPTYPAGE_H - KIT_ROW_H, &say); /* under "All genres" */
 }
 
 static void show(intptr_t arg, int32_t scroll_y) {
@@ -99,12 +100,5 @@ void genres_create(void) {
 	s.list = vlist_create(body, KIT_ROW_H, 0, make_row, bind_row, NULL);
 	vlist_set_fastscroll(s.list, NULL, NULL);
 	nav_header_track(bar, vlist_scroller(s.list));
-	/* Under the "All genres" row, 24 px below it. */
-	s.none = lv_label_create(body);
-	style_text(s.none, type_body, ROLE_TEXT_DIM);
-	lv_label_set_long_mode(s.none, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_width(s.none, 480 - 2 * KIT_MARGIN);
-	lv_obj_set_pos(s.none, KIT_MARGIN, KIT_ROW_H + 24); /* under the rows' text */
-	lv_obj_add_flag(s.none, LV_OBJ_FLAG_HIDDEN);
 	nav_register(SCR_GENRES, &s.scr);
 }

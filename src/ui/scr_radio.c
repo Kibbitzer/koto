@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "src/core/lang.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
@@ -21,7 +22,6 @@
 #define SIDE_W KIT_TOUCH_MIN
 #define TEXT_W (480 - SIDE_W - ROWS_TEXT_X)
 #define EDIT_W 120 /* the bar's Edit / Done target, left of the search button */
-#define NONE_H 72  /* the note's band under the large title, with no stations */
 #define LIST_TOP (KIT_STATUS_H + KIT_TOPBAR_H) /* where the list is on the screen */
 #define H 800
 #define AUTOSCROLL_MS 16
@@ -34,7 +34,8 @@ static struct {
 	vlist_t *list;
 	ui_station_t *st; /* the saved stations as last read, STATIONS_MAX of room */
 	size_t n;
-	bool empty;       /* the list's header holds the note and the Search row */
+	bool empty;       /* the list's header holds `none` */
+	emptypage_t none;
 	char sheet_uuid[40]; /* the station whose hold sheet is open */
 	/* Edit: handles on the rows; a drag lifts a row (s.from) over a drop slot, the touch read by a timer. */
 	bool editing, dirty, lifting;
@@ -198,34 +199,21 @@ static void on_search(lv_event_t *e) {
 	nav_go(SCR_RADIO_SEARCH, 0);
 }
 
-/* With no stations, the header has the note and a Search row under the large title. */
+static void open_search(void) {
+	nav_go(SCR_RADIO_SEARCH, 0);
+}
+
+/* With no stations, the header fills the page: the large title, then how to find one. */
 static void make_list(bool empty) {
-	int32_t header_h = KIT_LARGE_TITLE_H + (empty ? NONE_H + KIT_ROW_TEXT_H : 0);
-	s.list = vlist_create(s.body, KIT_ROW_H, header_h, make_row, bind_row, NULL);
+	s.list = vlist_create(s.body, KIT_ROW_H, empty ? EMPTYPAGE_H : KIT_LARGE_TITLE_H, make_row, bind_row, NULL);
 	vlist_set_fastscroll(s.list, NULL, NULL);
 	lv_obj_t *header = vlist_header(s.list);
 	kit_large_title(header, tr("Radio"), 0);
 	if (empty) {
-		lv_obj_t *none = lv_label_create(header);
-		style_text(none, type_body, ROLE_TEXT_DIM);
-		lv_label_set_text(none, tr("No stations yet"));
-		lv_obj_set_pos(none, KIT_MARGIN, KIT_LARGE_TITLE_H + 16);
-		lv_obj_t *row = lv_obj_create(header);
-		lv_obj_remove_style_all(row);
-		lv_obj_set_pos(row, 0, KIT_LARGE_TITLE_H + NONE_H);
-		lv_obj_set_size(row, 480, KIT_ROW_TEXT_H);
-		style_press_only(row, ROLE_SURFACE);
-		lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-		lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-		lv_obj_add_event_cb(row, on_search, LV_EVENT_CLICKED, NULL);
-		lv_obj_t *mag = kit_icon(row, &icons_r28, ICON_MAGNIFYING_GLASS, ROLE_ACCENT);
-		lv_obj_update_layout(mag);
-		lv_obj_set_pos(mag, KIT_MARGIN, (KIT_ROW_TEXT_H - lv_obj_get_height(mag)) / 2);
-		lv_obj_t *text = lv_label_create(row);
-		style_text(text, type_body, ROLE_ACCENT);
-		lv_label_set_text(text, tr("Search"));
-		lv_obj_set_pos(text, KIT_MARGIN + lv_obj_get_width(mag) + 16,
-					   (KIT_ROW_TEXT_H - lv_font_get_line_height(type_body)) / 2);
+		emptypage_say_t say = {.glyph = ICON_RADIO, .primary = {tr("Find a station"), ICON_MAGNIFYING_GLASS, open_search}};
+		snprintf(say.head, sizeof say.head, "%s", tr("No stations yet"));
+		snprintf(say.text, sizeof say.text, "%s", tr("Search stations from around the world and save the ones you like."));
+		emptypage_show(&s.none, header, KIT_LARGE_TITLE_H, EMPTYPAGE_TITLE_H, &say);
 	}
 	nav_header_track(s.header, vlist_scroller(s.list));
 }

@@ -6,7 +6,9 @@
 #include "src/core/lang.h"
 #include "src/core/prefs.h"
 #include "src/ui/azstrip.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fmt.h"
+#include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
 #include "src/ui/nav.h"
 #include "src/ui/rowcache.h"
@@ -34,7 +36,8 @@ static const struct {
 
 static struct {
 	nav_screen_t scr;
-	lv_obj_t *header, *sort_button, *empty;
+	lv_obj_t *header, *sort_button;
+	emptypage_t empty;
 	vlist_t *list;
 	rowcache_t *cache;
 	lib_artist_query_t q;
@@ -86,21 +89,19 @@ static void update_controls(void) {
 	int inset = azstrip_apply(s.scr.azstrip, s.count && sorts[s.sort].sort == LIB_ARTIST_SORT_NAME);
 	vlist_set_right_inset(s.list, inset);
 	vlist_set_fastscroll_allowed(s.list, inset == 0); /* the fast-scroll bar, where the strip is not */
-	lv_obj_set_width(s.empty, 480 - 2 * KIT_MARGIN - inset);
 }
 
-/* The dim line for an empty list: the favourites', else the library's (scanning, or no music on the card). */
+/* What an empty list says: the favourites', else the library's (scanning, or no music on the card). */
 static void update_empty(size_t n) {
-	char text[300] = "";
-	if (n == 0 && !s.favourites) {
-		ui_library_empty_line(UI_EMPTY_ARTISTS, text, sizeof text); /* an empty genre is ignored (check_genre) */
-	} else if (n == 0) {
-		if (s.genre_key[0]) snprintf(text, sizeof text, tr("No artists with favourites in %s"), s.genre_name);
-		else snprintf(text, sizeof text, "%s", tr("No artists with favourites yet."));
+	if (n) {
+		emptypage_hide(&s.empty);
+		return;
 	}
-	lv_label_set_text(s.empty, text);
-	if (text[0]) lv_obj_remove_flag(s.empty, LV_OBJ_FLAG_HIDDEN);
-	else lv_obj_add_flag(s.empty, LV_OBJ_FLAG_HIDDEN);
+	emptypage_say_t say = {.glyph = ICON_HEART};
+	if (!s.favourites || emptypage_no_music()) emptypage_library(EMPTY_ARTISTS, &say); /* an empty genre is ignored (check_genre) */
+	else if (s.genre_key[0]) snprintf(say.head, sizeof say.head, tr("No artists with favourites in %s"), s.genre_name);
+	else snprintf(say.head, sizeof say.head, "%s", tr("No artists with favourites yet"));
+	emptypage_show(&s.empty, s.scr.root, KIT_TOPBAR_H, EMPTYPAGE_H, &say);
 }
 
 static size_t fetch(void *ud, size_t offset, size_t limit, void *out) {
@@ -285,13 +286,5 @@ void artists_create(void) {
 	s.scr.azstrip = azstrip_create(body, on_jump, NULL);
 	lv_obj_set_height(s.scr.azstrip, kit_content_bottom() - KIT_STATUS_H - KIT_TOPBAR_H); /* ends above the mini player */
 
-	/* the empty-list line, at the top of the body */
-	s.empty = lv_label_create(root);
-	style_text(s.empty, type_body, ROLE_TEXT_DIM);
-	lv_label_set_long_mode(s.empty, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_width(s.empty, 480 - 2 * KIT_MARGIN - AZSTRIP_W);
-	lv_obj_set_pos(s.empty, KIT_MARGIN, KIT_TOPBAR_H + 24);
-	lv_obj_remove_flag(s.empty, LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_add_flag(s.empty, LV_OBJ_FLAG_HIDDEN);
 	nav_register(SCR_ARTISTS, &s.scr);
 }

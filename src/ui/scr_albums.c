@@ -7,6 +7,7 @@
 #include "src/core/prefs.h"
 #include "src/ui/azstrip.h"
 #include "src/ui/coverflow.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fmt.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
@@ -39,11 +40,10 @@ static const struct {
 	{"length", TR_MARK("Length"), LIB_SORT_LENGTH},
 };
 
-/* One of the views: a body, its vlist (Cover Flow has none) and its empty-list line. */
+/* One of the views: a body, its vlist (Cover Flow has none). */
 typedef struct {
 	lv_obj_t *body;
 	vlist_t *list;
-	lv_obj_t *empty;
 } view_t;
 
 /* The toggle steps through them in this order. albums.view keeps grid or list (Spotify's Albums page shares it);
@@ -61,6 +61,7 @@ typedef struct {
 
 static struct {
 	nav_screen_t scr;
+	emptypage_t empty;
 	view_t grid, list, flow;
 	lv_obj_t *header, *toggle_label, *sort_button, *strip;
 	rowcache_t *cache;
@@ -204,7 +205,7 @@ static void check_genre(void) {
 
 /* ---- controls --------------------------------------------------------------- */
 
-/* The views share one strip and preference. The list view's rows and empty-state line reserve its
+/* The views share one strip and preference. The list view's rows reserve its
  * touch column. The cover grid keeps its full width, so its 220 px covers draw unscaled, and the
  * strip lies over it as a pill, which may fade while the grid is idle; over Cover Flow it stays, bare (the covers
  * keep clear of it). An empty list has none. */
@@ -217,9 +218,7 @@ static void update_strip(void) {
 		s.grid_clear = inset;
 		vlist_rebind(s.grid.list);
 	}
-	lv_obj_set_width(s.grid.empty, 480 - 2 * KIT_MARGIN - inset);
 	vlist_set_right_inset(s.list.list, inset);
-	lv_obj_set_width(s.list.empty, 480 - 2 * KIT_MARGIN - inset);
 	/* The fast-scroll bar, where the strip is not: beside the list, on the grid's pill (fading as the strip's). */
 	vlist_set_fastscroll_allowed(s.grid.list, inset == 0);
 	vlist_set_fastscroll_allowed(s.list.list, inset == 0);
@@ -234,12 +233,16 @@ static void update_controls(void) {
 	update_strip();
 }
 
-/* The dim line for an empty list: the favourites', else the library's (scanning, or no music on the card). */
+/* What an empty list says: the favourites', else the library's (scanning, or no music on the card). */
 static void update_empty(size_t n) {
-	char text[300] = "";
-	if (n == 0 && !s.favourites) {
-		ui_library_empty_line(UI_EMPTY_ALBUMS, text, sizeof text); /* an empty genre is ignored (check_genre) */
-	} else if (n == 0) {
+	if (n) {
+		emptypage_hide(&s.empty);
+		return;
+	}
+	emptypage_say_t say = {.glyph = ICON_HEART};
+	if (!s.favourites || emptypage_no_music()) {
+		emptypage_library(EMPTY_ALBUMS, &say); /* an empty genre is ignored (check_genre) */
+	} else {
 		size_t any = 0;
 		if (ui_library()) {
 			lib_album_query_t q = s.q;
@@ -247,15 +250,11 @@ static void update_empty(size_t n) {
 			any = library_album_count(ui_library(), &q);
 		}
 		/* TR: %s is a genre's name (library data). */
-		if (any > 0 && s.genre_key[0]) snprintf(text, sizeof text, tr("No favourite albums in %s"), s.genre_name);
-		else snprintf(text, sizeof text, "%s", tr("No favourite albums yet. Long-press an album to add it."));
+		if (any > 0 && s.genre_key[0]) snprintf(say.head, sizeof say.head, tr("No favourite albums in %s"), s.genre_name);
+		else snprintf(say.head, sizeof say.head, "%s", tr("No favourite albums yet"));
+		snprintf(say.text, sizeof say.text, "%s", tr("Long-press an album to add it."));
 	}
-	view_t *views[] = {&s.grid, &s.list, &s.flow};
-	for (int k = 0; k < 3; k++) {
-		lv_label_set_text(views[k]->empty, text);
-		if (text[0]) lv_obj_remove_flag(views[k]->empty, LV_OBJ_FLAG_HIDDEN);
-		else lv_obj_add_flag(views[k]->empty, LV_OBJ_FLAG_HIDDEN);
-	}
+	emptypage_show(&s.empty, s.scr.root, KIT_TOPBAR_H, EMPTYPAGE_H, &say);
 }
 
 static void refresh(void) {
@@ -350,17 +349,6 @@ static void on_toggle(lv_event_t *e) {
 	held.seen |= 1u << s.view;
 	held.at[s.view] = place_now(); /* as the list clamped it */
 	s.held = held;
-}
-
-/* The empty-list line, at the top of the body (the lists have no header). */
-static void make_empty(view_t *v) {
-	v->empty = lv_label_create(v->body);
-	style_text(v->empty, type_body, ROLE_TEXT_DIM);
-	lv_label_set_long_mode(v->empty, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_width(v->empty, 480 - 2 * KIT_MARGIN - AZSTRIP_W);
-	lv_obj_set_pos(v->empty, KIT_MARGIN, 24);
-	lv_obj_remove_flag(v->empty, LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_add_flag(v->empty, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* ---- rows ------------------------------------------------------------------ */
@@ -583,9 +571,6 @@ void albums_create(void) {
 	lv_obj_set_y(s.strip, KIT_TOPBAR_H); /* beside the views, under the top bar */
 	lv_obj_set_height(s.strip, kit_content_bottom() - KIT_STATUS_H - KIT_TOPBAR_H); /* ends above the mini player */
 	lv_obj_add_flag(s.list.body, LV_OBJ_FLAG_HIDDEN);
-	make_empty(&s.flow);
-	make_empty(&s.grid);
-	make_empty(&s.list);
 	s.view = V_GRID;
 	set_query();
 	nav_register(SCR_ALBUMS, &s.scr);

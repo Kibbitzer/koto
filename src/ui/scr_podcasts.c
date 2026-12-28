@@ -8,6 +8,7 @@
 #include "src/app/podcasts.h"
 #include "src/core/lang.h"
 #include "src/ui/contcard.h"
+#include "src/ui/emptypage.h"
 #include "src/ui/fmt.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
@@ -22,7 +23,6 @@
 #include "src/ui/vlist.h"
 
 #define BAND_H 48 /* the "Shows" label's band under the card */
-#define NONE_H 96 /* the note's band (two lines) under the large title, when there are no shows */
 #define STATUS_W (480 - 4 * KIT_BAR_TARGET) /* "Checking 3 of 12…" between the back target and the two icons */
 
 /* A show as its row shows it. */
@@ -42,6 +42,7 @@ static struct {
 	int64_t episode; /* the card's */
 	char cover[17];  /* the card's show's */
 	bool empty;
+	emptypage_t none; /* in the list's header, when there are no shows */
 	/* as the page was last read: a download's progress changes none of them, so the page is not read again */
 	pod_busy_t busy;
 	int busy_i, busy_n;
@@ -164,11 +165,15 @@ static void bind_card_art(void) {
 
 /* ---- the page ----------------------------------------------------------------------------------------------- */
 
+static void open_search(void) {
+	nav_go(SCR_POD_SEARCH, 0);
+}
+
 /* The list with its scrolling header: the large title and then, while the Continue card shows (card: its height, else 0), room for the card
- * and the "Shows" label under it, or, with no shows, the note. The title, the card and the shows scroll together;
+ * and the "Shows" label under it, or, with no shows, how to add one. The title, the card and the shows scroll together;
  * the bar's title follows the scroll. */
 static void make_list(int32_t card, bool empty) {
-	int32_t header_h = KIT_LARGE_TITLE_H + (card ? CONTCARD_Y - KIT_LARGE_TITLE_H + card + BAND_H : 0) + (empty ? NONE_H : 0);
+	int32_t header_h = KIT_LARGE_TITLE_H + (card ? CONTCARD_Y - KIT_LARGE_TITLE_H + card + BAND_H : 0) + (empty ? EMPTYPAGE_TITLE_H : 0);
 	s.list = vlist_create(s.body, KIT_ROW_H, header_h, make_row, bind_row, NULL);
 	vlist_set_fastscroll(s.list, NULL, NULL);
 	lv_obj_t *header = vlist_header(s.list);
@@ -178,12 +183,11 @@ static void make_list(int32_t card, bool empty) {
 		kit_section_label(header, tr("Shows"), KIT_MARGIN, y);
 	}
 	if (empty) {
-		lv_obj_t *none = lv_label_create(header);
-		style_text(none, type_body, ROLE_TEXT_DIM);
-		lv_label_set_long_mode(none, LV_LABEL_LONG_MODE_WRAP);
-		lv_obj_set_width(none, 480 - 2 * KIT_MARGIN);
-		lv_label_set_text(none, tr("No shows yet. Tap + to search or import."));
-		lv_obj_set_pos(none, KIT_MARGIN, KIT_LARGE_TITLE_H + 16);
+		emptypage_say_t say = {.glyph = ICON_MICROPHONE, .primary = {tr("Find a podcast"), ICON_MAGNIFYING_GLASS, open_search},
+			.secondary = {tr("Import from file"), NULL, pod_import_sheet}};
+		snprintf(say.head, sizeof say.head, "%s", tr("No podcasts yet"));
+		snprintf(say.text, sizeof say.text, "%s", tr("Search for a show, or bring yours from another app as an .opml file on the card."));
+		emptypage_show(&s.none, header, KIT_LARGE_TITLE_H, EMPTYPAGE_TITLE_H, &say);
 	}
 	if (card) {
 		lv_obj_set_parent(s.card.card, header);

@@ -1139,10 +1139,10 @@ static void handle_event(const engine_event_t *ev) {
 		if (ev->state != ENGINE_PLAYING && !app.resume_queued) app.mark_guard = false;
 		if (app.coming >= 0 && ev->state == ENGINE_STOPPED && !stale) set_current(ev->index); /* given up: no EV_TRACK comes */
 		else if (shown_track() >= 0) show_now_playing();
-		/* A Spotify track paused or released (a lost source, a restore without the helper): the place heard shows. */
-		if (ev->state == ENGINE_PAUSED && ev->index == app.current && app.current >= 0 && app.coming < 0 &&
-			spotify_path(app.paths[app.current]))
-			ui_position(ev->ms);
+		/* The place heard shows: with Now Playing closed or the screen off the last EV_POSITION is up to
+		 * POSITION_SLOW_MS old, and none comes while paused. */
+		if (ev->state == ENGINE_PAUSED && ev->index == app.current && app.current >= 0 && app.coming < 0)
+			ui_position(app.pt.current == ev->index ? app.pt.pos_ms : ev->ms);
 		if (was_playing && ev->state != ENGINE_PLAYING) app.save_due = true;
 		if (app.book[0]) book_position();
 		recapsound_event(ev); /* music started some other way while the stories play, or begin's pause heard */
@@ -1200,10 +1200,10 @@ static void handle_event(const engine_event_t *ev) {
 			if (app.restoring) {
 				app.restoring = false;
 				app.queued = true;
-				/* Paused at the saved place: Now Playing and the lock screen show it (no EV_POSITION comes until
-				 * a play), not 0:00. */
-				if (ev->index == app.current && ev->state != ENGINE_PLAYING) ui_position(ev->ms);
 			}
+			/* Loaded paused at a place (a restore's, or back in the track before after a pause in its tail): Now
+			 * Playing and the lock screen show it (no EV_POSITION comes until a play), not 0:00. */
+			if (ev->index == app.current && ev->state != ENGINE_PLAYING) ui_position(ev->ms);
 		}
 		save_soon();
 		if (episode_of(app.book)) book_track_length((size_t)ev->index, ev->duration_ms); /* (index checked there) */

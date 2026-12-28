@@ -267,6 +267,25 @@ def check_dark(rig):
     print("ok: with the screen off a hold acts, unless the side keys are off with it")
 
 
+def check_pause_place(rig):
+    """Paused in a song's first seconds with Now Playing closed or the screen off, when positions come 5 s apart: the
+    page shows the place heard once it is seen."""
+    dark, seen = [*press("power"), "wait 600"], ["wait 500", "dump"]
+    pause = [*press("play"), "await playing 0 2000", "wait 300"]
+    unlock = ["drag 240 700 240 60 150", "wait 700"]
+    for what, script in (
+            ("closed", [*PLAY, *press("next"), "wait 3500", *pause, "np", *seen]),
+            ("dark", [*PLAY, "np", "wait 400", *dark, *press("next"), "wait 3500", *pause, *dark, *unlock, *seen]),
+            ("unplugged", ["jack 1", *PLAY, "np", "wait 400", *dark, *press("next"), "wait 3500", "jack 0", "await playing 0 2000",
+                           *dark, *unlock, *seen]),
+            ("book", ["go books", "wait 500", "tapon The Book", "await playing 1 5000", "wait 3500", *pause, "np", *seen])):
+        out, d = rig.play(script)
+        place, shown = int(state(d, "position_ms")) // 1000, re.findall(r"^dump: \d+ (\d+):(\d\d)$", out, re.M)
+        assert 2 <= place <= 9, (what, place, out)  # (the book, at 22 kHz, runs at twice the speed here)
+        assert shown and (int(shown[0][0]) * 60 + int(shown[0][1])) == place, (what, place, shown, out)
+    print("ok: a song paused with Now Playing closed or the screen off shows the place it was paused at")
+
+
 def check_page(rig):
     out, d = rig.play(["go buttons", "wait 400", "dump", "tapon Double press", "wait 200", "dump", "tapon Hold", "wait 200",
                        "tapon Nothing", "wait 600", "dump", "tapon Switches", "wait 600", "tapon Night mode", "wait 700", "dump",
@@ -668,7 +687,7 @@ def main():
         (Path(tmp) / "c").mkdir()
         rig, more = Rig(Path(tmp) / "a"), Rig(Path(tmp) / "b", more=True)
         files = Rig(Path(tmp) / "c", more=True, loose=True)  # its folders are renamed: a library of its own
-        checks = (check_standard, check_hold, check_double, check_moved, check_seek, check_power, check_power_double, check_volume_double, check_dark, check_page, check_drawn, check_gesture_shown, check_default, check_bars,
+        checks = (check_standard, check_hold, check_double, check_moved, check_seek, check_power, check_power_double, check_volume_double, check_dark, check_pause_place, check_page, check_drawn, check_gesture_shown, check_default, check_bars,
                   check_remote, check_open, check_shuffles, check_switches,
                   check_sleep, check_book, check_next_forward, check_busy, check_mid_swipe)
         with ThreadPoolExecutor(6) as pool:  # each mostly waits: no load to speak of

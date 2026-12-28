@@ -58,6 +58,8 @@
 - The round pictures under **Fans also like** on an artist's page no longer have a faint box
   around them when the background covers the whole page.
 - Playing a track with a very long title over Bluetooth could crash koto.
+- A song paused in its first seconds with the screen off or Now Playing closed shows the right place
+  when you look again, not 0:00.
 - The Equalizer page says **Selected**, not **In use**, for your preset while the equalizer is off.
 - Last.fm's **Not accepted** says how many plays it counts, and **Clear not accepted count** starts
   it again from none.

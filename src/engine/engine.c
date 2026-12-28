@@ -232,12 +232,16 @@ static void configure_dsp(engine_t *e, const dsp_settings_t *s) {
 			dsp_configure(e->dsp, rate, &c); /* no filter and no speed stage: it cannot refuse */
 		}
 	}
+	if (e->speed != c.speed_x100) e->turned = true;
 	e->speed = c.speed_x100;
-	if (e->speed == 100 && e->dspbuf) {
-		free(e->dspbuf);
-		e->dspbuf = NULL;
-		e->dspcap = 0;
-	}
+}
+
+/* The DSP's output at speed has no use at 1x. */
+static void spare_dspbuf(engine_t *e) {
+	if (e->speed != 100) return;
+	free(e->dspbuf);
+	e->dspbuf = NULL;
+	e->dspcap = 0;
 }
 
 /* Gives the DSP the loaded track's ReplayGain tags; a file that cannot be
@@ -274,6 +278,7 @@ static void configure_lane(engine_t *e, const dsp_settings_t *s, bool rg_changed
  * state carries on into a gapless switch; any other load starts afresh. */
 static void dsp_load(engine_t *e, bool gapless) {
 	configure_dsp(e, &e->dsp_set);
+	spare_dspbuf(e);
 	e->gain_read = false;
 	if (e->dsp_set.rg != RG_OFF)
 		read_gain(e);
@@ -346,6 +351,8 @@ void adopt_decoder(engine_t *e, decoder_t *d, const audio_format_t *f, bool gapl
 	e->next_position_ms = 0;
 	e->speed_noted = false;
 	e->src0 = 0;
+	e->seg_at = 0;
+	e->load++;
 	e->xfade_tried = false;
 	e->xfade_in = 0;
 	dsp_load(e, gapless);
@@ -426,15 +433,23 @@ static bool load_current(engine_t *e, bool gapless, uint64_t place_ms) {
  * was, for a pause that lands in it (do_pause). */
 void remember_past(engine_t *e) {
 	if (!e->out_open || !e->produced) return;
+	push_past(e, e->speed, e->pos);
+}
+
+/* The run being written, at `speed`, made from the source up to src_end, joins
+ * past[] (none of it written: nothing does). */
+void push_past(engine_t *e, uint16_t speed, uint64_t src_end) {
+	/* All of it, in output frames, including the tail the resampler still
+	 * holds. */
+	const int64_t units = e->wpos + held_units(e), start = speed == 100 ? (int64_t)e->seg_at : 0;
+	if (units <= start) return;
 	if (e->npast == HISTORY) {
 		memmove(e->past, e->past + 1, (HISTORY - 1) * sizeof *e->past);
 		e->npast--;
 	}
-	/* All of it, in output frames, including the tail the resampler still
-	 * holds. */
-	uint64_t units = (uint64_t)(e->wpos + held_units(e));
-	e->past[e->npast++] = (past_t){.qpos = e->pq.pos, .index = e->index, .frames = units, .speed = e->speed,
-								   .src0 = e->src0, .src_end = e->pos, .rate = e->afmt.rate};
+	e->past[e->npast++] = (past_t){.load = e->load, .qpos = e->pq.pos, .index = e->index,
+								   .start = (uint64_t)start, .frames = (uint64_t)units, .speed = speed,
+								   .src0 = e->src0, .src_end = src_end, .rate = e->afmt.rate};
 }
 
 /* The track ended (at_end: at its end; else on a read or seek error, or a
@@ -457,6 +472,17 @@ static void track_ended(engine_t *e, bool at_end) {
 
 static void maybe_position(engine_t *e) {
 	if (!e->positions_on) return;
+	/* Another speed is heard from here: said at once, as whoever follows the
+	 * place by the clock runs at the last one said, and again at each pass until
+	 * the event is taken (emit skips it while one is pending). */
+	uint16_t speed = e->said_speed;
+	if (e->turned) {
+		speed = speed_heard(e);
+		if (speed != e->said_speed)
+			e->next_position_ms = 0;
+		else if (run_heard(e))
+			e->turned = false;
+	}
 	/* What has been heard is at most what has been written (played_frames, at
 	 * speed 1), so until that reaches the next event no event can be due, and
 	 * the output need not be asked what it still holds: a system call that
@@ -470,6 +496,7 @@ static void maybe_position(engine_t *e) {
 	engine_event_t ev = make_event(e, EV_POSITION);
 	ev.ms = ms;
 	ev.duration_ms = frames_to_ms(e->afmt.total_frames, e->afmt.rate);
+	ev.speed_x100 = speed;
 	emit(e, &ev);
 }
 
@@ -500,6 +527,11 @@ static uint64_t units_at(const engine_t *e, uint64_t units, uint32_t rate) {
 
 static void source_gone(engine_t *e);
 
+/* A live track's point moves on to where its decoder has got to (play_chunk). */
+static void live_point(engine_t *e) {
+	if (e->live && e->dec_pos != e->pos) move_point(e, e->dec_pos * (uint64_t)e->factor);
+}
+
 /* Decodes one chunk and writes it, blocking in the output. Near the end of a
  * track the next may start fading in first (xfade_maybe_start), and while it
  * does, the fading track's chunk is mixed into each (xfade_mix_chunk). */
@@ -521,7 +553,7 @@ static void play_chunk(engine_t *e) {
 		/* It cannot go back: after a drop (a pause, CMD_REOPEN) it plays on from
 		 * where the decoder has got to. What the output held is gone, as is
 		 * the rest of a chunk a short write left. */
-		if (e->dec_pos != e->pos) set_point(e, e->dec_pos * (uint64_t)e->factor);
+		live_point(e);
 		from = e->pos;
 	} else if (!speed && !e->rs_live && e->factor > 1 && out_format_equal(&need, &e->out_req)) {
 		from -= e->pos < RESAMPLER_LOOKBEHIND ? e->pos : RESAMPLER_LOOKBEHIND;
@@ -703,7 +735,8 @@ static void start_playing(engine_t *e) {
  * a track was (re)loaded. */
 static bool drop_at_heard(engine_t *e, bool pausing, bool cut) {
 	uint64_t point;
-	const past_t *in = locate_heard(e, &point);
+	uint16_t speed;
+	const past_t *in = locate_heard(e, &point, &speed);
 	past_t back = in ? *in : (past_t){0};
 	if (!in) set_point(e, point);
 	/* Either clears the history. */
@@ -1047,12 +1080,13 @@ static void do_jump(engine_t *e, size_t pos, uint64_t ms, bool keep) {
 
 /* Shuffle, move and remove: the playqueue.h call, answered by an EV_QUEUE
  * even when refused. The loaded track plays on; the queue positions of the
- * tracks in the output's history are stale, so it is forgotten (a pause in
- * the tail of an earlier track is then taken at this one's start). The
- * loaded track is announced first if it is still to be (while PLAYING, as
- * the output then stands; track_negotiated corrects it once open), so the
- * track last announced is always in the queue an EV_QUEUE stands for: one
- * just played out can be removed now. */
+ * tracks in the output's history are stale, so they are forgotten (a pause in
+ * the tail of an earlier track is then taken at this one's start), but not
+ * the loaded track's own runs (speed_turn), which need none. The loaded
+ * track is announced first if it is still to be (while PLAYING, as the output
+ * then stands; track_negotiated corrects it once open), so the track last
+ * announced is always in the queue an EV_QUEUE stands for: one just played out
+ * can be removed now. */
 static void edit_queue(engine_t *e, const engine_cmd_t *c) {
 	bool changed = true;
 	if (c->type == CMD_SET_SHUFFLE) {
@@ -1065,7 +1099,12 @@ static void edit_queue(engine_t *e, const engine_cmd_t *c) {
 	} else {
 		changed = c->value ? pq_remove_tracks(&e->pq, c->pos, c->n) : pq_remove(&e->pq, c->pos);
 	}
-	if (changed) e->npast = 0;
+	if (changed) {
+		int own = 0;
+		for (int i = 0; i < e->npast; i++)
+			if (e->past[i].load == e->load) e->past[own++] = e->past[i];
+		e->npast = own;
+	}
 	flush_track_event(e);
 	publish_queue(e);
 }
@@ -1124,20 +1163,32 @@ static void do_repath(engine_t *e, play_req_t *r) {
 /* New settings: for the loaded track from its next chunk (an EQ change
  * fades and a gain change ramps, dsp.h), else from the next load; the DSP
  * takes them as nearly as it can (configure_dsp), and they are kept as given
- * for later tracks. A change of the speed the track plays at while PLAYING
- * restarts at the point heard, as a pause would, with the output left open.
- * So does one that makes the chain of a DoP track active (D10): it goes on as
- * PCM (dop_to_pcm), with the chain applied, from the point heard (or the
- * place, paused). At 1x a fade goes on, its lane given the settings too
+ * for later tracks. So does a change of the speed the track plays at while
+ * PLAYING (speed_turn): what the output holds plays out at the old speed and
+ * the new one follows on from it, with nothing dropped or played twice. One
+ * during a fade, of a DoP track or within a restart's lead-in restarts at the
+ * point heard instead, as a pause would, with the output left open. So does a
+ * change that makes the chain of a DoP track active (D10): it goes on as PCM
+ * (dop_to_pcm), with the chain applied, from the point heard (or the place,
+ * paused). At 1x a fade goes on, its lane given the settings too
  * (configure_lane); any other speed ends it (the speed stage is one stream). */
 static void do_set_dsp(engine_t *e, const dsp_settings_t *s) {
 	bool rg_changed = s->rg != e->dsp_set.rg;
 	e->dsp_set = *s;
 	if (!e->dec) return;
-	if (track_speed(e, s) != 100) xfade_end(e);
-	bool restart = e->state == ENGINE_PLAYING && track_speed(e, s) != e->speed;
+	const uint16_t was = e->speed, want = track_speed(e, s);
+	const bool change = e->state == ENGINE_PLAYING && want != was;
+	const bool follow = change && !e->lane.dec && !e->afmt.dop && e->skip == 0;
+	bool restart = change && !follow;
+	if (want != 100) xfade_end(e);
+	if (change) e->next_position_ms = 0;
+	long held = 0; /* what the stage holds: speed_turn writes it */
+	if (follow) {
+		live_point(e);
+		held = release_speed(e);
+		if (held < 0) return; /* stopped */
+	}
 	if (restart) {
-		e->next_position_ms = 0;
 		/* A reload has set the DSP up with the new settings. */
 		if (drop_at_heard(e, false, true)) return;
 	}
@@ -1146,6 +1197,10 @@ static void do_set_dsp(engine_t *e, const dsp_settings_t *s) {
 	 * with the settings (dsp_set_gain would install it at once). */
 	if (s->rg != RG_OFF && !e->gain_read) read_gain(e);
 	configure_dsp(e, s);
+	/* (A write that failed has stopped or paused the engine: the DSP was reset.) */
+	const bool on = !follow || e->speed == was || speed_turn(e, was, held);
+	spare_dspbuf(e);
+	if (!on) return;
 	configure_lane(e, s, rg_changed);
 	if (e->afmt.dop && dsp_active(e->dsp)) {
 		if (e->state == ENGINE_PLAYING && !restart) {
@@ -1330,7 +1385,7 @@ engine_t *engine_create(output_t *out, const engine_config_t *cfg) {
 	e->factor = 1;
 	e->dsp = dsp_create();
 	e->dsp_set = dsp_settings_neutral();
-	e->speed = 100;
+	e->speed = e->said_speed = 100;
 	e->rng = 1;
 	e->dop_on = true;
 	/* dspbuf and rsbuf are allocated lazily only when speed != 1 or upsampling is active. */

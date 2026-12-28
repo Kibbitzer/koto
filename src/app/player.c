@@ -120,6 +120,7 @@ typedef struct {
 	 * UI shows as loaded meanwhile (shown_track), so that its title, cover and place change at the press. */
 	long coming;
 	uint64_t heard_at; /* when pt.pos_ms was told (heard_ms) */
+	int heard_speed;   /* the speed then heard, x100 (engine_event_t's; 0: none told yet) */
 	ui_start_t start; /* a streamed track asked for and not heard yet (player_set_start) */
 	bool start_pausing; /* start_hold's CMD_PAUSE is not answered yet */
 	bool resume_pending; /* a Play from PAUSED was sent and its EV_STATE has not come */
@@ -1112,6 +1113,7 @@ static void handle_event(const engine_event_t *ev) {
 	 * in the same drain. */
 	playpoint_event(&app.pt, ev);
 	if (ev->type == EV_STATE || ev->type == EV_TRACK || ev->type == EV_POSITION) app.heard_at = wall_ms();
+	if (ev->speed_x100) app.heard_speed = ev->speed_x100;
 	if (app.seek_pending && ev->index == app.seek_index) {
 		if (ev->type == EV_STATE && app.pt.current == ev->index) app.pt.pos_ms = app.seek_ms;
 		else if (ev->type == EV_TRACK || ev->type == EV_POSITION) app.seek_pending = false;
@@ -3770,6 +3772,10 @@ bool player_place(size_t *file, uint64_t *ms) {
 	*file = app.pt.index < app.n ? app.pt.index : 0;
 	*ms = app.pt.pos_ms;
 	return true;
+}
+
+int player_heard_speed(void) {
+	return app.heard_speed ? app.heard_speed : 100;
 }
 
 bool player_played_out(void) {

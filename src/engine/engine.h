@@ -166,7 +166,10 @@ typedef struct { engine_cmd_type_t type; uint64_t ms; int value; size_t pos, to;
 				 const char *const *paths; size_t n; /* CMD_INSERT, CMD_REPATH */ } engine_cmd_t;
 
 /* Every event carries the engine state at the time it was sent and the track
- * index (into the list given to engine_play) it concerns.
+ * index (into the list given to engine_play) it concerns. EV_STATE, EV_TRACK
+ * and EV_POSITION carry speed_x100, the speed of what is heard at that moment
+ * (0: not known): the one to carry ms on by the clock at until the next of
+ * them, as a change of speed is heard only after what the output held.
  *   EV_STATE     state changed (CMD_STOP, CMD_RELEASE and the queue's end
  *                always send one);
  *                ms is the position in the loaded track (0 if none).
@@ -244,6 +247,7 @@ typedef enum { EV_STATE, EV_TRACK, EV_POSITION, EV_ERROR, EV_QUEUE_END, EV_QUEUE
 typedef struct { engine_event_type_t type; engine_state_t state; long index; uint64_t ms;
 				 uint64_t duration_ms; out_format_t format; float gain_db; bool bit_perfect; bool played_out; bool dsd;
 				 uint64_t seq; uint8_t factor; uint8_t depth_bits; bool ambient; bool opening;
+				 uint16_t speed_x100;
 				 int gen; /* engine_event_stale */ char message[128]; } engine_event_t;
 
 /* pause_close_ms: how long the output stays open after a pause, CMD_STOP or
@@ -348,16 +352,20 @@ bool engine_cmd(engine_t *e, const engine_cmd_t *c);
  * the settings themselves are kept for the tracks after it.
  *
  * Speed (pitch preserved) changes the output's length, never a position. A
- * change of speed while playing restarts the track at the point heard (what
- * the output already holds is dropped, the output stays open); paused, it
- * applies at the resume. At any speed but 1, the point heard (a pause's, a
- * position's) is exact to within sonic's pitch period (rate / 65 frames),
- * however long the track has played.
+ * change of speed while playing follows on from what the output already holds,
+ * which plays out at the old speed (so the new one is heard after it, about the
+ * output's buffer later): nothing is dropped, missed or played twice. An
+ * EV_POSITION follows the change, and another when the new speed is heard (its
+ * speed_x100). Up to two of sonic's pitch periods between the two speeds play at
+ * 1x. During a crossfade, on a DoP track or just after a seek or resume at an
+ * upsampled rate it restarts at the point heard instead (what the output holds is
+ * dropped, the output stays open); paused, it applies at the resume. At any
+ * speed but 1, the point heard (a pause's, a position's) is exact to within
+ * sonic's pitch period (rate / 65 frames), however long the track has played.
  *
  * A DoP track never goes through the DSP: settings that make its chain active
  * restart it at the point heard as PCM, with them applied (what the output
- * holds is dropped, as for a change of speed); paused, it is PCM from the
- * place. Settings that make a DSD track's chain inactive again leave it as
+ * holds is dropped); paused, it is PCM from the place. Settings that make a DSD track's chain inactive again leave it as
  * PCM until its next load. */
 bool engine_set_dsp(engine_t *e, const dsp_settings_t *s);
 
@@ -433,7 +441,7 @@ typedef struct {
  *
  * While ambient plays, whatever drops what the output holds (a pause, music
  * that starts, a seek, CMD_NEXT, CMD_PREV, CMD_JUMP, a play, CMD_STOP, a
- * change of speed) cuts it instead, on an output that can rewind (output.h)
+ * change of speed that restarts) cuts it instead, on an output that can rewind (output.h)
  * at the format open: the output keeps its next 50 ms, the rest is pulled
  * back, any music in it fades out over 20 ms at once, and the ambient that was
  * pulled back is played again before any more is made, so ambient goes on with

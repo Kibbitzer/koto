@@ -889,6 +889,7 @@ static long speed_extra(uint32_t rate, uint16_t speed_x100) {
 	return (2 * p * 100 + speed_x100 - 1) / speed_x100 + 2 * p;
 }
 
+#define SPEED_MIN_X100 50
 static long speed_max_out(long frames, uint16_t speed_x100, long extra) {
 	return (long)(((uint64_t)frames * 100 + speed_x100 - 1) / speed_x100) + extra;
 }
@@ -906,7 +907,9 @@ static long speed_drain(dsp_t *d, int32_t *out, long cap) {
 	}
 }
 
-/* Grow sonic's buffers during configure; they never shrink.
+/* Grow sonic's buffers during configure; they never shrink. They are made for
+ * the slowest speed, whose output is the longest, so that a change of speed
+ * (speed_change) never allocates.
  * Input: sonic's starts at 2.5p; one write of w = max(6p, CHUNK) grows it to
  * 3.75p + w. A flush needs the held input (under 2p) plus 4p, under 6p; a
  * process call needs the held input plus CHUNK, under 2p + CHUNK. Output:
@@ -918,10 +921,10 @@ static long speed_drain(dsp_t *d, int32_t *out, long cap) {
  * Draining unity output leaves input/play-time/error state empty; only then
  * enable the requested speed. Upstream still loses the old realloc pointer
  * on failure, so failed configure can leak that allocation. */
-static sonicStream speed_stage(uint32_t rate, uint16_t speed_x100, long extra) {
+static sonicStream speed_stage(uint32_t rate, uint16_t speed_x100) {
 	long p = sonic_period(rate), w = 6 * p;
 	if (w < CHUNK) w = CHUNK;
-	long need = speed_max_out(DSP_MAX_FRAMES, speed_x100, extra);
+	long need = speed_max_out(DSP_MAX_FRAMES, SPEED_MIN_X100, speed_extra(rate, SPEED_MIN_X100));
 	if (need < 6 * p) need = 6 * p;
 	int16_t *zero = calloc(2 * (size_t)w, sizeof *zero);
 	sonicStream st = zero ? sonicCreateStream((int)sonic_rate(rate), 2) : NULL;
@@ -953,23 +956,35 @@ static void speed_drop(dsp_t *d) {
 	speed_drain(d, NULL, LONG_MAX);
 }
 
+/* Another speed for the stage there is: emptied (dsp_release has, where what it
+ * holds is to be kept), so that no input is stretched by a mix of the two and
+ * all it makes is at the new one. */
+static void speed_change(dsp_t *d, uint16_t speed_x100) {
+	if (sonic_adapter_held_input(d->st) > 0) speed_drop(d);
+	sonicSetSpeed(d->st, speed_x100 / 100.0f);
+	d->extra = speed_extra(d->rate, speed_x100);
+}
+
 bool dsp_configure(dsp_t *d, uint32_t rate, const dsp_settings_t *s) {
 	if (!s || rate == 0 || !dsp_settings_valid(s) || (s->speed_x100 != 100 && rate < 8000)) return false;
 	if (!d->speed_failed && rate == d->rate && settings_same(s, &d->set)) return true;
 	const int16_t cut = preamp_cut_tdb(s);
 	bool new_rate = rate != d->rate, new_eq = new_rate || !bank_is(target(d), &s->eq, rate, cut, s->eq_headroom);
 	bool new_speed = d->speed_failed || new_rate || s->speed_x100 != d->set.speed_x100;
+	bool in_place = new_speed && d->st && !d->speed_failed && !new_rate && s->speed_x100 != 100;
 	bank_t k;
 	if (new_eq && !bank_design(&k, &s->eq, rate, cut, s->eq_headroom)) return false;
 	sonicStream st = NULL;
 	long extra = 0;
-	if (new_speed && s->speed_x100 != 100) {
+	if (new_speed && !in_place && s->speed_x100 != 100) {
 		extra = speed_extra(rate, s->speed_x100);
-		st = speed_stage(rate, s->speed_x100, extra);
+		st = speed_stage(rate, s->speed_x100);
 		if (!st) return false;
 	}
 
-	if (new_speed) {
+	if (in_place) {
+		speed_change(d, s->speed_x100);
+	} else if (new_speed) {
 		if (d->st) sonicDestroyStream(d->st);
 		d->st = st;
 		d->extra = extra;
@@ -1020,9 +1035,14 @@ long dsp_max_out(const dsp_t *d, long in_frames) {
 	return d->st ? speed_max_out(in_frames, d->set.speed_x100, d->extra) : in_frames;
 }
 
+long dsp_max_out_slowest(const dsp_t *d, long in_frames) {
+	if (d->speed_failed || in_frames < 0 || in_frames > DSP_MAX_FRAMES) return -1;
+	return speed_max_out(in_frames, SPEED_MIN_X100, speed_extra(d->rate, SPEED_MIN_X100));
+}
+
 long dsp_max_out_any(long in_frames) {
 	if (in_frames < 0 || in_frames > DSP_MAX_FRAMES) return -1;
-	return speed_max_out(in_frames, 50, speed_extra(SONIC_MAX_SAMPLE_RATE, 50));
+	return speed_max_out(in_frames, SPEED_MIN_X100, speed_extra(SONIC_MAX_SAMPLE_RATE, SPEED_MIN_X100));
 }
 
 long dsp_pending(const dsp_t *d) {
@@ -1218,6 +1238,17 @@ long dsp_flush(dsp_t *d, int32_t *out, long cap) {
 	if (!d->st) return 0;
 	if (cap < dsp_max_out(d, 0)) return -1;
 	if (!sonicFlushStream(d->st)) {
+		d->speed_failed = true;
+		return -1;
+	}
+	return speed_drain(d, out, cap);
+}
+
+long dsp_release(dsp_t *d, int32_t *out, long cap) {
+	if (d->speed_failed) return -1;
+	if (!d->st) return 0;
+	if (cap < dsp_max_out(d, 0)) return -1;
+	if (!sonic_adapter_release(d->st)) {
 		d->speed_failed = true;
 		return -1;
 	}

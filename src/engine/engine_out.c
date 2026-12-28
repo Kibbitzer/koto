@@ -28,11 +28,19 @@
  * same format it carries on as is, holding the previous track's tail, so the
  * new track's `wpos` starts negative. On the bit-perfect path wpos == pos. */
 
-/* Moves the play point to `units` output frames into the current track. */
-void set_point(engine_t *e, uint64_t units) {
+/* Moves the play point to `units` output frames into the current track, in a
+ * run of output that goes on (a short write). */
+void move_point(engine_t *e, uint64_t units) {
 	e->pos = units / (uint64_t)e->factor;
 	e->phase = (uint32_t)(units % (uint64_t)e->factor);
 	e->wpos = (int64_t)units;
+}
+
+/* The same where what was written before is not of this run: it begins at the
+ * new point, and nothing of it is heard before that. */
+void set_point(engine_t *e, uint64_t units) {
+	move_point(e, units);
+	e->seg_at = units;
 }
 
 /* Output frames the resampler holds that will still be written: the tail of
@@ -344,6 +352,7 @@ out_open_t ensure_output_for(engine_t *e, const out_format_t *need_p) {
 	if (factor != e->factor) {
 		e->factor = factor;
 		e->wpos = (int64_t)e->pos * factor;
+		e->seg_at = e->pos * (uint64_t)factor;
 	}
 	return OUT_OK;
 }
@@ -372,7 +381,7 @@ bool play_upsampled(engine_t *e, const int32_t *p, long got, long lead) {
 		e->skip = 0;
 		dsp_reset(e->dsp);
 		xfade_end(e);
-		set_point(e, e->wpos > 0 ? (uint64_t)e->wpos : 0);
+		move_point(e, e->wpos > 0 ? (uint64_t)e->wpos : 0);
 	}
 	return true;
 }

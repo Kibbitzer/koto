@@ -10,3 +10,10 @@
 int sonic_adapter_held_input(sonicStream stream) {
 	return stream->numInputSamples;
 }
+
+int sonic_adapter_release(sonicStream stream) {
+	if (stream->numInputSamples > 0 && !copyInputToOutput(stream, stream->numInputSamples)) return 0;
+	stream->inputPlayTime = 0.0f;
+	stream->timeError = 0.0f;
+	return 1;
+}

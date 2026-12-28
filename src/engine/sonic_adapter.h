@@ -9,4 +9,9 @@
  * Input frames written to the stream that it has made no output from yet. */
 int sonic_adapter_held_input(sonicStream stream);
 
+/* Moves those frames to the stream's output as they are, not stretched: they
+ * follow on from the output made so far with no seam. The stream is then empty
+ * but for its output. 0 when sonic could not grow its output buffer. */
+int sonic_adapter_release(sonicStream stream);
+
 #endif

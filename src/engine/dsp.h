@@ -136,8 +136,11 @@ extern const size_t dsp_preset_count;
  * the last stage before s32. sonic works in 16 bits inside, so a speed other
  * than 1 has 16-bit resolution, and samples beyond full scale are clipped
  * before it. It holds input back (under 2 x rate / 65 frames), so output
- * lags input; a change of speed or rate drops what it holds and starts a
- * new stage, while the EQ runs on. */
+ * lags input. A change of speed or rate drops what it holds and starts afresh
+ * (from one speed to another at the same rate in the same buffers), while the
+ * EQ runs on. dsp_release first gives what it holds: written before what the
+ * new speed makes, nothing is lost and there is no seam, as the stage's first
+ * output is its first input. */
 typedef struct dsp dsp_t;
 
 /* Neutral until configured. NULL when out of memory. */
@@ -145,8 +148,8 @@ dsp_t *dsp_create(void);
 void dsp_destroy(dsp_t *d);
 
 /* Validates, then computes coefficients and headroom (never per sample),
- * and at a new speed or rate sets up the speed stage (it allocates here, so
- * that dsp_process, dsp_flush and dsp_reset never do). False, with the old
+ * and from speed 1 or at a new rate sets up the speed stage (it allocates here,
+ * so that dsp_process, dsp_flush, dsp_release and dsp_reset never do). False, with the old
  * configuration and state intact, on invalid settings, a zero rate, a filter
  * whose normalized coefficients are not finite or not stable, or no memory.
  * Speed != 1 requires rate >= 8000: below that sonic can round a pitch
@@ -176,6 +179,10 @@ float dsp_gain_db(const dsp_t *d);
  * more than DSP_MAX_FRAMES at speed != 1, or a reported sonic failure. */
 long dsp_max_out(const dsp_t *d, long in_frames);
 
+/* The most it can be at any speed from 0.5x to 3x at the configured rate: for a
+ * buffer that a change of speed leaves big enough. Returns -1 as dsp_max_out. */
+long dsp_max_out_slowest(const dsp_t *d, long in_frames);
+
 /* dsp_max_out's largest value for in_frames at any speed and rate (sonic's
  * clamped maximum rate at 0.5x), so that a caller can size its buffers once,
  * before any rate is known; with 0, it bounds dsp_flush. -1 for negative
@@ -183,7 +190,7 @@ long dsp_max_out(const dsp_t *d, long in_frames);
 long dsp_max_out_any(long in_frames);
 
 /* Input frames the speed stage holds that it has made no output from yet:
- * 0 at speed 1, after dsp_flush or dsp_reset, and at a new speed. The frames
+ * 0 at speed 1, after dsp_flush, dsp_release or dsp_reset, and at a new speed. The frames
  * fed less this is where the input behind the output made so far ends (sonic
  * maps output to input a pitch period at a time, so only to within one or
  * two of its periods, rate / 65 frames each). After a sonic failure it is
@@ -206,6 +213,12 @@ long dsp_process(dsp_t *d, const int32_t *in, long frames, int32_t *out, long ca
  * with nothing lost, when cap < dsp_max_out(d, 0), and -1 after a sonic
  * failure, as dsp_process does. */
 long dsp_flush(dsp_t *d, int32_t *out, long cap);
+
+/* Writes the input the speed stage holds (dsp_pending) as it is, not
+ * stretched, leaving the stage empty (none at speed 1): before a change of
+ * speed, so that the frames fed next follow on from it. Returns as dsp_flush
+ * does. */
+long dsp_release(dsp_t *d, int32_t *out, long cap);
 
 /* Forgets the filter (and speed) state and installs the latest EQ and gain
  * without a fade or ramp: for a seek, a pause or a non-gapless track change.

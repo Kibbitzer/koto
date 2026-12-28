@@ -20,8 +20,10 @@
 _Static_assert(CHUNK_FRAMES <= DSP_MAX_FRAMES, "a chunk must fit one dsp_process call at any speed");
 /* The output is stereo: mono is doubled, anything wider is refused. */
 #define MAX_CHANNELS 2
-/* Gapless switches remembered while their tail may still be in the output. */
-#define HISTORY 8
+/* Gapless switches and changes of speed remembered while what was written
+ * before them may still be in the output. A change of speed can add two
+ * (speed_turn), and a pass, about SPEED_PASS_FRAMES of output, can follow each. */
+#define HISTORY 64
 /* Ambient is made in blocks of at most AMB_OUT_FRAMES output frames, from at
  * most AMB_IN_FRAMES of a card file's. */
 #define AMB_OUT_FRAMES 1024
@@ -61,11 +63,15 @@ typedef struct {
 	engine_event_t ev;
 } held_t;
 
-/* A track that ended while the output stayed open (a gapless switch). */
+/* A run of output that ended while the output stayed open: a track's, at a
+ * gapless switch, or the part of one played at a speed since changed
+ * (speed_turn). */
 typedef struct {
+	unsigned load; /* the load it was of (engine_t's): the loaded track's own is a part of it already played */
 	size_t qpos; /* its play queue position */
 	long index;
-	uint64_t frames; /* output frames of it, all written or held by the resampler */
+	uint64_t start, frames; /* its output frames, all written or held by the resampler: [start, frames), never empty,
+							 * at 1x counted from the track's start, else start is 0 */
 	uint16_t speed;  /* x100, that it played at; at 1, src0 and src_end are unused */
 	uint64_t src0, src_end; /* the source frames those output frames were made from */
 	uint32_t rate;   /* its frames' (a DSD track reloaded as DoP or PCM may have others) */
@@ -135,7 +141,7 @@ struct engine {
 	const char *move;     /* a seek or skip while PLAYING whose first frame is not written yet (out_move): its name */
 	int64_t move_at;      /* when it was posted */
 	bool move_fast;       /* spliced, rather than dropped */
-	past_t past[HISTORY]; /* gapless switches since the last drop, oldest first */
+	past_t past[HISTORY]; /* gapless switches and changes of speed since the last drop, oldest first */
 	int npast;
 	uint64_t dop_frames;  /* DoP frames written since the output's open or last drop or drain (D12) */
 	bool dop_refused;     /* the output refused DoP since it last closed: DSD loads as PCM (R8) */
@@ -176,6 +182,10 @@ struct engine {
 	bool speed_noted; /* logged that the loaded track's rate is too low for it */
 	bool seg_live;    /* the speed stage feeds the output, from src0 */
 	uint64_t src0;    /* source frame this run of output began at */
+	uint64_t seg_at;  /* at 1x: the wpos this run began at (the track's start, a restart's point or a change of speed) */
+	unsigned load;    /* counts the tracks loaded (adopt_decoder): which past[] are of this one */
+	bool turned;      /* the speed heard may not be the one last said (said_speed): the two are compared each pass */
+	uint16_t said_speed; /* of the last event to carry it (engine_event_t's speed) */
 	long unwritten;   /* output frames of the block being written still to go */
 	int32_t *dspbuf;  /* the DSP's output at speed: dspcap stereo frames (allocated lazily at speed != 1) */
 	long dspcap;      /* allocated capacity of dspbuf in stereo frames */
@@ -257,6 +267,7 @@ void error_stop(engine_t *e);
 void write_failed(engine_t *e);
 void adopt_decoder(engine_t *e, decoder_t *d, const audio_format_t *f, bool gapless);
 void remember_past(engine_t *e);
+void push_past(engine_t *e, uint16_t speed, uint64_t src_end);
 
 /* engine_events.c: the event queue and its side store (see there). */
 engine_event_t make_event(engine_t *e, engine_event_type_t type);
@@ -270,6 +281,7 @@ void track_negotiated(engine_t *e);
 
 /* engine_out.c: the output and the resampler (see there). */
 void set_point(engine_t *e, uint64_t units);
+void move_point(engine_t *e, uint64_t units);
 int64_t held_units(const engine_t *e);
 void out_idle(engine_t *e, bool drain);
 void out_drop(engine_t *e);
@@ -288,10 +300,14 @@ bool play_upsampled(engine_t *e, const int32_t *p, long got, long lead);
 
 /* engine_speed.c: the point heard, and playing at a speed other than 1 (see
  * there). */
-const past_t *locate_heard(engine_t *e, uint64_t *units);
+const past_t *locate_heard(engine_t *e, uint64_t *units, uint16_t *speed);
 uint64_t played_frames(engine_t *e);
+uint16_t speed_heard(engine_t *e);
+bool run_heard(engine_t *e);
 bool play_speed(engine_t *e, const int32_t *p, long got);
 bool flush_speed(engine_t *e);
+long release_speed(engine_t *e);
+bool speed_turn(engine_t *e, uint16_t was, long n);
 uint16_t track_speed(const engine_t *e, const dsp_settings_t *s);
 
 /* engine_xfade.c: the crossfade's lanes (see there). */

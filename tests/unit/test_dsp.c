@@ -2031,7 +2031,7 @@ static void test_dsp_speed_stage_rules(void) {
 
 	CHECK(dsp_process(d, in, N, out, dsp_max_out(d, N)) >= 0);
 	eq.speed_x100 = 200;
-	CHECK(dsp_configure(d, RATE, &eq));
+	CHECK(dsp_pending(d) > 0 && dsp_configure(d, RATE, &eq));
 	CHECK(dsp_flush(d, out, dsp_max_out(d, 0)) == 0);
 	CHECK(dsp_process(d, in, N, out, dsp_max_out(d, N)) >= 0);
 	CHECK(dsp_configure(d, 48000, &eq));
@@ -2170,7 +2170,8 @@ static void test_dsp_speed_reported_failure(void) {
 		}
 		CHECK(dsp_process(d, in, 256, out, 5000) == -1);
 		CHECK(dsp_flush(d, out, 5000) == -1);
-		CHECK(dsp_max_out(d, 256) == -1);
+		CHECK(dsp_release(d, out, 5000) == -1);
+		CHECK(dsp_max_out(d, 256) == -1 && dsp_max_out_slowest(d, 256) == -1);
 		dsp_reset(d);
 		CHECK(dsp_flush(d, out, 5000) == -1);
 		dsp_settings_t settings = dsp_settings_neutral();
@@ -2181,7 +2182,8 @@ static void test_dsp_speed_reported_failure(void) {
 	}
 }
 
-/* A realloc failure while the speed stage grows its output must make
+/* (At another rate: another speed alone allocates nothing.)
+ * A realloc failure while the speed stage grows its output must make
  * dsp_configure return false and leave the old chain usable. It runs in a
  * child, because sonic leaks the old pointer on this failure (hence _exit). */
 static void test_dsp_speed_configure_output_oom(void) {
@@ -2197,7 +2199,7 @@ static void test_dsp_speed_configure_output_oom(void) {
 		dsp_settings_t s = dsp_settings_neutral();
 		s.speed_x100 = 200;
 		fail_realloc_after = 2;
-		CHECK(!dsp_configure(d, 8000, &s));
+		CHECK(!dsp_configure(d, 11025, &s));
 		long n = dsp_flush(d, a, 5000), m = dsp_flush(ref, b, 5000);
 		CHECK(n > 0 && n == m);
 		if (n > 0 && n == m) CHECK(memcmp(a, b, 2 * (size_t)n * sizeof *a) == 0);
@@ -2255,6 +2257,88 @@ static void test_dsp_speed_pending(void) {
 	free(out);
 }
 
+/* The largest step between two frames of the left channel. */
+static double max_step(const int32_t *p, long from, long to) {
+	double m = 0;
+	for (long i = from + 1; i < to; i++) m = fmax(m, fabs((double)p[2 * i] - p[2 * i - 2]));
+	return m;
+}
+
+/* Changes of speed as the stage runs, what it holds released first, at any
+ * chunking: no step the signal does not have (a seam would be one), no call past
+ * dsp_max_out (given all the room there is), no allocation, and the length is each
+ * part's at its own speed. */
+static void test_dsp_speed_change_seamless(void) {
+	static const int speeds[] = {120, 125, 130, 50, 300, 105, 95, 200, 55, 150};
+	static const uint32_t rates[] = {8000, 44100, 192000};
+	enum { V = sizeof speeds / sizeof speeds[0] };
+	for (size_t r = 0; r < sizeof rates / sizeof rates[0]; r++) {
+		const long part = rates[r] / 3, frames = part * V, cap = 3 * frames;
+		int32_t *in = malloc(2 * (size_t)frames * sizeof *in), *out = malloc(2 * (size_t)cap * sizeof *out);
+		fill_voice(in, frames, rates[r], 130, 0.5);
+		dsp_t *d = speed_chain(rates[r], speeds[0]);
+		dsp_settings_t s = dsp_settings_neutral();
+		uint32_t seed = 3;
+		long w = 0;
+		double want = 0;
+		alloc_calls = 0;
+		for (int v = 0; v < V; v++) {
+			s.speed_x100 = (uint16_t)speeds[v];
+			watch_alloc = true;
+			long held = dsp_pending(d), room = dsp_max_out(d, 0), kept = dsp_release(d, out + 2 * w, cap - w);
+			CHECK(kept == held && kept <= room);
+			w += kept > 0 ? kept : 0;
+			CHECK(dsp_configure(d, rates[r], &s) && dsp_pending(d) == 0);
+			for (long i = 0; i < part;) {
+				long n = (long)(noise_rng(&seed) % DSP_MAX_FRAMES) + 1;
+				if (n > part - i) n = part - i;
+				room = dsp_max_out(d, n);
+				CHECK(room > 0 && room <= dsp_max_out_slowest(d, n) && w + room <= cap);
+				long got = dsp_process(d, in + 2 * (v * part + i), n, out + 2 * w, cap - w);
+				CHECK(got >= 0 && got <= room);
+				w += got > 0 ? got : 0;
+				i += n;
+			}
+			watch_alloc = false;
+			want += part * 100.0 / speeds[v];
+		}
+		CHECK(alloc_calls == 0);
+		long tail = dsp_release(d, out + 2 * w, cap - w);
+		CHECK(tail >= 0);
+		w += tail;
+		double step = max_step(in, 0, frames), got = max_step(out, 0, w);
+		if (got > step * 1.05) fprintf(stderr, "%u Hz: a step of %.0f, the signal's is %.0f\n", rates[r], got, step);
+		CHECK(got <= step * 1.05);
+		if (fabs(w - want) > 0.03 * want) fprintf(stderr, "%u Hz: %ld frames, want %.0f\n", rates[r], w, want);
+		CHECK(fabs(w - want) <= 0.03 * want);
+		dsp_destroy(d);
+		free(in);
+		free(out);
+	}
+}
+
+/* dsp_release gives back the input held, frame for frame (at sonic's 16 bits),
+ * so that a chain at speed 1 fed the next frames carries on from it. */
+static void test_dsp_speed_release(void) {
+	enum { N = 3 * DSP_MAX_FRAMES };
+	static int32_t in[2 * N], out[2 * 4 * DSP_MAX_FRAMES];
+	fill_voice(in, N, RATE, 150, 0.5);
+	dsp_t *d = speed_chain(RATE, 150);
+	for (int i = 0; i < 3; i++)
+		CHECK(dsp_process(d, in + 2 * i * DSP_MAX_FRAMES, DSP_MAX_FRAMES, out, dsp_max_out(d, DSP_MAX_FRAMES)) > 0);
+	long held = dsp_pending(d);
+	CHECK(held > 0 && dsp_release(d, out, dsp_max_out(d, 0) - 1) == -1 && dsp_pending(d) == held);
+	CHECK(dsp_release(d, out, dsp_max_out(d, 0)) == held && dsp_pending(d) == 0);
+	double worst = 0;
+	for (long i = 0; i < 2 * held; i++) worst = fmax(worst, fabs((double)out[i] - in[2 * (N - held) + i]));
+	CHECK(worst <= 65536 * 1.01);
+	CHECK(dsp_release(d, out, dsp_max_out(d, 0)) == 0);
+	dsp_settings_t s = dsp_settings_neutral();
+	CHECK(dsp_configure(d, RATE, &s) && !dsp_active(d));
+	CHECK(dsp_release(d, out, 0) == 0); /* none at speed 1 */
+	dsp_destroy(d);
+}
+
 /* dsp_max_out_any bounds dsp_max_out (and so dsp_flush) at every speed and
  * rate, sonic's clamped maximum and beyond included. */
 static void test_dsp_max_out_any(void) {
@@ -2267,6 +2351,8 @@ static void test_dsp_max_out_any(void) {
 			dsp_t *d = speed_chain(rates[r], speeds[v]);
 			CHECK(dsp_max_out(d, DSP_MAX_FRAMES) <= dsp_max_out_any(DSP_MAX_FRAMES));
 			CHECK(dsp_max_out(d, 0) <= dsp_max_out_any(0));
+			CHECK(dsp_max_out(d, DSP_MAX_FRAMES) <= dsp_max_out_slowest(d, DSP_MAX_FRAMES));
+			CHECK(dsp_max_out_slowest(d, DSP_MAX_FRAMES) <= dsp_max_out_any(DSP_MAX_FRAMES));
 			dsp_destroy(d);
 		}
 }
@@ -2810,6 +2896,8 @@ void run_dsp_tests(void) {
 	RUN(test_dsp_speed_reported_failure);
 	RUN(test_dsp_speed_configure_output_oom);
 	RUN(test_dsp_speed_pending);
+	RUN(test_dsp_speed_change_seamless);
+	RUN(test_dsp_speed_release);
 	RUN(test_dsp_max_out_any);
 	RUN(test_dsp_response_matches);
 	RUN(test_dsp_headroom_matches);

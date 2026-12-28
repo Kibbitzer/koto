@@ -2957,11 +2957,12 @@ static void test_engine_speed_seek_reports_track_time(void) {
 	ctx_free(&c);
 }
 
-/* A speed change while playing restarts at the point heard, keeping the
- * output open. */
-static void test_engine_speed_change_restarts_at_heard_point(void) {
+/* A speed change while playing follows on from what is queued: nothing dropped,
+ * and the point heard said at once, then again as the new speed is heard. */
+static void test_engine_speed_change_follows_on(void) {
 	ctx_t c;
-	ctx_init(&c, NULL);
+	engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 100000};
+	ctx_init(&c, &cfg);
 	CHECK(cmd(&c, CMD_POSITION_EVENTS, 0, 1));
 	output_capture_set_delay(c.out, 22050);
 	output_capture_set_gate(c.out, 44100);
@@ -2974,16 +2975,526 @@ static void test_engine_speed_change_restarts_at_heard_point(void) {
 	int before = c.count[EV_POSITION];
 	output_capture_release(c.out);
 	CHECK(wait_for(&c, EV_POSITION, 2000, &ev));
-	CHECK(c.count[EV_POSITION] == before + 1);
-	if (!(ev.ms >= 440 && ev.ms <= 560)) fprintf(stderr, "after the change: %" PRIu64 " ms\n", ev.ms);
-	CHECK(ev.ms >= 440 && ev.ms <= 560);
+	if (!(ev.ms >= 440 && ev.ms <= 600)) fprintf(stderr, "after the change: %" PRIu64 " ms\n", ev.ms);
+	CHECK(ev.ms >= 440 && ev.ms <= 600);
+	CHECK(wait_for(&c, EV_POSITION, 2000, &ev));
+	/* 45056 frames written at 1x. */
+	if (!(ev.ms >= 1021 && ev.ms <= 1100)) fprintf(stderr, "the new speed heard: %" PRIu64 " ms\n", ev.ms);
+	CHECK(ev.ms >= 1021 && ev.ms <= 1100);
+	CHECK(output_capture_drops(c.out) == 0);
 	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
 	drain(&c);
-	CHECK(c.count[EV_ERROR] == 0);
-	CHECK(output_capture_opens(c.out) == 1);
-	/* 45056 - 22050 heard at 1x, the rest at 2x. */
-	CHECK(labs_diff(captured(&c), 23006 + (176400 - 23006) / 2) <= 3072);
+	CHECK(c.count[EV_POSITION] == before + 2);
+	CHECK(c.count[EV_ERROR] == 0 && output_capture_opens(c.out) == 1);
+	CHECK(labs_diff(captured(&c), 45056 + (176400 - 45056) / 2) <= 3072);
 	ctx_free(&c);
+}
+
+/* Raises the gate and waits for the writer to park at it (not still at the last
+ * one: wait_blocked alone can see that, before the writer has woken). */
+static bool gate_to(ctx_t *c, size_t frames) {
+	int64_t deadline = now_ms() + 5000;
+	output_capture_set_gate(c->out, frames);
+	while (captured(c) < frames && now_ms() < deadline) sleep_ms(1);
+	return captured(c) >= frames && output_capture_wait_blocked(c->out, 5000);
+}
+
+static double voice_44k(long i, int ch) {
+	double x = 0;
+	(void)ch;
+	for (int k = 1; k <= 6; k++) x += sin(2 * M_PI * 130 * k * (double)i / 44100) / k;
+	return x / 2.45 * 0.5;
+}
+
+static double voice_22k(long i, int ch) {
+	return voice_44k(2 * i, ch);
+}
+
+/* The largest step between two captured frames, and where; but for the first
+ * and last few, where the resampler starts from silence and the file stops short. */
+static double captured_step(ctx_t *c, size_t *at) {
+	size_t got;
+	int ch;
+	const int32_t *p = output_capture_frames(c->out, &got, &ch);
+	double m = 0;
+	for (size_t i = 64; p && i + 64 < got; i++) {
+		double s = fabs((double)p[i * (size_t)ch] - p[(i - 1) * (size_t)ch]);
+		if (s > m) {
+			m = s;
+			*at = i;
+		}
+	}
+	return m;
+}
+
+/* A dozen changes of speed, through 1x and back: the stream is never dropped, has no step the voice does not, every part is
+ * as long as its speed makes it, and the positions only go up. rate 22050 is
+ * upsampled. */
+static void speed_steps(uint32_t rate) {
+	static const char *const speeds[] = {"1.05", "1.10", "1.15", "1.50", "1.00", "0.50", "3.00", "1.00", "1.25", "0.95", "2.00", "1.00"};
+	enum { V = sizeof speeds / sizeof speeds[0], PART = 9000 };
+	const int f = rate == 44100 ? 1 : 2;
+	const long frames = 6 * (long)rate;
+	char path[32];
+	CHECK(write_wav(path, rate, 2, frames, f == 1 ? voice_44k : voice_22k));
+	ctx_t c;
+	engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 20};
+	ctx_init(&c, &cfg);
+	if (f != 1) output_capture_reject_rate(c.out, rate);
+	CHECK(cmd(&c, CMD_POSITION_EVENTS, 0, 1));
+	output_capture_set_delay(c.out, 22050);
+	output_capture_set_gate(c.out, 1);
+	const char *paths[] = {path};
+	CHECK(play(&c, paths, 1, 0));
+	double out = 0, src = 0, speed = 1;
+	size_t last = 0;
+	for (int v = 0; v < V; v++) {
+		CHECK(gate_to(&c, last + PART));
+		drain(&c);
+		size_t now = captured(&c);
+		src += (double)(now - last) * speed;
+		last = now;
+		char text[32];
+		snprintf(text, sizeof text, "speed=%s", speeds[v]);
+		CHECK(set_dsp(&c, text));
+		speed = atof(speeds[v]);
+	}
+	output_capture_release(c.out);
+	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
+	drain(&c);
+	CHECK(c.count[EV_ERROR] == 0 && output_capture_opens(c.out) == 1 && output_capture_drops(c.out) == 0);
+	CHECK(c.position_order_ok);
+	out = (double)last + (double)frames * f - src;
+	/* What each write that was parked, and the stage, take over into the next part. */
+	if (fabs((double)captured(&c) - out) > 12000) fprintf(stderr, "%u Hz: %zu frames, want %.0f\n", rate, captured(&c), out);
+	CHECK(fabs((double)captured(&c) - out) <= 12000);
+	double most = 0;
+	for (long i = 1; i < 44100; i++) most = fmax(most, fabs(voice_44k(i, 0) - voice_44k(i - 1, 0)));
+	most *= 2147483648.0;
+	size_t at = 0;
+	double step = captured_step(&c, &at);
+	if (step > most * 1.05) fprintf(stderr, "%u Hz: a step of %.4f at %zu of %zu, the voice's is %.4f\n", rate, step / 2147483648.0, at, captured(&c), most / 2147483648.0);
+	CHECK(step <= most * 1.05);
+	ctx_free(&c);
+	unlink(path);
+}
+
+static void test_engine_speed_steps_seamless(void) {
+	speed_steps(44100);
+}
+
+static void test_engine_speed_steps_seamless_upsampled(void) {
+	speed_steps(22050);
+}
+
+/* A voice on the left and, on the right, the place: a ramp from 0 up to 0.9 at
+ * MARK_MS, so that each captured frame says which moment of the track it is (and
+ * silence mixed in never a later one). */
+#define MARK_MS 6000
+static double marked_44k(long i, int ch) {
+	return ch ? 0.9 * (double)i / (MARK_MS * 44.1) : voice_44k(i, 0);
+}
+
+static double marked_22k(long i, int ch) {
+	return marked_44k(2 * i, ch);
+}
+
+/* No moment of a marked track: below all of them. */
+static double below_44k(long i, int ch) {
+	return ch ? -0.5 : voice_44k(i, 0);
+}
+
+/* The moment (ms) of captured frame i; the last one, the last heard, for SIZE_MAX. */
+static double mark_ms(ctx_t *c, size_t i) {
+	size_t got;
+	int ch;
+	const int32_t *p = output_capture_frames(c->out, &got, &ch);
+	if (i == SIZE_MAX) i = got - 1;
+	if (!p || !got || i >= got) return -1;
+	return p[i * (size_t)ch + 1] / 2147483648.0 / 0.9 * MARK_MS;
+}
+
+/* The captured frames [from, to) go through the track with nothing missing and
+ * nothing twice: within 64 frames (1.5 ms) the place goes neither back nor on by
+ * a period of the voice (7.7 ms), the least sonic adds or takes out at once: it
+ * spreads each over a period. */
+static bool marks_run_on(ctx_t *c, size_t from, size_t to) {
+	for (size_t i = from; i + 64 < to; i += 16) {
+		double d = mark_ms(c, i + 64) - mark_ms(c, i);
+		if (d < -2 || d > 1.5 * 4.5) {
+			fprintf(stderr, "frame %zu: from %.1f to %.1f ms\n", i, mark_ms(c, i), mark_ms(c, i + 64));
+			return false;
+		}
+	}
+	return true;
+}
+
+/* Pauses: the place said is the one last heard, to within `tol` ms. */
+static double paused_off(ctx_t *c, engine_event_t *ev) {
+	drain(c);
+	CHECK(cmd(c, CMD_PAUSE, 0, 0));
+	output_capture_release(c->out);
+	CHECK(wait_for_state(c, EV_STATE, ENGINE_PAUSED, 2000, ev));
+	return (double)ev->ms - mark_ms(c, SIZE_MAX);
+}
+
+/* sonic's pitch period at most (rate / 65), rounded to ms. */
+#define PERIOD_TOL 16
+
+/* Paused with runs at two or three speeds queued: the place is the one heard,
+ * at the speed it was heard at, and the resume goes on from there. The queue
+ * edited meanwhile (its history's positions stale) changes nothing. */
+static void test_engine_speed_pause_in_an_earlier_run(void) {
+	static const struct {
+		const char *speeds[3];
+		size_t gate[3]; /* where each run ends, about */
+		int up;
+	} t[] = {
+		{{"1.00", "2.00", NULL}, {30000, 38000}, 0},
+		{{"2.00", "1.00", NULL}, {30000, 38000}, 0},
+		{{"3.00", "1.00", NULL}, {30000, 38000}, 0},
+		{{"3.00", "1.00", NULL}, {30000, 51000}, 0},
+		{{"3.00", "0.50", NULL}, {30000, 38000}, 0},
+		{{"0.50", "3.00", NULL}, {30000, 38000}, 0},
+		{{"0.50", "3.00", NULL}, {30000, 53500}, 0},
+		{{"1.00", "3.00", "1.50"}, {12000, 32000, 40000}, 0},
+		{{"0.50", "1.00", "2.00"}, {12000, 32000, 40000}, 0},
+		{{"3.00", "1.00", "2.00"}, {24000, 28000, 40000}, 0},
+		{{"1.00", "2.00", "1.00"}, {10000, 16000, 44000}, 0},
+		{{"1.00", "2.00", NULL}, {30000, 38000}, 1},
+		{{"3.00", "1.00", NULL}, {30000, 38000}, 1},
+		{{"0.50", "1.00", "2.00"}, {12000, 32000, 40000}, 1},
+	};
+	static const engine_cmd_type_t edits[] = {CMD_PAUSE /* none */, CMD_SET_SHUFFLE, CMD_MOVE, CMD_REMOVE, CMD_CLEAR};
+	char path[2][32];
+	CHECK(write_wav(path[0], 44100, 2, 6 * 44100, marked_44k) && write_wav(path[1], 22050, 2, 6 * 22050, marked_22k));
+	for (size_t i = 0; i < sizeof t / sizeof t[0] * 5; i++) {
+		const size_t v = i / 5;
+		const engine_cmd_type_t edit = edits[i % 5];
+		if (edit != CMD_PAUSE && v % 3 != 1) continue; /* a few of the cases */
+		ctx_t c;
+		engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 1000, .pass_frames = 1024};
+		speed_ctx(&c, &cfg, t[v].speeds[0]);
+		if (t[v].up) output_capture_reject_rate(c.out, 22050);
+		output_capture_set_delay(c.out, 22050);
+		output_capture_set_gate(c.out, 1);
+		const char *one = path[t[v].up], *paths[] = {one, FIX "s16_48k.flac", FIX "s24_44k.flac", FIX "s16_48k.flac"};
+		CHECK(play(&c, paths, 4, 0));
+		int runs = t[v].speeds[2] ? 3 : 2;
+		for (int k = 0; k < runs; k++) {
+			CHECK(gate_to(&c, t[v].gate[k]));
+			if (k + 1 == runs) break;
+			char text[32];
+			snprintf(text, sizeof text, "speed=%s", t[v].speeds[k + 1]);
+			CHECK(set_dsp(&c, text));
+		}
+		if (edit == CMD_SET_SHUFFLE || edit == CMD_CLEAR) CHECK(cmd(&c, edit, 0, 1));
+		else if (edit != CMD_PAUSE) CHECK(cmd_at(&c, edit, 2, 3));
+		engine_event_t ev = {0};
+		double off = paused_off(&c, &ev);
+		if (fabs(off) > PERIOD_TOL) fprintf(stderr, "case %zu, edit %d: paused at %" PRIu64 " ms, %.1f off\n", v, (int)edit, ev.ms, off);
+		CHECK(fabs(off) <= PERIOD_TOL && ev.index == 0);
+		CHECK(output_capture_drops(c.out) == 1);
+		size_t heard = captured(&c);
+		CHECK(marks_run_on(&c, 64, heard));
+		CHECK(cmd(&c, CMD_RESUME, 0, 0));
+		CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
+		/* (The resampler, at speed, starts from silence.) */
+		double on = mark_ms(&c, heard + 64) - (double)ev.ms;
+		if (on < 0 || on > 6) fprintf(stderr, "case %zu: resumed %.1f ms on\n", v, on);
+		CHECK(on >= 0 && on <= 6 && marks_run_on(&c, heard + 64, heard + 20000));
+		ctx_free(&c);
+	}
+	unlink(path[0]);
+	unlink(path[1]);
+}
+
+/* As many changes as can be queued, one a pass: each run is still known, so the
+ * place heard is right wherever in them it is. */
+static void test_engine_speed_changes_every_pass(void) {
+	static const char *const speeds[] = {"3.00", "1.00", "0.50", "2.00", "3.00", "0.50"};
+	char path[32];
+	CHECK(write_wav(path, 44100, 2, 6 * 44100, marked_44k));
+	for (int n = 4; n <= 24; n += 4) {
+		ctx_t c;
+		engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 1000, .pass_frames = 1024};
+		ctx_init(&c, &cfg);
+		output_capture_set_delay(c.out, 22050);
+		const char *paths[] = {path};
+		output_capture_set_gate(c.out, 22050);
+		CHECK(play(&c, paths, 1, 0));
+		CHECK(output_capture_wait_blocked(c.out, 5000));
+		for (int k = 0; k < n; k++) {
+			char text[32];
+			snprintf(text, sizeof text, "speed=%s", speeds[k % 6]);
+			CHECK(set_dsp(&c, text));
+			CHECK(gate_to(&c, captured(&c) + 1100));
+		}
+		engine_event_t ev = {0};
+		double off = paused_off(&c, &ev);
+		if (fabs(off) > PERIOD_TOL) fprintf(stderr, "%d changes: paused at %" PRIu64 " ms, %.1f off\n", n, ev.ms, off);
+		CHECK(fabs(off) <= PERIOD_TOL);
+		CHECK(marks_run_on(&c, 64, captured(&c)));
+		ctx_free(&c);
+	}
+	unlink(path);
+}
+
+/* A change in the track's last moments loses nothing of its end, and the next
+ * track follows on. */
+static void test_engine_speed_change_at_the_end(void) {
+	static const char *const speeds[][2] = {{"0.50", "2.00"}, {"0.50", "3.00"}, {"3.00", "0.50"}, {"2.00", "1.00"}, {"1.00", "2.00"}};
+	enum { FRAMES = 44100 };
+	char path[32], next[32];
+	CHECK(write_wav(path, 44100, 2, FRAMES, marked_44k) && write_wav(next, 44100, 2, FRAMES, below_44k));
+	for (size_t i = 0; i < sizeof speeds / sizeof speeds[0]; i++) {
+		for (int back = 200; back <= 3200; back += 500) {
+			ctx_t c;
+			engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 1000, .pass_frames = 1024};
+			speed_ctx(&c, &cfg, speeds[i][0]);
+			double x = atof(speeds[i][0]);
+			output_capture_set_gate(c.out, (size_t)((FRAMES - back) / x));
+			const char *paths[] = {path, next};
+			CHECK(play(&c, paths, 2, 0));
+			CHECK(output_capture_wait_blocked(c.out, 5000));
+			char text[32];
+			snprintf(text, sizeof text, "speed=%s", speeds[i][1]);
+			CHECK(set_dsp(&c, text));
+			output_capture_release(c.out);
+			CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
+			/* The stage ends a track over silence, so the last periods are judged by
+			 * the latest moment heard alone. */
+			size_t n = captured(&c), join = 64, late = 0;
+			double end = 0;
+			for (; join < n && mark_ms(&c, join) > -100; join++) {
+				end = fmax(end, mark_ms(&c, join));
+				if (end < 960) late = join;
+			}
+			if (end < 1000 - PERIOD_TOL) fprintf(stderr, "%s to %s, %d frames before the end: it ends at %.1f ms\n", speeds[i][0], speeds[i][1], back, end);
+			CHECK(end >= 1000 - PERIOD_TOL && join < n);
+			CHECK(marks_run_on(&c, 64, late));
+			ctx_free(&c);
+		}
+	}
+	unlink(path);
+	unlink(next);
+}
+
+/* A seek, then a change of speed before what the output held is gone: on an
+ * output that keeps it (Bluetooth), or cut under ambient. The place is never
+ * before the one asked for. */
+static void test_engine_speed_change_after_a_seek(void) {
+	static const char *const speeds[][2] = {{"1.00", "2.00"}, {"2.00", "1.00"}, {"2.00", "3.00"}, {"1.00", "1.00"}};
+	char path[32];
+	CHECK(write_wav(path, 44100, 2, 6 * 44100, marked_44k));
+	for (int i = 0; i < 16; i++) {
+		const bool amb = i & 1, later = i & 2;
+		const char *const *sp = speeds[i / 4];
+		ctx_t c;
+		engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 1000, .pass_frames = 1024};
+		speed_ctx(&c, &cfg, sp[0]);
+		output_capture_set_delay(c.out, 22050);
+		output_capture_keep_drops(c.out, !amb);
+		output_capture_set_gate(c.out, 30000);
+		if (amb) CHECK(engine_set_ambient(c.e, &(engine_ambient_t){.kind = AMB_WHITE, .gain_db10 = -600}));
+		const char *paths[] = {path};
+		CHECK(play(&c, paths, 1, 0));
+		CHECK(output_capture_wait_blocked(c.out, 5000));
+		CHECK(cmd(&c, CMD_SEEK, 3000, 0));
+		char text[32];
+		snprintf(text, sizeof text, "speed=%s", sp[1]);
+		if (later) CHECK(gate_to(&c, amb ? 14000 : 36000)); /* (a cut takes the queue back) */
+		CHECK(set_dsp(&c, text));
+		CHECK(gate_to(&c, amb ? 16000 : 40000));
+		engine_event_t ev = {0};
+		CHECK(cmd(&c, CMD_PAUSE, 0, 0));
+		if (amb) CHECK(engine_set_ambient(c.e, &(engine_ambient_t){.kind = AMB_OFF, .at_once = true}));
+		output_capture_release(c.out);
+		CHECK(wait_for_state(&c, EV_STATE, ENGINE_PAUSED, 2000, &ev));
+		if (ev.ms < 3000 || ev.ms > 3400) fprintf(stderr, "case %d: paused at %" PRIu64 " ms\n", i, ev.ms);
+		CHECK(ev.ms >= 3000 && ev.ms <= 3400);
+		ctx_free(&c);
+	}
+	unlink(path);
+}
+
+/* A speed changed just before or after a gapless switch, paused while the end
+ * of the track before is still heard: that track, at its place; and once it has
+ * played, the new one at its own. */
+static void test_engine_speed_change_pause_about_a_switch(void) {
+	static const struct {
+		const char *from, *to;
+		size_t change, pause; /* frames */
+		long index;
+	} t[] = {
+		{"1.00", "1.50", 48000, 56000, 0}, /* after the switch, at 44100 */
+		{"1.00", "1.50", 48000, 72000, 1},
+		{"2.00", "1.00", 18000, 34000, 0}, /* before it; heard at 2x */
+		{"2.00", "1.00", 18000, 43000, 0}, /* heard at 1x */
+		{"2.00", "1.00", 18000, 56000, 1},
+		{"3.00", "2.00", 12000, 36000, 0},
+	};
+	char path[32];
+	CHECK(write_wav(path, 44100, 2, 44100, marked_44k));
+	for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+		ctx_t c;
+		engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 1000, .pass_frames = 1024};
+		speed_ctx(&c, &cfg, t[i].from);
+		output_capture_set_delay(c.out, 22050);
+		output_capture_set_gate(c.out, t[i].change);
+		const char *paths[] = {path, path, path, path};
+		CHECK(play(&c, paths, 4, 0));
+		CHECK(output_capture_wait_blocked(c.out, 5000));
+		char text[32];
+		snprintf(text, sizeof text, "speed=%s", t[i].to);
+		CHECK(set_dsp(&c, text));
+		CHECK(gate_to(&c, t[i].pause));
+		drain(&c);
+		engine_event_t ev = {0};
+		int tracks = c.ntracks;
+		paused_off(&c, &ev);
+		/* An earlier track is loaded again at its place, and said. */
+		if (t[i].index != c.tracks[tracks - 1]) CHECK(wait_for(&c, EV_TRACK, 2000, &ev));
+		double want = mark_ms(&c, SIZE_MAX);
+		if (ev.index != t[i].index || fabs((double)ev.ms - want) > PERIOD_TOL)
+			fprintf(stderr, "case %zu: track %ld paused at %" PRIu64 " ms, heard %.0f\n", i, ev.index, ev.ms, want);
+		CHECK(ev.index == t[i].index && fabs((double)ev.ms - want) <= PERIOD_TOL);
+		ctx_free(&c);
+	}
+	unlink(path);
+}
+
+/* What the app's clock goes by: each event says the speed heard, so a new one
+ * only once what was queued has played; and it is said then even when the event
+ * before is still to be taken. */
+static void test_engine_speed_said_when_heard(void) {
+	for (int hold = 0; hold < 2; hold++) {
+		ctx_t c;
+		engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 100000, .pass_frames = 1024};
+		speed_ctx(&c, &cfg, "2.00");
+		CHECK(cmd(&c, CMD_POSITION_EVENTS, 0, 1));
+		output_capture_set_delay(c.out, 22050);
+		output_capture_set_gate(c.out, 40000);
+		const char *paths[] = {FIX "s16_44k_4s.wav"};
+		engine_event_t ev = {0};
+		CHECK(play(&c, paths, 1, 0));
+		CHECK(wait_for(&c, EV_TRACK, 2000, &ev) && ev.speed_x100 == 200);
+		CHECK(output_capture_wait_blocked(c.out, 5000));
+		drain(&c);
+		CHECK(set_dsp(&c, "speed=1.00"));
+		CHECK(gate_to(&c, 58000)); /* the change is written, not heard */
+		if (!hold) {
+			CHECK(wait_for(&c, EV_POSITION, 1000, &ev) && ev.speed_x100 == 200);
+			drain(&c);
+			CHECK(c.count[EV_POSITION] == 2);
+		}
+		CHECK(gate_to(&c, 70000)); /* and heard */
+		CHECK(wait_for(&c, EV_POSITION, 1000, &ev));
+		if (hold) {
+			CHECK(ev.speed_x100 == 200); /* the one held up */
+			CHECK(gate_to(&c, 74000));
+			CHECK(wait_for(&c, EV_POSITION, 1000, &ev));
+		}
+		CHECK(ev.speed_x100 == 100);
+		int said = c.count[EV_POSITION];
+		CHECK(gate_to(&c, 80000));
+		drain(&c);
+		CHECK(c.count[EV_POSITION] == said); /* once */
+		output_capture_release(c.out);
+		ctx_free(&c);
+	}
+}
+
+/* 2x, 1x and 2x again, all queued: the 1x between is said too, though the speed
+ * heard at first is already the one set. */
+static void test_engine_speed_said_for_each_run(void) {
+	ctx_t c;
+	engine_config_t cfg = {.pause_close_ms = 5000, .position_event_ms = 100000, .pass_frames = 1024};
+	speed_ctx(&c, &cfg, "2.00");
+	CHECK(cmd(&c, CMD_POSITION_EVENTS, 0, 1));
+	output_capture_set_delay(c.out, 22050);
+	output_capture_set_gate(c.out, 30000);
+	const char *paths[] = {FIX "s16_44k_4s.wav"};
+	CHECK(play(&c, paths, 1, 0));
+	CHECK(output_capture_wait_blocked(c.out, 5000));
+	CHECK(set_dsp(&c, "speed=1.00"));
+	CHECK(gate_to(&c, 40000));
+	CHECK(set_dsp(&c, "speed=2.00"));
+	CHECK(gate_to(&c, 48000));
+	drain(&c);
+	engine_event_t ev = {0};
+	CHECK(gate_to(&c, 57000));
+	CHECK(wait_for(&c, EV_POSITION, 1000, &ev) && ev.speed_x100 == 100);
+	CHECK(gate_to(&c, 70000));
+	CHECK(wait_for(&c, EV_POSITION, 1000, &ev) && ev.speed_x100 == 200);
+	output_capture_release(c.out);
+	ctx_free(&c);
+}
+
+/* Speed, preamp and EQ changed at once: the output goes on, nothing dropped. */
+static void test_engine_speed_change_with_the_eq(void) {
+	ctx_t c;
+	speed_ctx(&c, NULL, "1.50");
+	output_capture_set_delay(c.out, 22050);
+	output_capture_set_gate(c.out, 30000);
+	const char *paths[] = {FIX "s16_44k_4s.wav"};
+	CHECK(play(&c, paths, 1, 0));
+	CHECK(output_capture_wait_blocked(c.out, 5000));
+	dsp_settings_t s = dsp_settings_neutral();
+	s.rg = RG_TRACK;
+	s.eq.enabled = true;
+	s.eq.bands[0] = (dsp_eq_band_t){true, DSP_EQ_PEAK, 1000, 60, 100};
+	double want = 30000, src = 176400 - 30000 * 1.5;
+	static const int speeds[] = {200, 100, 125};
+	for (int k = 0; k < 3; k++) {
+		s.speed_x100 = (uint16_t)speeds[k];
+		s.eq.bands[0].gain_tdb = (int16_t)(60 - 40 * k);
+		CHECK(engine_set_dsp(c.e, &s));
+		double part = k < 2 ? 20000 : src * 100 / speeds[k];
+		want += part;
+		src -= part * speeds[k] / 100;
+		if (k < 2) CHECK(gate_to(&c, (size_t)want));
+	}
+	output_capture_release(c.out);
+	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
+	drain(&c);
+	CHECK(c.count[EV_ERROR] == 0 && output_capture_drops(c.out) == 0 && output_capture_opens(c.out) == 1);
+	CHECK(labs_diff(captured(&c), (long)want) <= 5000);
+	ctx_free(&c);
+}
+
+/* The device fails, or goes, as what the stage held is written for a change of
+ * speed: stopped with the error, or paused at the point heard and the resume at
+ * the new speed. */
+static void test_engine_speed_change_write_failure(void) {
+	char path[32];
+	CHECK(write_wav(path, 44100, 2, 6 * 44100, marked_44k));
+	for (int i = 0; i < 4; i++) {
+		const bool gone = i & 1, to_1x = i & 2;
+		ctx_t c;
+		speed_ctx(&c, NULL, "3.00");
+		output_capture_set_gate(c.out, 22050);
+		const char *paths[] = {path};
+		engine_event_t ev = {0};
+		CHECK(play(&c, paths, 1, 0));
+		CHECK(output_capture_wait_blocked(c.out, 5000));
+		CHECK(set_dsp(&c, to_1x ? "speed=1.00" : "speed=2.00"));
+		if (gone) output_capture_gone_writes(c.out, true);
+		else output_capture_fail_writes(c.out, true);
+		output_capture_release(c.out);
+		CHECK(wait_for_state(&c, EV_STATE, gone ? ENGINE_PAUSED : ENGINE_STOPPED, 2000, &ev));
+		if (gone) {
+			CHECK(fabs((double)ev.ms - mark_ms(&c, SIZE_MAX)) <= PERIOD_TOL);
+			output_capture_gone_writes(c.out, false);
+			size_t before = captured(&c);
+			CHECK(cmd(&c, CMD_RESUME, 0, 0));
+			CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
+			long want = (long)((6000 - (double)ev.ms) * 44.1) / (to_1x ? 1 : 2);
+			CHECK(labs_diff(captured(&c) - before, want) <= (to_1x ? 100 : 3072));
+		}
+		ctx_free(&c);
+	}
+	unlink(path);
 }
 
 /* 22050 Hz refused: speed runs before the upsampler. */
@@ -3061,7 +3572,7 @@ static void test_engine_speed_gapless_album(void) {
 	ctx_free(&c);
 }
 
-/* Back to 1x mid-track: the restart is on the speed-1 path, so from there
+/* Back to 1x mid-track: what follows is on the speed-1 path, so from there
  * the samples are the track's own again. */
 static void test_engine_speed_back_to_1x_is_bit_perfect(void) {
 	ctx_t c;
@@ -7688,7 +8199,18 @@ void run_engine_tests(void) {
 	RUN(test_engine_speed_output_length);
 	RUN(test_engine_speed_pause_position);
 	RUN(test_engine_speed_seek_reports_track_time);
-	RUN(test_engine_speed_change_restarts_at_heard_point);
+	RUN(test_engine_speed_change_follows_on);
+	RUN(test_engine_speed_steps_seamless);
+	RUN(test_engine_speed_steps_seamless_upsampled);
+	RUN(test_engine_speed_pause_in_an_earlier_run);
+	RUN(test_engine_speed_changes_every_pass);
+	RUN(test_engine_speed_change_at_the_end);
+	RUN(test_engine_speed_change_after_a_seek);
+	RUN(test_engine_speed_change_pause_about_a_switch);
+	RUN(test_engine_speed_said_when_heard);
+	RUN(test_engine_speed_said_for_each_run);
+	RUN(test_engine_speed_change_with_the_eq);
+	RUN(test_engine_speed_change_write_failure);
 	RUN(test_engine_speed_with_upsampling);
 	RUN(test_engine_speed_half_upsampled_x4);
 	RUN(test_engine_speed_gapless_album);

@@ -128,6 +128,8 @@ void player_queue_play(player_play_t *out);
 /* The place heard (the place to save): an index into the book's files and
  * the ms in that file. False when no book is the queue. */
 bool player_place(size_t *file, uint64_t *ms);
+/* The speed (x100) heard at that place: after a change, the one before it until what the output held has played. */
+int player_heard_speed(void);
 /* An audiobook that played to its end: the engine is stopped with nothing loaded and Play starts the book over, but
  * Now Playing still shows its last file, at its end: that place (moves go from there). False otherwise. */
 bool player_book_end(size_t *file, uint64_t *ms);

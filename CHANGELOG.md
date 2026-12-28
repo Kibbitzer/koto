@@ -29,6 +29,9 @@
   and by unfinished, in progress, not started or finished.
 - Books you haven't started no longer have an empty progress bar in the list.
 - In the grid of books, a title and author sit by their own cover, with more room before the next.
+- Changing the speed no longer makes playback stutter, or repeat itself over Bluetooth: the new
+  speed carries on from the old one without a gap. You hear it about half a second after you choose
+  it, a little later over Bluetooth.
 - Choose how far the back and forward buttons in audiobooks and podcasts skip: 15, 30, 45 or 60
   seconds, under **Settings > Controls > Skip back** and **Skip forward**. Turn on **Next skips
   forward** below them and the Next button on the side, or on headphones, skips that far too,

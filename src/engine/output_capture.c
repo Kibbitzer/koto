@@ -26,6 +26,7 @@ typedef struct {
 	size_t delay_frames;  /* simulated device queue (output_capture_set_delay) */
 	size_t since;         /* frames written since the last open, drop or drain (a rewind leaves its keep) */
 	bool reject_rewind;
+	bool keep_drops;
 	bool can_splice;
 	int splices;
 	bool pace;            /* output_capture_set_pace */
@@ -171,6 +172,10 @@ static void cap_drop(output_t *o) {
 	capture_t *c = (capture_t *)o;
 	pthread_mutex_lock(&c->mu);
 	if (c->is_open) c->drops++;
+	if (c->keep_drops) {
+		pthread_mutex_unlock(&c->mu);
+		return;
+	}
 	c->frames -= queued(c);
 	c->drained = false;
 	c->since = 0;
@@ -434,6 +439,13 @@ void output_capture_reject_rewind(output_t *o, bool on) {
 	capture_t *c = (capture_t *)o;
 	pthread_mutex_lock(&c->mu);
 	c->reject_rewind = on;
+	pthread_mutex_unlock(&c->mu);
+}
+
+void output_capture_keep_drops(output_t *o, bool on) {
+	capture_t *c = (capture_t *)o;
+	pthread_mutex_lock(&c->mu);
+	c->keep_drops = on;
 	pthread_mutex_unlock(&c->mu);
 }
 

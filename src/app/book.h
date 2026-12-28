@@ -40,7 +40,7 @@ void book_shutdown(void);
  * the chapter changed. */
 void book_position(void);
 /* The place now: player_place's, carried on by the clock while playing (at the
- * speed) when no event has moved it since; false when no book is the queue. */
+ * speed heard) when no event has moved it since; false when no book is the queue. */
 bool book_place_now(size_t *file, uint64_t *ms);
 /* The chapter fields of np (chapter, chapters, chapter_title, chapter_ms,
  * chapter_dur_ms, book_left_ms, speed_x100, sleeping), for a book queue;

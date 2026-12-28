@@ -74,7 +74,7 @@ static bool place_now(size_t *file, uint64_t *ms) {
 	uint64_t m, now = mono_ms();
 	if (!player_place(&f, &m)) return false;
 	if (f == b.place_file && m == b.place_ms && b.place_playing) {
-		m += (now - b.place_at) * (uint64_t)b.applied / 100;
+		m += (now - b.place_at) * (uint64_t)player_heard_speed() / 100;
 	} else {
 		b.place_file = f;
 		b.place_ms = m;

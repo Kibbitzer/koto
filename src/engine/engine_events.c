@@ -46,11 +46,15 @@ static int held_kind(engine_event_type_t t) {
  * fd is readable, and a reader that drains until engine_poll_event returns
  * false always reaches them. */
 void emit(engine_t *e, engine_event_t *ev) {
+	bool sent = true;
 	ev->state = e->state;
 	pthread_mutex_lock(&e->held_mu);
 	if (ev->type == EV_POSITION) {
-		if (e->nheld == 0 && !atomic_exchange(&e->position_queued, true) && !msgq_push(e->evq, ev))
+		sent = e->nheld == 0 && !atomic_exchange(&e->position_queued, true);
+		if (sent && !msgq_push(e->evq, ev)) {
 			atomic_store(&e->position_queued, false);
+			sent = false;
+		}
 	} else if (e->nheld > 0 || !msgq_push(e->evq, ev)) {
 		held_t *h = &e->held[held_kind(ev->type)];
 		if (!h->set) {
@@ -63,6 +67,7 @@ void emit(engine_t *e, engine_event_t *ev) {
 		h->ev = *ev;
 	}
 	pthread_mutex_unlock(&e->held_mu);
+	if (sent && ev->speed_x100) e->said_speed = ev->speed_x100;
 }
 
 /* Takes the oldest held event. Called with held_mu held. */
@@ -101,6 +106,7 @@ void emit_state(engine_t *e) {
 	e->unsaid = false;
 	engine_event_t ev = make_event(e, EV_STATE);
 	if (e->dec || e->released) ev.ms = frames_to_ms(played_frames(e), e->afmt.rate);
+	ev.speed_x100 = speed_heard(e);
 	ev.opening = e->state == ENGINE_PLAYING && e->track_event;
 	emit(e, &ev);
 }
@@ -150,6 +156,7 @@ static void send_track_event(engine_t *e, uint64_t frames) {
 	ev.gain_db = ev.bit_perfect ? 0 : dsp_gain_db(e->dsp);
 	ev.factor = track_factor(e);
 	ev.dsd = e->dsd;
+	ev.speed_x100 = speed_heard(e);
 	e->track_event = false;
 	e->sent_bp = ev.bit_perfect;
 	e->sent_depth = ev.depth_bits;

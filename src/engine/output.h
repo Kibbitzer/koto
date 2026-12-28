@@ -129,6 +129,8 @@ void output_capture_reject_rewind(output_t *o, bool on);
 void output_capture_set_splice(output_t *o, bool on);
 int output_capture_splices(output_t *o); /* splices made, those with nothing written since the last included */
 int output_capture_drops(output_t *o);   /* drops of an open sink */
+/* While on, a drop drops nothing, like Bluetooth's: the queue stays, and plays. */
+void output_capture_keep_drops(output_t *o, bool on);
 int output_capture_delay_calls(output_t *o); /* calls of delay() since the sink was made */
 int output_capture_rewinds(output_t *o); /* rewinds that pulled frames back */
 /* While on, writes take as long as the frames last at the open's rate, as a

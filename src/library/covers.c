@@ -15,7 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define BATCH_ALBUMS 20			   /* albums per transaction */
+#define BATCH 20 /* albums, and songs' own covers made, per transaction */
 #define PATH_CAP 4096
 
 /* The images in an album's folder that may be its cover, best first: JPEGs
@@ -34,6 +34,8 @@ typedef struct {
 	struct present *present; /* the keys with a thumbnail file on the card, by hex */
 	size_t n_present;
 	bool listed; /* present is the directory's whole list (it was read in full) */
+	const lib_folder_images_t *images; /* by folder */
+	size_t batch; /* albums and songs' covers in this transaction */
 	bool unsynced; /* sets were written since the last thumb_sync */
 } pass_t;
 
@@ -149,72 +151,116 @@ static bool abs_path(const pass_t *p, const char *rel, char *out, size_t cap) {
 	return n >= 0 && (size_t)n < cap;
 }
 
-/* The best cover image in the folder of the track at rel (relative to the
- * root) into src: the first name of folder_images (any case), the smallest
- * bytewise among names alike. False when there is none. */
-static bool find_folder_image(const pass_t *p, const char *rel, source_t *src) {
-	const char *slash = strrchr(rel, '/');
-	size_t fl = slash ? (size_t)(slash - rel) : 0;
-	char dir[PATH_CAP], folder[PATH_CAP];
-	if (fl >= sizeof folder)
-		return false;
-	memcpy(folder, rel, fl);
-	folder[fl] = '\0';
-	if (!abs_path(p, folder, dir, sizeof dir))
-		return false;
-	DIR *d = opendir(dir);
-	if (!d)
-		return false;
-	size_t best = FOLDER_IMAGES;
-	char name[256] = "";
-	struct stat best_st;
-	memset(&best_st, 0, sizeof best_st);
-	struct dirent *de;
-	while ((de = readdir(d))) {
-		size_t rank = 0;
-		while (rank < FOLDER_IMAGES && strcasecmp(de->d_name, folder_images[rank]) != 0)
-			rank++;
-		if (rank > best || (rank == best && strcmp(de->d_name, name) >= 0))
-			continue;
-		char path[PATH_CAP];
-		struct stat st;
-		if (snprintf(path, sizeof path, "%s/%s", dir, de->d_name) < (int)sizeof path && lstat(path, &st) == 0 &&
-			S_ISREG(st.st_mode)) {
-			best = rank;
-			snprintf(name, sizeof name, "%s", de->d_name);
-			best_st = st;
+static bool is_image_name(const char *name) {
+	const char *dot = strrchr(name, '.');
+	return name[0] != '.' && dot &&
+		   (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0 || strcasecmp(dot, ".png") == 0);
+}
+
+const lib_folder_pick_t lib_folder_pick_none = {.rank = FOLDER_IMAGES};
+
+/* The first name of folder_images (any case), the smallest bytewise among names alike (the first to come); else the
+ * folder's only JPEG or PNG, whatever its name (of several, which is the cover is not known). */
+void lib_folder_pick(lib_folder_pick_t *pick, const char *name, int64_t mtime, int64_t size) {
+	if (!is_image_name(name))
+		return;
+	size_t rank = 0;
+	while (rank < FOLDER_IMAGES && strcasecmp(name, folder_images[rank]) != 0)
+		rank++;
+	pick->others += rank == FOLDER_IMAGES;
+	if (pick->name && rank >= pick->rank)
+		return;
+	pick->rank = rank;
+	pick->name = name;
+	pick->mtime = mtime;
+	pick->size = size;
+}
+
+void lib_folder_images_add(lib_folder_images_t *im, const char *folder, const lib_folder_pick_t *pick) {
+	if (!pick->name || (pick->rank == FOLDER_IMAGES && pick->others != 1) || im->failed)
+		return;
+	if (im->n == im->cap) {
+		size_t cap = im->cap ? 2 * im->cap : 64;
+		lib_folder_image_t *v = realloc(im->v, cap * sizeof *v);
+		if (!v) {
+			im->failed = true;
+			return;
 		}
+		im->v = v;
+		im->cap = cap;
 	}
-	closedir(d);
-	if (best == FOLDER_IMAGES)
+	size_t fl = strlen(folder), cap = fl + 1 + strlen(pick->name) + 1;
+	char *rel = malloc(cap);
+	if (!rel) {
+		im->failed = true;
+		return;
+	}
+	snprintf(rel, cap, "%s%s%s", folder, fl ? "/" : "", pick->name);
+	im->v[im->n++] = (lib_folder_image_t){.rel = rel, .folder = fl, .mtime = pick->mtime, .size = pick->size};
+}
+
+void lib_folder_images_free(lib_folder_images_t *im) {
+	for (size_t i = 0; i < im->n; i++)
+		free(im->v[i].rel);
+	free(im->v);
+	*im = (lib_folder_images_t){0};
+}
+
+static int cmp_folder(const void *a, const void *b) {
+	const lib_folder_image_t *x = a, *y = b;
+	int c = memcmp(x->rel, y->rel, x->folder < y->folder ? x->folder : y->folder);
+	return c ? c : (x->folder > y->folder) - (x->folder < y->folder);
+}
+
+/* The image of the folder of the track at rel (relative to the root) into src. False when there is none. */
+static bool find_folder_image(const pass_t *p, char *rel, source_t *src) {
+	const char *slash = strrchr(rel, '/');
+	lib_folder_image_t k = {.rel = rel, .folder = slash ? (size_t)(slash - rel) : 0};
+	const lib_folder_image_t *f =
+		p->images->n ? bsearch(&k, p->images->v, p->images->n, sizeof k, cmp_folder) : NULL;
+	if (!f || strlen(f->rel) >= sizeof src->rel)
 		return false;
-	int n = fl ? snprintf(src->rel, sizeof src->rel, "%s/%s", folder, name)
-			   : snprintf(src->rel, sizeof src->rel, "%s", name);
-	if (n < 0 || (size_t)n >= sizeof src->rel)
-		return false;
+	strcpy(src->rel, f->rel);
 	src->offset = 0;
 	src->length = 0;
-	src->mtime = (int64_t)best_st.st_mtime;
-	src->size = (int64_t)best_st.st_size;
+	src->mtime = f->mtime;
+	src->size = f->size;
 	return true;
 }
 
-/* The album's cover source and its key into src; false when it has none. */
-static bool find_source(const pass_t *p, const lib_cover_album_t *a, source_t *src) {
-	if (!a->has_track)
-		return false;
-	if (a->cover_length > 0) {
-		snprintf(src->rel, sizeof src->rel, "%s", a->track);
-		src->offset = a->cover_offset;
-		src->length = a->cover_length;
-		src->mtime = a->mtime;
-		src->size = a->size;
-	} else if (!find_folder_image(p, a->track, src)) {
-		return false;
-	}
+static void set_key(source_t *src) {
 	src->key = thumb_key(src->rel, src->offset, src->length, src->mtime, src->size);
 	snprintf(src->hex, sizeof src->hex, "%016" PRIx64, src->key);
+}
+
+/* The image embedded in a's track into src; false when it has none. */
+static bool embedded_source(const lib_cover_album_t *a, source_t *src) {
+	if (!a->has_track || !a->cover_length)
+		return false;
+	snprintf(src->rel, sizeof src->rel, "%s", a->track);
+	src->offset = a->cover_offset;
+	src->length = a->cover_length;
+	src->mtime = a->mtime;
+	src->size = a->size;
+	set_key(src);
 	return true;
+}
+
+/* The image in the folder of a's track that is the album's cover: 1 with src filled in, 0 for none, -1 on a database
+ * error. Music's comes before an embedded one, unless the folder has other albums too (whose is it?) or it is the
+ * embedded image (the same size: its thumbnails are there already). A book's is for want of an embedded one. */
+static int folder_source(const pass_t *p, lib_cover_album_t *a, source_t *src) {
+	if (!a->has_track || (a->book && a->cover_length) || !find_folder_image(p, a->track, src))
+		return 0;
+	if (a->cover_length) {
+		if (src->size == (int64_t)a->cover_length)
+			return 0;
+		int shared = library_writer_folder_shared(p->w, a->track, a->id);
+		if (shared)
+			return shared < 0 ? -1 : 0;
+	}
+	set_key(src);
+	return 1;
 }
 
 static void set_err(char *err, size_t errlen, const char *msg) {
@@ -306,13 +352,20 @@ static made_t convert_thumbs(const pass_t *p, const source_t *src, uint32_t *col
 
 typedef enum { ALBUM_OK, ALBUM_STOP, ALBUM_DB_ERROR } album_t;
 
-/* Brings an album's cover up to date. A cover refused makes it failed; one
- * not read or not written leaves it pending (retried next scan, not counted
- * as failed), and one not written stops the pass. */
-static album_t check_album(pass_t *p, const lib_cover_album_t *a, const atomic_bool *cancel) {
-	source_t src;
-	bool found = find_source(p, a, &src);
-	const char *hex = found ? src.hex : "";
+/* Records a cover's state: an album's, or (song) that of the image of a->cover_length bytes in the album's songs. */
+static bool set_cover(const pass_t *p, const lib_cover_album_t *a, bool song, const char *hex, int state, uint32_t color) {
+	return song ? library_writer_set_song_cover(p->w, a->id, a->cover_length, hex, state, color)
+				: library_writer_set_cover(p->w, a->id, hex, state, color);
+}
+
+/* Brings a cover up to date with its source, found (NULL: it has none): an album's, or a song's own (song; title names
+ * it in the log). A cover refused makes it failed (*refused true; NULL: not wanted); one not read or not written leaves
+ * it pending (retried next scan, not counted as failed), and one not written stops the pass. a is kept as its row. */
+static album_t check_cover(pass_t *p, lib_cover_album_t *a, bool song, const char *title, const source_t *found,
+						   const atomic_bool *cancel, bool *refused) {
+	const char *hex = found ? found->hex : "";
+	if (refused)
+		*refused = found && strcmp(hex, a->cover_src) == 0 && a->cover_state == LIB_COVER_FAILED;
 	if (strcmp(hex, a->cover_src) == 0 && a->cover_state >= LIB_COVER_READY && a->cover_state <= LIB_COVER_FAILED &&
 		(a->cover_state != LIB_COVER_READY || files_present(p, hex)))
 		return ALBUM_OK;
@@ -321,30 +374,130 @@ static album_t check_album(pass_t *p, const lib_cover_album_t *a, const atomic_b
 	made_t made = MADE;
 	/* Thumbnails already there were made before the index was rebuilt, or
 	 * before covers were packed. */
-	if (found && !have_thumbs(p, src.key, &color)) {
+	if (found && !have_thumbs(p, found->key, &color)) {
 		char err[2 * PATH_CAP];
-		made = convert_thumbs(p, &src, &color, err, sizeof err);
+		made = convert_thumbs(p, found, &color, err, sizeof err);
 		/* A ready cover whose conversion failed keeps its row as it was: its
 		 * old files are still there for the loader, and the next pass tries
 		 * again. */
 		if ((made == NOT_WRITTEN || made == NOT_READ) && a->cover_state == LIB_COVER_READY &&
 			strcmp(hex, a->cover_src) == 0) {
-			fprintf(stderr, "covers: %s: %s\n", a->title, err);
+			fprintf(stderr, "covers: %s: %s\n", title, err);
 			return made == NOT_WRITTEN ? ALBUM_STOP : ALBUM_OK;
 		}
 		if (made == NO_OLD_SET)
-			made = make_thumbs(p, &src, cancel, &color, err, sizeof err);
+			made = make_thumbs(p, found, cancel, &color, err, sizeof err);
 		if (made == MADE) {
 			p->totals.added++;
 		} else {
-			fprintf(stderr, "covers: %s: %s\n", a->title, err);
+			fprintf(stderr, "covers: %s: %s\n", title, err);
 			state = made == REFUSED ? LIB_COVER_FAILED : LIB_COVER_PENDING;
 			p->totals.failed += made == REFUSED;
+			if (refused)
+				*refused = made == REFUSED;
 		}
 	}
-	if (!library_writer_set_cover(p->w, a->id, hex, state, color))
+	if (!set_cover(p, a, song, hex, state, color))
 		return ALBUM_DB_ERROR;
+	snprintf(a->cover_src, sizeof a->cover_src, "%s", hex); /* as the row now is */
+	a->cover_state = state;
 	return made == NOT_WRITTEN ? ALBUM_STOP : ALBUM_OK;
+}
+
+void (*lib_covers_progress_hook)(const atomic_bool *cancel);
+
+static bool commit(pass_t *p);
+
+/* One more of what a transaction holds: after BATCH of them it is committed, the next begun and the progress sent. */
+static bool batched(pass_t *p, const atomic_bool *cancel) {
+	if (++p->batch < BATCH)
+		return true;
+	p->batch = 0;
+	if (!commit(p) || !library_writer_begin(p->w))
+		return false;
+	emit(p, LIB_COVERS_PROGRESS);
+	if (lib_covers_progress_hook)
+		lib_covers_progress_hook(cancel);
+	return true;
+}
+
+/* The songs' own covers: each of the images embedded in a's songs but the album cover's, of `shown` bytes. There may be
+ * thousands (loose files in one folder), so those made, refused or found on the card count towards the batch as albums do. */
+static album_t check_songs(pass_t *p, const lib_cover_album_t *a, const lib_song_image_t *images, size_t n,
+						   uint32_t shown, const atomic_bool *cancel) {
+	if (!library_writer_drop_song_cover(p->w, a->id, shown)) /* one that has become the album's */
+		return ALBUM_DB_ERROR;
+	album_t r = ALBUM_OK;
+	for (size_t i = 0; i < n && r == ALBUM_OK && !atomic_load(cancel); i++) {
+		lib_cover_album_t song;
+		source_t src;
+		if (images[i].length == shown)
+			continue;
+		if (!library_writer_song_image(p->w, a->id, &images[i], &song))
+			return ALBUM_DB_ERROR;
+		if (!embedded_source(&song, &src))
+			continue;
+		size_t added = p->totals.added, failed = p->totals.failed;
+		r = check_cover(p, &song, true, song.track, &src, cancel, NULL);
+		if (r != ALBUM_OK || (p->totals.added == added && p->totals.failed == failed &&
+							  song.cover_state == images[i].cover_state && strcmp(song.cover_src, images[i].cover_src) == 0))
+			continue;
+		if (p->totals.added != added)
+			emit(p, LIB_COVERS_PROGRESS); /* as for an album's */
+		if (!batched(p, cancel))
+			return ALBUM_DB_ERROR;
+	}
+	return r;
+}
+
+/* An album's cover (its folder's image; its embedded one when there is none or it could not be had), then its songs' own. Songs that all have one image are
+ * an album with a cover, and show the folder's, most often the same picture made larger; where they have several, each
+ * shows its own. Most albums have one image throughout: that costs them one look at their tracks. */
+static album_t check_album(pass_t *p, lib_cover_album_t *a, const atomic_bool *cancel) {
+	source_t src;
+	lib_song_image_t *images = NULL;
+	size_t n = 0;
+	int folder = folder_source(p, a, &src);
+	if (folder < 0 || !library_writer_drop_stale_song_covers(p->w, a->id))
+		return ALBUM_DB_ERROR;
+	if (folder && a->cover_length) {
+		/* A folder image refused before, and not changed since: the embedded one stands in for it. */
+		char refused_src[17];
+		int state = 0, noted = library_writer_song_cover(p->w, a->id, 0, refused_src, &state);
+		if (noted < 0)
+			return ALBUM_DB_ERROR;
+		folder = !(noted && state == LIB_COVER_FAILED && strcmp(refused_src, src.hex) == 0);
+	}
+	uint32_t shown = a->cover_length;
+	bool refused = false;
+	album_t r = ALBUM_OK;
+	if (folder) {
+		r = check_cover(p, a, false, a->title, &src, cancel, &refused);
+		if (r == ALBUM_DB_ERROR || !a->cover_length)
+			return r;
+		if (refused && !library_writer_set_song_cover(p->w, a->id, 0, src.hex, LIB_COVER_FAILED, 0))
+			return ALBUM_DB_ERROR;
+		folder = a->cover_state == LIB_COVER_READY;
+		if (folder)
+			shown = src.size <= UINT32_MAX ? (uint32_t)src.size : 0;
+	}
+	if (!folder) {
+		bool embedded = embedded_source(a, &src);
+		album_t e = check_cover(p, a, false, a->title, embedded ? &src : NULL, cancel, NULL);
+		r = r == ALBUM_STOP && e == ALBUM_OK ? ALBUM_STOP : e;
+		if (r != ALBUM_OK || !embedded)
+			return r;
+	}
+	if (r != ALBUM_OK)
+		return r;
+	if (!library_writer_song_images(p->w, a->id, &images, &n))
+		return ALBUM_DB_ERROR;
+	if (n > 1)
+		r = check_songs(p, a, images, n, shown, cancel);
+	else if (!library_writer_drop_album_song_covers(p->w, a->id))
+		r = ALBUM_DB_ERROR;
+	free(images);
+	return r;
 }
 
 static bool ends_with(const char *s, size_t n, const char *suffix) {
@@ -406,11 +559,11 @@ static covers_outcome_t ended(pass_t *p, size_t *made, covers_outcome_t out) {
 	return out;
 }
 
-void (*lib_covers_progress_hook)(const atomic_bool *cancel);
-
 covers_outcome_t lib_covers_pass(lib_scanner_t *s, library_writer_t *w, const char *root, const char *covers_dir,
-								 const atomic_bool *cancel, size_t *made, lib_covers_times_t *times) {
-	pass_t p = {.s = s, .w = w, .root = root, .dir = covers_dir, .t0 = now_ms(), .times = times};
+								 lib_folder_images_t *images, const atomic_bool *cancel, size_t *made, lib_covers_times_t *times) {
+	pass_t p = {.s = s, .w = w, .root = root, .dir = covers_dir, .images = images, .t0 = now_ms(), .times = times};
+	if (images->n > 1)
+		qsort(images->v, images->n, sizeof *images->v, cmp_folder);
 	struct stat st;
 	int e = 0;
 	if (mkdir(covers_dir, 0755) != 0 && errno != EEXIST)
@@ -434,7 +587,6 @@ covers_outcome_t lib_covers_pass(lib_scanner_t *s, library_writer_t *w, const ch
 	list_present(&p);
 	lib_cover_album_t a;
 	int64_t after = 0;
-	size_t batch = 0;
 	int rc = 0;
 	bool cancelled = false, stopped = false;
 	while (!(cancelled = atomic_load(cancel)) && (rc = library_writer_next_album(w, after, &a)) == 1) {
@@ -451,15 +603,12 @@ covers_outcome_t lib_covers_pass(lib_scanner_t *s, library_writer_t *w, const ch
 		 * after would decode its cover only to fail. */
 		if ((stopped = r == ALBUM_STOP))
 			break;
-		if (++batch < BATCH_ALBUMS)
-			continue;
-		batch = 0;
-		if (!commit(&p) || !library_writer_begin(w))
+		if (!batched(&p, cancel))
 			return ended(&p, made, COVERS_FAILED);
-		emit(&p, LIB_COVERS_PROGRESS);
-		if (lib_covers_progress_hook)
-			lib_covers_progress_hook(cancel);
 	}
+	/* (Before the files no cover uses are removed.) */
+	if (rc == 0 && !cancelled && !stopped && !library_writer_drop_lost_song_covers(w))
+		return ended(&p, made, COVERS_FAILED);
 	/* A pass cancelled or stopped keeps what it has done. */
 	if (rc < 0 || !commit(&p))
 		return ended(&p, made, COVERS_FAILED);

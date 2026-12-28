@@ -358,7 +358,7 @@ static void bind_row(void *ud, lv_obj_t *row, size_t i) {
 	fit_text(row, lv_obj_get_width(row));
 }
 
-/* Whether two tracks are of one album: the same cover, else (one has none) the same album title. */
+/* Whether a shows t's cover: the same one (an album's songs may have their own), else (one has none) the same album title. */
 static bool same_album(const lib_album_t *a, const lib_track_t *t) {
 	if (a->cover[0] && t->cover[0]) return strcmp(a->cover, t->cover) == 0;
 	return strcmp(a->title, t->album) == 0;

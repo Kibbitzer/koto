@@ -82,6 +82,7 @@ typedef struct {
 	int64_t t0;
 	int64_t phase_ms[PH_COUNT];
 	size_t covers_made;
+	lib_folder_images_t images; /* the folders' covers, for the cover pass */
 	lib_covers_times_t covers_times; /* the covers phase's parts */
 	lib_event_t totals;
 	size_t batch;	  /* candidates in the open transaction */
@@ -347,6 +348,7 @@ static void walk_dir(scan_t *sc, size_t len, int depth, bool playlists_only);
  * the root. */
 static void walk_entries(scan_t *sc, size_t len, int depth, char **names, size_t n, bool playlists_only) {
 	bool put_here = false; /* a file of this directory was put */
+	lib_folder_pick_t image = lib_folder_pick_none;
 	for (size_t i = 0; i < n && !stopped(sc); i++) {
 		size_t nl = strlen(names[i]);
 		if (len + 1 + nl >= sizeof sc->path) {
@@ -375,6 +377,7 @@ static void walk_entries(scan_t *sc, size_t len, int depth, char **names, size_t
 				if (!scan_backup(sc) && is_playlist(sc->path))
 					scan_playlist(sc, &st);
 			} else {
+				lib_folder_pick(&image, names[i], (int64_t)st.st_mtime, (int64_t)st.st_size);
 				size_t puts = sc->totals.added + sc->totals.updated;
 				scan_file(sc, &st);
 				put_here = put_here || sc->totals.added + sc->totals.updated != puts;
@@ -382,6 +385,7 @@ static void walk_entries(scan_t *sc, size_t len, int depth, char **names, size_t
 		}
 		sc->path[len] = '\0';
 	}
+	lib_folder_images_add(&sc->images, rel_of(sc), &image);
 	/* The directory is done: an untagged file may now find the tagged files
 	 * of its album (or have lost them). Also when the scan is stopped: it is
 	 * an update in the open transaction, and removes nothing. */
@@ -572,9 +576,11 @@ static outcome_t run(scan_t *sc, char *msg, size_t cap) {
 	if (!library_writer_refresh_summary(sc->w))
 		fprintf(stderr, "library: cannot make the summary\n");
 	t = lap(sc, PH_GENRES, t);
-	if (!sc->incomplete) {
+	if (sc->images.failed) {
+		fprintf(stderr, "covers: out of memory; left for the next scan\n");
+	} else if (!sc->incomplete) {
 		covers_outcome_t covers =
-			lib_covers_pass(sc->s, sc->w, root, library_covers_dir(l), &sc->s->cancel, &sc->covers_made,
+			lib_covers_pass(sc->s, sc->w, root, library_covers_dir(l), &sc->images, &sc->s->cancel, &sc->covers_made,
 							&sc->covers_times);
 		t = lap(sc, PH_COVERS, t);
 		if (covers == COVERS_CANCELLED)
@@ -634,6 +640,7 @@ static void *scan_main(void *arg) {
 		end.ms = (uint64_t)(now_ms() - sc->t0);
 		if (out != OUT_CANCELLED)
 			print_timings(sc, end.ms);
+		lib_folder_images_free(&sc->images);
 		free(sc);
 	} else {
 		lib_event_t started = {.type = LIB_SCAN_STARTED};

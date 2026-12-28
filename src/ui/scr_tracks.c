@@ -356,7 +356,7 @@ static lv_obj_t *make_grouped_row(void *ud, lv_obj_t *parent) {
 	return r;
 }
 
-/* Every track: the album's cover, the title, "artist . album" and the duration. */
+/* Every track: its cover (its own, else the album's), the title, "artist . album" and the duration. */
 static void bind_all_row(void *ud, lv_obj_t *row, size_t index) {
 	(void)ud;
 	const lib_track_t *t = rowcache_get(s.cache, index);

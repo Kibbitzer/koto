@@ -282,7 +282,7 @@ typedef struct {
 	char title[256];
 	char artist[256];
 	uint64_t duration_ms;
-	char cover[17]; /* the album's, as lib_track_t's */
+	char cover[17]; /* as lib_track_t's */
 	uint32_t color;
 } lib_track_brief_t;
 void library_tracks_brief(library_t *l, const char *const *abs_paths, size_t n, lib_track_brief_t *out, bool *found);
@@ -637,6 +637,7 @@ typedef struct {
 	char cover_src[17];
 	int cover_state;
 	bool has_track; /* false when the album has no track */
+	bool book; /* its cover's track is a book's */
 	char track[512]; /* relative to the root, byte for byte */
 	int64_t mtime, size;
 	uint64_t cover_offset;
@@ -649,11 +650,41 @@ bool library_writer_album_count(library_writer_t *w, size_t *n);
 /* Sets an album's cover_src (the source's key, "" when it has none), its
  * cover_state and its colour. */
 bool library_writer_set_cover(library_writer_t *w, int64_t album_id, const char *src, int state, uint32_t color);
-/* When meta 'cover_gen' (absent: 0) is below gen, marks every LIB_COVER_FAILED album
+/* The songs' own covers: an embedded image of an album's music that is not the album cover's (it has another size in
+ * bytes: images of one size are taken for the same one). Such a song shows it in place of the album's cover, once it is
+ * ready. */
+typedef struct {
+	int64_t track_id; /* the first track that has it (disc, number, path) */
+	uint32_t length;
+	int cover_state;
+	char cover_src[17]; /* as an album's: what set last recorded for it ("" and LIB_COVER_PENDING: nothing) */
+} lib_song_image_t;
+/* The images embedded in the album's music, one a size, by size, in a malloc'd array (NULL when there are none). False
+ * on an error. */
+bool library_writer_song_images(library_writer_t *w, int64_t album_id, lib_song_image_t **images, size_t *n);
+/* One of them as a cover to bring up to date (no title or artist). False on an error. */
+bool library_writer_song_image(library_writer_t *w, int64_t album_id, const lib_song_image_t *image,
+							   lib_cover_album_t *out);
+/* library_writer_set_cover for the album's image of that size. */
+bool library_writer_set_song_cover(library_writer_t *w, int64_t album_id, uint32_t length, const char *src, int state,
+								   uint32_t color);
+/* Forgets that image; those none of the album's songs has any more; those of albums that are gone. */
+bool library_writer_drop_song_cover(library_writer_t *w, int64_t album_id, uint32_t length);
+bool library_writer_drop_stale_song_covers(library_writer_t *w, int64_t album_id);
+bool library_writer_drop_lost_song_covers(library_writer_t *w);
+/* Forgets the covers of all the album's songs. */
+bool library_writer_drop_album_song_covers(library_writer_t *w, int64_t album_id);
+/* What set recorded for the size: 1 with src and state filled in, 0 when nothing, -1 on error. Size 0 is the cover
+ * pass's note of a folder image it refused. */
+int library_writer_song_cover(library_writer_t *w, int64_t album_id, uint32_t length, char src[17], int *state);
+/* 1 when the folder that holds track (root-relative) also has tracks of another album than album_id, else 0; -1 on
+ * error. */
+int library_writer_folder_shared(library_writer_t *w, const char *track, int64_t album_id);
+/* When meta 'cover_gen' (absent: 0) is below gen, marks every LIB_COVER_FAILED album's and song's cover
  * LIB_COVER_PENDING and sets cover_gen to gen, inside the writer's open transaction. False on a
  * database error. */
 bool library_writer_retry_refused_covers(library_writer_t *w, int64_t gen);
-/* The cover_src of every album whose cover is ready, without repeats,
+/* The cover_src of every album and song whose cover is ready, without repeats,
  * sorted bytewise, in a malloc'd array (NULL when there are none). */
 typedef struct {
 	char hex[17];

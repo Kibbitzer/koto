@@ -1160,6 +1160,364 @@ static void test_scan_book_embedded_cover(void) {
 	env_free(&e);
 }
 
+/* An MP3 at rel (root-relative) of the album Mixed, by Various, with this title and track number and, unless NULL, the
+ * image as its embedded cover. */
+static void make_mp3(const env_t *e, const char *rel, const char *title, int number, const uint8_t *image, size_t len) {
+	char path[512], num[8];
+	path_in(e, rel, path, sizeof path);
+	snprintf(num, sizeof num, "%d", number);
+	const struct {
+		const char *id, *text;
+	} tags[] = {{"TIT2", title}, {"TPE1", "Various"}, {"TALB", "Mixed"}, {"TRCK", num}};
+	size_t cap = len + 512, n = 10;
+	uint8_t *b = calloc(1, cap);
+	CHECK(b != NULL);
+	if (!b)
+		return;
+	for (size_t i = 0; i < sizeof tags / sizeof *tags; i++) {
+		size_t tl = strlen(tags[i].text) + 1; /* the encoding's byte (0: Latin-1), then the text */
+		memcpy(b + n, tags[i].id, 4);
+		b[n + 7] = (uint8_t)tl;
+		memcpy(b + n + 11, tags[i].text, tl - 1);
+		n += 10 + tl;
+	}
+	if (image) {
+		static const char head[] = "\0image/jpeg\0\3"; /* and the empty description's NUL, the literal's own */
+		size_t fl = sizeof head + len;
+		memcpy(b + n, "APIC", 4);
+		for (int i = 0; i < 4; i++)
+			b[n + 4 + i] = (uint8_t)(fl >> (24 - 8 * i));
+		memcpy(b + n + 10, head, sizeof head);
+		memcpy(b + n + 10 + sizeof head, image, len);
+		n += 10 + fl;
+	}
+	memcpy(b, "ID3\3\0\0", 6);
+	for (int i = 0; i < 4; i++)
+		b[6 + i] = (uint8_t)((n - 10) >> (21 - 7 * i) & 0x7f);
+	FILE *in = fopen("build/fixtures/tone.mp3", "rb"), *out = fopen(path, "wb");
+	CHECK(in && out);
+	if (in && out) {
+		uint8_t buf[4096];
+		size_t got;
+		CHECK(fwrite(b, 1, n, out) == n && fseek(in, 20, SEEK_SET) == 0); /* past the fixture's own empty tag */
+		while ((got = fread(buf, 1, sizeof buf, in)) > 0)
+			CHECK(fwrite(buf, 1, got, out) == got);
+	}
+	if (in)
+		fclose(in);
+	if (out)
+		CHECK(fclose(out) == 0);
+	free(b);
+}
+
+/* The file at path, malloc'd; *len gets its size. */
+static uint8_t *whole_file(const char *path, size_t *len) {
+	struct stat st;
+	FILE *f = fopen(path, "rb");
+	*len = !f || fstat(fileno(f), &st) != 0 ? 0 : (size_t)st.st_size;
+	uint8_t *b = *len ? malloc(*len) : NULL;
+	CHECK(b && fread(b, 1, *len, f) == *len);
+	if (f)
+		fclose(f);
+	return b;
+}
+
+/* An album whose songs have covers of their own: each song shows its image, one without shows the album's, one that
+ * cannot be decoded too; all of it follows the files as they change. */
+static void test_scan_song_covers(void) {
+	env_t e;
+	env_init(&e, false);
+	make_dir(&e, "M");
+	size_t main_len, other_len;
+	uint8_t *main_art = whole_file(FIXTURE_LIB "/Mojibake/cover.jpg", &main_len);
+	uint8_t *other = whole_file("build/fixtures/covers/solid.jpg", &other_len);
+	CHECK(main_len != other_len);
+	size_t bad_len;
+	uint8_t *bad = whole_file(FIXTURE_LIB "/Untagged/folder.jpg", &bad_len);
+	make_mp3(&e, "M/a.mp3", "A", 1, main_art, main_len);
+	make_mp3(&e, "M/b.mp3", "B", 2, other, other_len);
+	make_mp3(&e, "M/c.mp3", "C", 3, main_art, main_len);
+	make_mp3(&e, "M/d.mp3", "D", 4, NULL, 0);
+	make_mp3(&e, "M/e.mp3", "E", 5, other, other_len);
+	make_mp3(&e, "M/f.mp3", "F", 6, bad, bad_len);
+	library_t *l = env_open(&e);
+	if (l) {
+		scan_result_t r = scan(l);
+		CHECK(done(&r) && r.got_covers && r.covers.files == 1 && r.covers.added == 2 && r.covers.failed == 1);
+		lib_album_t al;
+		lib_track_t t[8], one;
+		uint32_t color = 0;
+		CHECK(find_album(l, "Mixed", NULL, &al) && album_tracks(l, "Mixed", NULL, t, 8) == 6);
+		CHECK(al.cover[0] && strcmp(t[0].cover, al.cover) == 0 && t[0].color == al.color);
+		CHECK(t[1].cover[0] && strcmp(t[1].cover, al.cover) != 0); /* its own */
+		CHECK(has_thumbs(l, t[1].cover, &color) && color == t[1].color && color != al.color);
+		CHECK(strcmp(t[2].cover, al.cover) == 0);
+		CHECK(strcmp(t[3].cover, al.cover) == 0); /* none embedded */
+		CHECK(strcmp(t[4].cover, t[1].cover) == 0); /* the same image: made once */
+		CHECK(strcmp(t[5].cover, al.cover) == 0 && t[5].color == al.color); /* refused */
+		CHECK(library_track_by_path(l, t[1].path, &one) && strcmp(one.cover, t[1].cover) == 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 2);
+
+		/* Nothing changed: nothing made, and the refused one is not tried again. */
+		r = scan(l);
+		CHECK(done(&r) && r.got_covers && r.covers.added == 0 && r.covers.failed == 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 2);
+
+		/* Refused before covers of its kind could be read: tried once more. */
+		sqlite3 *db = NULL;
+		CHECK(sqlite3_open(e.db, &db) == SQLITE_OK);
+		CHECK(sqlite3_exec(db, "UPDATE meta SET value = 0 WHERE name = 'cover_gen'", NULL, NULL, NULL) == SQLITE_OK);
+		sqlite3_close(db);
+		r = scan(l);
+		CHECK(done(&r) && r.covers.added == 0 && r.covers.failed == 1);
+		r = scan(l);
+		CHECK(done(&r) && r.covers.failed == 0);
+
+		/* Its file gone (as an older koto leaves it): made again. */
+		char path[512];
+		thumb_path(path, sizeof path, library_covers_dir(l), strtoull(t[1].cover, NULL, 16));
+		CHECK(unlink(path) == 0);
+		r = scan(l);
+		CHECK(done(&r) && r.covers.added == 1 && has_thumbs(l, t[1].cover, &color));
+
+		/* The songs with the album's image go: another becomes the album's, and no song has one of its own. */
+		char p[512];
+		const char *gone[] = {"M/a.mp3", "M/c.mp3", "M/f.mp3"};
+		for (int i = 0; i < 3; i++) {
+			path_in(&e, gone[i], p, sizeof p);
+			CHECK(unlink(p) == 0);
+		}
+		r = scan(l);
+		CHECK(done(&r) && r.got_covers && find_album(l, "Mixed", NULL, &al));
+		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 3);
+		for (int i = 0; i < 3; i++)
+			CHECK(al.cover[0] && strcmp(t[i].cover, al.cover) == 0 && t[i].color == al.color);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 1);
+	}
+	library_close(l);
+	free(main_art);
+	free(other);
+	free(bad);
+	env_free(&e);
+}
+
+/* The key of the image file at rel. */
+static void image_key(const env_t *e, const char *rel, char want[17]) {
+	char path[512];
+	struct stat st;
+	path_in(e, rel, path, sizeof path);
+	want[0] = '\0';
+	CHECK(stat(path, &st) == 0);
+	key_hex(thumb_key(rel, 0, 0, st.st_mtime, st.st_size), want);
+}
+
+/* A folder's image is the album's cover before the embedded ones. Songs that all embed one image show it too; where
+ * they embed several, each shows its own. One that is refused leaves the embedded ones, and is not tried again. */
+static void test_scan_folder_image_first(void) {
+	env_t e;
+	env_init(&e, false);
+	make_dir(&e, "M");
+	size_t one_len, two_len;
+	uint8_t *one = whole_file(FIXTURE_LIB "/Mojibake/cover.jpg", &one_len);
+	uint8_t *two = whole_file("build/fixtures/covers/solid.jpg", &two_len);
+	make_mp3(&e, "M/a.mp3", "A", 1, one, one_len);
+	make_mp3(&e, "M/b.mp3", "B", 2, one, one_len);
+	char art[512], p[512], want[17];
+	path_in(&e, "M/scan 1.JPG", art, sizeof art); /* the only image: any name */
+	CHECK(copy_file("build/fixtures/covers/gray600.jpg", art));
+	library_t *l = env_open(&e);
+	if (l) {
+		lib_album_t al;
+		lib_track_t t[8];
+		scan_result_t r = scan(l);
+		CHECK(done(&r) && r.covers.added == 1 && r.covers.failed == 0);
+		image_key(&e, "M/scan 1.JPG", want);
+		CHECK(find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) == 0);
+		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 2);
+		CHECK(strcmp(t[0].cover, want) == 0 && strcmp(t[1].cover, want) == 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 1);
+		r = scan(l);
+		CHECK(done(&r) && r.covers.added == 0);
+
+		/* Another song, with another image: now each has its own. */
+		make_mp3(&e, "M/c.mp3", "C", 3, two, two_len);
+		r = scan(l);
+		CHECK(done(&r) && r.covers.added == 2 && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) == 0);
+		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 3);
+		CHECK(t[0].cover[0] && strcmp(t[0].cover, want) != 0 && strcmp(t[1].cover, t[0].cover) == 0);
+		CHECK(t[2].cover[0] && strcmp(t[2].cover, want) != 0 && strcmp(t[2].cover, t[0].cover) != 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 3);
+
+		/* A song's image that is the folder's (the unreleased songs, one's cover saved beside them): no other set. */
+		CHECK(unlink(art) == 0);
+		path_in(&e, "M/cover.jpg", p, sizeof p);
+		CHECK(copy_file("build/fixtures/covers/solid.jpg", p));
+		r = scan(l);
+		image_key(&e, "M/cover.jpg", want);
+		CHECK(done(&r) && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) == 0);
+		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 3);
+		CHECK(strcmp(t[2].cover, want) == 0 && strcmp(t[0].cover, want) != 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 2);
+
+		/* Back to one image: the songs follow the folder's. */
+		path_in(&e, "M/c.mp3", p, sizeof p);
+		CHECK(unlink(p) == 0);
+		r = scan(l);
+		CHECK(done(&r) && album_tracks(l, "Mixed", NULL, t, 8) == 2);
+		CHECK(strcmp(t[0].cover, want) == 0 && strcmp(t[1].cover, want) == 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 1);
+
+		/* The folder's image cannot be shown: the embedded one, tried once. */
+		path_in(&e, "M/cover.jpg", p, sizeof p);
+		CHECK(copy_file(FIXTURE_LIB "/Untagged/folder.jpg", p));
+		r = scan(l);
+		CHECK(done(&r) && r.covers.failed == 1 && find_album(l, "Mixed", NULL, &al));
+		CHECK(cover_state(&e, "Mixed", NULL) == 1 && has_thumbs(l, al.cover, NULL));
+		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 2 && strcmp(t[0].cover, al.cover) == 0);
+		r = scan(l);
+		CHECK(done(&r) && r.covers.failed == 0 && r.covers.added == 0 && cover_state(&e, "Mixed", NULL) == 1);
+
+		/* Several images of other names: which is the cover is not known. */
+		CHECK(unlink(p) == 0);
+		path_in(&e, "M/back.jpg", p, sizeof p);
+		CHECK(copy_file("build/fixtures/covers/c600.jpg", p));
+		path_in(&e, "M/inside.png", p, sizeof p);
+		CHECK(copy_file("build/fixtures/covers/c600.jpg", p));
+		char before[17];
+		snprintf(before, sizeof before, "%s", al.cover);
+		r = scan(l);
+		CHECK(done(&r) && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, before) == 0);
+	}
+	library_close(l);
+	free(one);
+	free(two);
+	env_free(&e);
+}
+
+/* The album keeps the embedded cover it has while its folder's image cannot be had: refused, refused once more, not
+ * read, or not written. */
+static void test_scan_folder_image_falls_back(void) {
+	env_t e;
+	env_init(&e, false);
+	make_dir(&e, "M");
+	size_t len;
+	uint8_t *art = whole_file("build/fixtures/covers/solid.jpg", &len);
+	make_mp3(&e, "M/a.mp3", "A", 1, art, len);
+	char p[512], embedded[17], want[17];
+	path_in(&e, "M/cover.jpg", p, sizeof p);
+	library_t *l = env_open(&e);
+	if (l) {
+		lib_album_t al;
+		scan_result_t r = scan(l);
+		CHECK(done(&r) && r.covers.added == 1 && find_album(l, "Mixed", NULL, &al));
+		snprintf(embedded, sizeof embedded, "%s", al.cover);
+#define KEPT() \
+	(cover_state(&e, "Mixed", NULL) == 1 && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, embedded) == 0 && \
+	 has_thumbs(l, embedded, NULL))
+		CHECK(KEPT());
+
+		CHECK(copy_file(FIXTURE_LIB "/Untagged/folder.jpg", p));
+		r = scan(l);
+		CHECK(done(&r) && r.covers.failed == 1 && r.covers.added == 0);
+		CHECK(KEPT());
+		sqlite3 *db = NULL;
+		CHECK(sqlite3_open(e.db, &db) == SQLITE_OK);
+		CHECK(sqlite3_exec(db, "UPDATE meta SET value = 0 WHERE name = 'cover_gen'", NULL, NULL, NULL) == SQLITE_OK);
+		sqlite3_close(db);
+		r = scan(l);
+		CHECK(done(&r) && r.covers.failed == 1 && r.covers.added == 0);
+		CHECK(KEPT());
+
+		CHECK(unlink(p) == 0 && copy_file("build/fixtures/covers/gray600.jpg", p));
+		if (geteuid() != 0) {
+			CHECK(chmod(p, 0) == 0);
+			for (int i = 0; i < 2; i++) {
+				r = scan(l);
+				CHECK(done(&r) && r.covers.added == 0);
+				CHECK(KEPT());
+			}
+			CHECK(chmod(p, 0644) == 0);
+			CHECK(chmod(library_covers_dir(l), 0555) == 0);
+			r = scan(l);
+			CHECK(done(&r) && r.covers.added == 0);
+			CHECK(KEPT());
+			CHECK(chmod(library_covers_dir(l), 0755) == 0);
+		}
+#undef KEPT
+		r = scan(l);
+		image_key(&e, "M/cover.jpg", want);
+		CHECK(done(&r) && r.covers.added == 1 && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) == 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 1);
+	}
+	library_close(l);
+	free(art);
+	env_free(&e);
+}
+
+/* An image in a folder of several albums is not taken for the cover of those with embedded ones. */
+static void test_scan_folder_image_shared(void) {
+	env_t e;
+	env_init(&e, false);
+	make_dir(&e, "M");
+	size_t len;
+	uint8_t *art = whole_file(FIXTURE_LIB "/Mojibake/cover.jpg", &len);
+	make_mp3(&e, "M/a.mp3", "A", 1, art, len);
+	copy_fixture(&e, "Artist B/One/01.m4a", "M/other.m4a"); /* another album, with no cover of its own */
+	char p[512], want[17];
+	path_in(&e, "M/cover.jpg", p, sizeof p);
+	CHECK(copy_file("build/fixtures/covers/solid.jpg", p));
+	library_t *l = env_open(&e);
+	if (l) {
+		lib_album_t al;
+		scan_result_t r = scan(l);
+		image_key(&e, "M/cover.jpg", want);
+		CHECK(done(&r) && find_album(l, "Mixed", NULL, &al) && al.cover[0] && strcmp(al.cover, want) != 0);
+		CHECK(find_album(l, "One", "Artist B", &al) && strcmp(al.cover, want) == 0);
+	}
+	library_close(l);
+	free(art);
+	env_free(&e);
+}
+
+/* A library without the songs' covers (another koto made it, and the card has no room for the table) still opens and
+ * reads: here an index of that name stands in the way of the table, so it cannot be made. */
+static void test_scan_song_covers_older_library(void) {
+	env_t e;
+	env_init(&e, true);
+	library_t *l = env_open(&e);
+	if (l) {
+		scan_result_t r = scan(l);
+		CHECK(done(&r));
+	}
+	library_close(l);
+	sqlite3 *db = NULL;
+	CHECK(sqlite3_open(e.db, &db) == SQLITE_OK);
+	CHECK(sqlite3_exec(db, "DROP TABLE song_covers", NULL, NULL, NULL) == SQLITE_OK);
+	sqlite3_close(db);
+	l = env_open(&e); /* made again, the library kept */
+	if (l) {
+		CHECK(albums_with_cover(l) == 3);
+		scan_result_t r = scan(l);
+		CHECK(done(&r) && r.end.added == 0 && r.covers.added == 0);
+	}
+	library_close(l);
+	CHECK(sqlite3_open(e.db, &db) == SQLITE_OK);
+	CHECK(sqlite3_exec(db, "DROP TABLE song_covers; CREATE INDEX song_covers ON tracks(size)", NULL, NULL, NULL) == SQLITE_OK);
+	sqlite3_close(db);
+	l = env_open(&e);
+	CHECK(l != NULL);
+	if (l) {
+		lib_album_t a;
+		lib_track_t t[8];
+		CHECK(albums_with_cover(l) == 3 && find_album(l, "One", "Artist A", &a));
+		CHECK(album_tracks(l, "One", "Artist A", t, 8) > 0 && strcmp(t[0].cover, a.cover) == 0);
+		scan_result_t r = scan(l);
+		CHECK(done(&r) && r.got_covers);
+	}
+	library_close(l);
+	env_free(&e);
+}
+
 static void test_scan_covers_skip_unchanged(void) {
 	env_t e;
 	env_init(&e, true);
@@ -1790,6 +2148,121 @@ static void test_scan_cancel_during_covers_leaves_no_tmp(void) {
 	env_free(&e);
 }
 
+#define MANY_SONGS 25
+
+static int batches;
+static void count_batches(const atomic_bool *cancel) {
+	(void)cancel;
+	batches++;
+}
+
+/* One album of loose songs, each with an image of its own: their covers are committed and reported in batches, as albums
+ * are, so a pass cut short in the album keeps what it made and the next makes only the rest. */
+static void test_scan_many_song_covers(void) {
+	env_t e;
+	env_init(&e, false);
+	make_dir(&e, "M");
+	size_t len;
+	uint8_t *solid = whole_file("build/fixtures/covers/solid.jpg", &len);
+	uint8_t *art = calloc(1, len + MANY_SONGS);
+	CHECK(art != NULL);
+	if (art)
+		memcpy(art, solid, len);
+	for (int i = 0; art && i < MANY_SONGS; i++) {
+		char rel[32];
+		snprintf(rel, sizeof rel, "M/%02d.mp3", i);
+		make_mp3(&e, rel, rel, i + 1, art, len + (size_t)i); /* the bytes after the image are passed over */
+	}
+	char covers[160];
+	CHECK(sem_init(&hook_reached, 0, 0) == 0);
+	lib_covers_progress_hook = hold_until_cancelled;
+	library_t *l = env_open(&e);
+	if (l) {
+		snprintf(covers, sizeof covers, "%s", library_covers_dir(l));
+		CHECK(library_scan_start(l));
+		struct timespec until;
+		clock_gettime(CLOCK_REALTIME, &until);
+		until.tv_sec += 60;
+		CHECK(sem_timedwait(&hook_reached, &until) == 0);
+		CHECK(count_files(covers, ".r1c") == 21); /* the album's, and a batch of songs' */
+		library_close(l);
+		lib_covers_progress_hook = NULL;
+		CHECK(count_files(covers, ".tmp") == 0);
+		l = env_open(&e);
+		if (l) {
+			static lib_track_t t[MANY_SONGS];
+			CHECK(album_tracks(l, "Mixed", NULL, t, MANY_SONGS) == MANY_SONGS);
+			CHECK(t[20].cover[0] && strcmp(t[20].cover, t[0].cover) != 0); /* committed */
+			CHECK(strcmp(t[21].cover, t[0].cover) == 0);
+			scan_result_t r = scan(l);
+			CHECK(done(&r) && r.covers.files == 1 && r.covers.failed == 0 && r.covers.added == MANY_SONGS - 21);
+			CHECK(album_tracks(l, "Mixed", NULL, t, MANY_SONGS) == MANY_SONGS);
+			for (int i = 1; i < MANY_SONGS; i++)
+				CHECK(strcmp(t[i].cover, t[i - 1].cover) != 0 && has_thumbs(l, t[i].cover, NULL));
+			CHECK(count_files(covers, ".r1c") == MANY_SONGS);
+			/* The queue's lookup and the background reader agree. */
+			const char *paths[2] = {t[3].path, t[4].path};
+			lib_track_brief_t b[2];
+			bool found[2] = {false, false};
+			library_tracks_brief(l, paths, 2, b, found);
+			CHECK(found[0] && found[1] && strcmp(b[0].cover, t[3].cover) == 0 && strcmp(b[1].cover, t[4].cover) == 0);
+			library_t *rd = library_reader(l);
+			lib_track_t one;
+			CHECK(rd && library_track_by_path(rd, t[4].path, &one) && strcmp(one.cover, t[4].cover) == 0);
+			library_close(rd);
+			/* Their rows gone and their files there (an index made again): in batches too. */
+			sqlite3 *db = NULL;
+			CHECK(sqlite3_open(e.db, &db) == SQLITE_OK);
+			CHECK(sqlite3_exec(db, "DELETE FROM song_covers; UPDATE albums SET cover_src = '', cover_state = 0", NULL, NULL,
+							   NULL) == SQLITE_OK);
+			sqlite3_close(db);
+			batches = 0;
+			lib_covers_progress_hook = count_batches;
+			r = scan(l);
+			CHECK(done(&r) && r.covers.added == 0 && batches == 1);
+			CHECK(album_tracks(l, "Mixed", NULL, t, MANY_SONGS) == MANY_SONGS);
+			CHECK(strcmp(t[MANY_SONGS - 1].cover, t[0].cover) != 0);
+			/* Nothing to do: nothing counted. */
+			batches = 0;
+			r = scan(l);
+			CHECK(done(&r) && batches == 0);
+		}
+	}
+	lib_covers_progress_hook = NULL;
+	sem_destroy(&hook_reached);
+	library_close(l);
+	free(art);
+	free(solid);
+	env_free(&e);
+}
+
+/* The scan's writer has the library set aside for a rebuild attached: its songs' covers are not taken for the new
+ * library's when that has none. */
+static void test_scan_song_covers_beside_old(void) {
+	env_t e;
+	env_init(&e, true);
+	library_t *l = env_open(&e);
+	if (l) {
+		scan_result_t r = scan(l);
+		CHECK(done(&r));
+	}
+	library_close(l);
+	sqlite3 *db = NULL;
+	CHECK(sqlite3_open(e.db, &db) == SQLITE_OK);
+	CHECK(sqlite3_exec(db, "PRAGMA user_version = 99", NULL, NULL, NULL) == SQLITE_OK);
+	sqlite3_close(db);
+	l = env_open(&e);
+	if (l) {
+		CHECK(sqlite3_open(e.db, &db) == SQLITE_OK);
+		CHECK(sqlite3_exec(db, "DROP TABLE song_covers", NULL, NULL, NULL) == SQLITE_OK);
+		sqlite3_close(db);
+		scan_result_t r = scan(l);
+		CHECK(done(&r) && r.got_covers && r.end.added == 15);
+	}
+	library_close(l);
+	env_free(&e);
+}
+
 /* A rebuild (here a later build's database, after a downgrade) sets the old one aside; the scan that fills the new
  * one gives each track the added it had (Recently added keeps its order), then removes it. One set aside that
  * cannot be read only means new addeds. A second rebuild before a full scan keeps the first one's set-aside file. */
@@ -2139,6 +2612,11 @@ void run_scan_tests(void) {
 	RUN(test_scan_untagged_long_folder);
 	RUN(test_scan_untagged_joins_after_v3_migration);
 	RUN(test_scan_book_embedded_cover);
+	RUN(test_scan_song_covers);
+	RUN(test_scan_folder_image_first);
+	RUN(test_scan_folder_image_falls_back);
+	RUN(test_scan_folder_image_shared);
+	RUN(test_scan_song_covers_older_library);
 	RUN(test_scan_covers_skip_unchanged);
 	RUN(test_scan_covers_reuse_files_after_rebuild);
 	RUN(test_scan_covers_failed_not_retried);
@@ -2155,4 +2633,6 @@ void run_scan_tests(void) {
 	RUN(test_scan_covers_dir_not_made);
 	RUN(test_scan_cover_events_carry_total);
 	RUN(test_scan_cancel_during_covers_leaves_no_tmp);
+	RUN(test_scan_many_song_covers);
+	RUN(test_scan_song_covers_beside_old);
 }

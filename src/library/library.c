@@ -196,6 +196,17 @@ _Static_assert(sizeof(((lib_book_t *)0)->author_key) == BOOK_KEY_CAP &&
 	"CREATE INDEX tracks_book_author ON tracks(author_key) WHERE is_book = 1;"                               \
 	"PRAGMA user_version = 12;"
 
+/* The covers of songs whose own image is not their album's: one row for each embedded image of an album's music that has
+ * another size in bytes than the album cover's image (images of one size are taken for the same one, so that no file is
+ * read to tell). A row of length 0 is a folder image that was refused, so that it is not tried at every scan (no track
+ * shows it: it is never ready). cover_src, cover_state and color are as in albums. Made by the cover pass; a song without a ready row
+ * shows its album's cover. The table is made as a library is opened, not by a version: an older koto leaves it alone,
+ * where it would build a library of a newer version again. */
+#define SONG_COVERS_TABLE(schema)                                                                            \
+	"CREATE TABLE IF NOT EXISTS " schema ".song_covers(album_id INTEGER NOT NULL, length INTEGER NOT NULL,"             \
+	" cover_src TEXT NOT NULL, cover_state INTEGER NOT NULL, color INTEGER NOT NULL,"                        \
+	" PRIMARY KEY(album_id, length)) WITHOUT ROWID;"
+
 static const char create_sql[] =
 	"BEGIN IMMEDIATE;" SCHEMA_2 MIGRATE_3 MIGRATE_4 MIGRATE_5 MIGRATE_6 MIGRATE_7 MIGRATE_8 MIGRATE_9 MIGRATE_10 MIGRATE_11 MIGRATE_12 "COMMIT;";
 static const char migrate2_sql[] = "BEGIN IMMEDIATE;" MIGRATE_3 MIGRATE_4 MIGRATE_5 MIGRATE_6 MIGRATE_7 MIGRATE_8 MIGRATE_9 MIGRATE_10 MIGRATE_11 MIGRATE_12 "COMMIT;";
@@ -343,10 +354,17 @@ enum {
 /* A stored genre whose last track went since the table was made is not listed. */
 #define GENRE_HAS_MUSIC "EXISTS (SELECT 1 FROM " GENRE_TRACKS " WHERE genre_key = g.genre_key AND is_book = 0)"
 #define ARTIST_HAS_MUSIC "EXISTS (SELECT 1 FROM tracks WHERE artist_id = ar.id AND is_book = 0)"
+/* A track's cover and its colour (t, its album a): its own when song_covers has it ready, else its album's. */
+#define SONG_COVER(col)                                                                                            \
+	"(SELECT sc." col " FROM song_covers sc WHERE sc.album_id = t.album_id AND sc.length = t.cover_length"        \
+	" AND sc.cover_state = 1 AND t.is_book = 0)"
+#define TRACK_COVER                                                                                                \
+	"coalesce(" SONG_COVER("cover_src") ", CASE WHEN a.cover_state = 1 THEN a.cover_src ELSE '' END),"            \
+	" coalesce(" SONG_COVER("color") ", a.color)"
 #define TRACK_FIELDS                                                                                               \
 	"t.id, t.path, t.title, CASE WHEN t.artist <> '' THEN t.artist WHEN t.album_artist <> '' THEN "        \
 	"t.album_artist ELSE coalesce((SELECT name FROM artists WHERE id = t.artist_id), '" UNKNOWN_ARTIST "') END, a.title, t.disc, t.number, t.duration_ms," \
-	" CASE WHEN a.cover_state = 1 THEN a.cover_src ELSE '' END, a.color, t.codec, t.bits, t.rate, t.kbps, a.year, a.added"
+	" " TRACK_COVER ", t.codec, t.bits, t.rate, t.kbps, a.year, a.added"
 #define TRACK_COLS "SELECT " TRACK_FIELDS " FROM tracks t JOIN albums a ON a.id = t.album_id"
 /* History (user.plays, ATTACHed as user): the music tracks the library has that were played; a track's count is
  * column 16 (after the shared fields). An album's count is the sum of its tracks' counts, its last the max of theirs (h.c, h.l).
@@ -500,7 +518,7 @@ static const char *const ui_sql[Q_COUNT] = {
 	[Q_TRACK_BY_PATH] = TRACK_COLS " WHERE t.path = ?1",
 	[Q_TRACK_BRIEF] = "SELECT t.title, CASE WHEN t.artist <> '' THEN t.artist WHEN t.album_artist <> '' THEN "
 					  "t.album_artist ELSE coalesce((SELECT name FROM artists WHERE id = t.artist_id), '" UNKNOWN_ARTIST "') END,"
-					  " t.duration_ms, CASE WHEN a.cover_state = 1 THEN a.cover_src ELSE '' END, a.color"
+					  " t.duration_ms, " TRACK_COVER
 					  " FROM tracks t LEFT JOIN albums a ON a.id = t.album_id WHERE t.path = ?1",
 	[Q_TRACK_DURATION] = "SELECT duration_ms FROM tracks WHERE path = ?1",
 	[Q_BEGIN] = "BEGIN",
@@ -3382,8 +3400,12 @@ static sqlite3 *open_setup(const char *db_path, char *journal, size_t jcap, char
 		/* Damage the migration finds rebuilds, as check_db's does. */
 		if (setup)
 			state = setup_schema(db, db_path, state, err, errlen);
-		if (state == DB_OK)
+		if (state == DB_OK) {
+			/* Without it (a full card) the songs show their albums' covers: need_song_covers. */
+			if (sqlite3_exec(db, SONG_COVERS_TABLE("main"), NULL, NULL, NULL) != SQLITE_OK)
+				log_db(db, "song covers");
 			return db;
+		}
 		if (state == DB_BAD && attempt == 0) {
 			fprintf(stderr, "library: %s is damaged or of another version; building it again\n", db_path);
 			sqlite3_close(db);
@@ -3398,6 +3420,16 @@ static sqlite3 *open_setup(const char *db_path, char *journal, size_t jcap, char
 		sqlite3_close(db);
 		return NULL;
 	}
+}
+
+/* A connection whose library has no song_covers (it could not be made: the card is full) gets an empty one of its own,
+ * so that the queries that look in it still run. (main's is asked for: the scan's writer may have another library's
+ * attached, one set aside for a rebuild.) */
+static void need_song_covers(sqlite3 *db) {
+	sqlite3_stmt *s = NULL;
+	if (sqlite3_prepare_v2(db, "SELECT 1 FROM main.song_covers", -1, &s, NULL) != SQLITE_OK)
+		sqlite3_exec(db, SONG_COVERS_TABLE("temp"), NULL, NULL, NULL);
+	sqlite3_finalize(s);
 }
 
 library_t *library_open(const char *root, const char *db_path, char *err, size_t errlen) {
@@ -3450,6 +3482,7 @@ library_t *library_open(const char *root, const char *db_path, char *err, size_t
 		goto fail;
 	}
 	set_pragmas(l->db, 200, NULL, 0);
+	need_song_covers(l->db);
 	sqlite3_close(setup);
 	if (!(l->scanner = lib_scanner_create(l))) {
 		set_err(err, errlen, "cannot create the scanner's event queue");
@@ -3474,6 +3507,7 @@ library_t *library_reader(library_t *l) {
 		return NULL;
 	}
 	set_pragmas(r->db, 200, NULL, 0);
+	need_song_covers(r->db);
 	return r;
 }
 
@@ -3576,6 +3610,16 @@ enum {
 	W_NEXT_ALBUM,
 	W_SET_COVER,
 	W_RETRY_REFUSED,
+	W_RETRY_REFUSED_SONGS,
+	W_SONG_IMAGES,
+	W_SONG_IMAGE,
+	W_SET_SONG_COVER,
+	W_DROP_SONG_COVER,
+	W_DROP_STALE_SONG_COVERS,
+	W_DROP_LOST_SONG_COVERS,
+	W_DROP_ALBUM_SONG_COVERS,
+	W_SONG_COVER,
+	W_FOLDER_SHARED,
 	W_SET_COVER_GEN,
 	W_COVER_KEYS,
 	W_ALBUM_COUNT,
@@ -3650,17 +3694,39 @@ static const char *const writer_sql[W_COUNT] = {
 	/* The cover's track: the first non-book track with an embedded cover,
 	 * else the first; an album of books alone uses its book tracks. */
 	[W_NEXT_ALBUM] = "SELECT a.id, a.title, a.cover_src, a.cover_state, t.path, t.mtime, t.size, t.cover_offset,"
-					 " t.cover_length, a.artist FROM albums a LEFT JOIN tracks t ON t.id = (SELECT id FROM tracks WHERE"
+					 " t.cover_length, a.artist, t.is_book FROM albums a LEFT JOIN tracks t ON t.id = (SELECT id FROM tracks WHERE"
 					 " album_id = a.id AND (is_book = 0 OR NOT EXISTS (SELECT 1 FROM tracks WHERE album_id = a.id AND is_book = 0))"
 					 " ORDER BY cover_length = 0, disc, number, path LIMIT 1)"
 					 " WHERE a.id > ?1 ORDER BY a.id LIMIT 1",
 	[W_SET_COVER] = "UPDATE albums SET cover_src = ?2, cover_state = ?3, color = ?4 WHERE id = ?1",
 	[W_RETRY_REFUSED] = "UPDATE albums SET cover_state = 0 WHERE cover_state = 3"
 						" AND coalesce((SELECT value FROM meta WHERE name = 'cover_gen'), 0) < ?1",
+	[W_RETRY_REFUSED_SONGS] = "UPDATE song_covers SET cover_state = 0 WHERE cover_state = 3"
+							  " AND coalesce((SELECT value FROM meta WHERE name = 'cover_gen'), 0) < ?1",
+	/* The images embedded in the album's (?1) music, one row a size, each with the first track that has it. In one read:
+	 * an album of loose files may hold thousands. */
+	[W_SONG_IMAGES] = "SELECT i.id, i.cover_length, coalesce(sc.cover_src, ''), coalesce(sc.cover_state, 0) FROM"
+					  " (SELECT id, cover_length, row_number() OVER (PARTITION BY cover_length ORDER BY disc, number, path) n"
+					  " FROM tracks WHERE album_id = ?1 AND is_book = 0 AND cover_length > 0) i"
+					  " LEFT JOIN song_covers sc ON sc.album_id = ?1 AND sc.length = i.cover_length"
+					  " WHERE i.n = 1 ORDER BY i.cover_length",
+	[W_SONG_IMAGE] = "SELECT path, mtime, size, cover_offset, cover_length FROM tracks WHERE id = ?1",
+	[W_SET_SONG_COVER] = "INSERT OR REPLACE INTO song_covers(album_id, length, cover_src, cover_state, color)"
+						 " VALUES(?1, ?2, ?3, ?4, ?5)",
+	[W_DROP_SONG_COVER] = "DELETE FROM song_covers WHERE album_id = ?1 AND length = ?2",
+	/* (Neither reads a track or an album unless there is a row to test.) */
+	[W_DROP_STALE_SONG_COVERS] = "DELETE FROM song_covers WHERE album_id = ?1 AND length > 0 AND length NOT IN"
+								 " (SELECT cover_length FROM tracks WHERE album_id = ?1 AND is_book = 0)",
+	[W_DROP_LOST_SONG_COVERS] = "DELETE FROM song_covers WHERE album_id NOT IN (SELECT id FROM albums)",
+	[W_DROP_ALBUM_SONG_COVERS] = "DELETE FROM song_covers WHERE album_id = ?1 AND length > 0",
+	[W_SONG_COVER] = "SELECT cover_src, cover_state FROM song_covers WHERE album_id = ?1 AND length = ?2",
+	/* A track stored in the folder (as W_FOLDER_TAGGED's) that is of another album than ?4. */
+	[W_FOLDER_SHARED] = "SELECT 1 FROM tracks WHERE path >= ?2 AND path < ?3 AND folder = ?1 AND album_id <> ?4 LIMIT 1",
 	/* (Written only when it rises: not a WAL frame every pass.) */
 	[W_SET_COVER_GEN] = "INSERT OR REPLACE INTO meta(name, value) SELECT 'cover_gen', ?1"
 						" WHERE coalesce((SELECT value FROM meta WHERE name = 'cover_gen'), 0) < ?1",
-	[W_COVER_KEYS] = "SELECT DISTINCT cover_src FROM albums WHERE cover_state = 1 ORDER BY cover_src",
+	[W_COVER_KEYS] = "SELECT cover_src FROM albums WHERE cover_state = 1"
+					 " UNION SELECT cover_src FROM song_covers WHERE cover_state = 1 ORDER BY cover_src",
 	[W_ALBUM_COUNT] = "SELECT count(*) FROM albums",
 	/* The files stored directly in a folder (?1; the paths between ?2 and ?3
 	 * are those under it) that carry an artist, album or album artist tag:
@@ -3677,7 +3743,7 @@ static const char *const writer_sql[W_COUNT] = {
 				   " ON CONFLICT(path) DO UPDATE SET name = excluded.name, name_key = excluded.name_key,"
 				   " mtime = excluded.mtime, size = excluded.size, seen = excluded.seen",
 	[W_PLAYLIST_NEXT] = "SELECT id, path, covers FROM playlists WHERE id > ?1 ORDER BY id LIMIT 1",
-	[W_PLAYLIST_TRACK] = "SELECT a.title, CASE WHEN a.cover_state = 1 THEN a.cover_src ELSE '' END, a.color"
+	[W_PLAYLIST_TRACK] = "SELECT a.title, " TRACK_COVER
 						 " FROM tracks t JOIN albums a ON a.id = t.album_id WHERE t.path = ?1",
 	[W_PLAYLIST_COVERS] = "UPDATE playlists SET covers = ?2 WHERE id = ?1",
 	[W_PLAYLISTS_SEEN_ALL] = "UPDATE playlists SET seen = ?1",
@@ -3837,6 +3903,7 @@ static library_writer_t *writer_open(library_t *l, int busy_ms, bool old) {
 		library_writer_close(w);
 		return NULL;
 	}
+	need_song_covers(w->db);
 	for (int i = 0; i < W_COUNT; i++) {
 		if (sqlite3_prepare_v3(w->db, writer_sql[i], -1, SQLITE_PREPARE_PERSISTENT, &w->s[i], NULL) != SQLITE_OK) {
 			log_db(w->db, "writer prepare");
@@ -5478,7 +5545,7 @@ bool library_paths_moved(library_t *l, const char *old_rel, const char *new_rel,
 /* --- the covers a playlist's row shows --------------------------------------- */
 
 /* The playlist at rel's first distinct albums among its first PLAYLIST_COVER_SCAN entries (as the Playlist page picks
- * them: one album has the same cover, else, one having none, the same title; entries the library does not have are
+ * them: one cover is shown once, and an album without one once, by its title; entries the library does not have are
  * passed over), in the covers column's form. Only the file's start is read. False when it cannot be read. */
 static bool playlist_covers_text(library_writer_t *w, const char *rel, char *out, size_t cap) {
 	char file[1100];
@@ -5775,6 +5842,7 @@ int library_writer_next_album(library_writer_t *w, int64_t after_id, lib_cover_a
 		col_text(s, 2, out->cover_src, sizeof out->cover_src);
 		out->cover_state = sqlite3_column_int(s, 3);
 		col_text(s, 9, out->artist, sizeof out->artist);
+		out->book = sqlite3_column_int(s, 10) != 0;
 		/* The path byte for byte (a file name need not be valid UTF-8). */
 		const char *path = (const char *)sqlite3_column_text(s, 4);
 		size_t n = path ? (size_t)sqlite3_column_bytes(s, 4) : 0;
@@ -5820,10 +5888,168 @@ bool library_writer_set_cover(library_writer_t *w, int64_t album_id, const char 
 	return run(w, s);
 }
 
+bool library_writer_song_images(library_writer_t *w, int64_t album_id, lib_song_image_t **images, size_t *n) {
+	if (!w || !images || !n)
+		return false;
+	*images = NULL;
+	*n = 0;
+	lib_song_image_t *v = NULL;
+	size_t count = 0, cap = 0;
+	bool ok = true;
+	sqlite3_stmt *s = w->s[W_SONG_IMAGES];
+	sqlite3_bind_int64(s, 1, album_id);
+	int rc;
+	while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
+		if (count == cap) {
+			size_t ncap = cap ? cap * 2 : 4;
+			lib_song_image_t *nv = realloc(v, ncap * sizeof *nv);
+			if (!nv) {
+				ok = false;
+				break;
+			}
+			v = nv;
+			cap = ncap;
+		}
+		lib_song_image_t *o = &v[count++];
+		o->track_id = sqlite3_column_int64(s, 0);
+		o->length = (uint32_t)sqlite3_column_int64(s, 1);
+		col_text(s, 2, o->cover_src, sizeof o->cover_src);
+		o->cover_state = sqlite3_column_int(s, 3);
+	}
+	done(s);
+	if (ok && rc != SQLITE_DONE) {
+		log_db(w->db, "song images");
+		ok = false;
+	}
+	if (!ok) {
+		free(v);
+		return false;
+	}
+	*images = v;
+	*n = count;
+	return true;
+}
+
+bool library_writer_song_image(library_writer_t *w, int64_t album_id, const lib_song_image_t *image,
+							   lib_cover_album_t *out) {
+	if (!w || !image || !out)
+		return false;
+	memset(out, 0, sizeof *out);
+	out->id = album_id;
+	memcpy(out->cover_src, image->cover_src, sizeof out->cover_src);
+	out->cover_state = image->cover_state;
+	sqlite3_stmt *s = w->s[W_SONG_IMAGE];
+	sqlite3_bind_int64(s, 1, image->track_id);
+	int rc = sqlite3_step(s);
+	if (rc == SQLITE_ROW) {
+		const char *path = (const char *)sqlite3_column_text(s, 0); /* byte for byte, as an album's */
+		size_t n = path ? (size_t)sqlite3_column_bytes(s, 0) : 0;
+		if (path && n < sizeof out->track) {
+			memcpy(out->track, path, n + 1);
+			out->has_track = true;
+		}
+		out->mtime = sqlite3_column_int64(s, 1);
+		out->size = sqlite3_column_int64(s, 2);
+		out->cover_offset = (uint64_t)sqlite3_column_int64(s, 3);
+		out->cover_length = (uint32_t)sqlite3_column_int64(s, 4);
+	}
+	done(s);
+	if (rc == SQLITE_ROW)
+		return true;
+	log_db(w->db, "song image");
+	return false;
+}
+
+bool library_writer_set_song_cover(library_writer_t *w, int64_t album_id, uint32_t length, const char *src, int state,
+								   uint32_t color) {
+	if (!w || !src)
+		return false;
+	sqlite3_stmt *s = w->s[W_SET_SONG_COVER];
+	sqlite3_bind_int64(s, 1, album_id);
+	sqlite3_bind_int64(s, 2, length);
+	bind_text(s, 3, src);
+	sqlite3_bind_int(s, 4, state);
+	sqlite3_bind_int64(s, 5, color);
+	return run(w, s);
+}
+
+bool library_writer_drop_song_cover(library_writer_t *w, int64_t album_id, uint32_t length) {
+	if (!w)
+		return false;
+	sqlite3_stmt *s = w->s[W_DROP_SONG_COVER];
+	sqlite3_bind_int64(s, 1, album_id);
+	sqlite3_bind_int64(s, 2, length);
+	return run(w, s);
+}
+
+bool library_writer_drop_album_song_covers(library_writer_t *w, int64_t album_id) {
+	if (!w)
+		return false;
+	sqlite3_stmt *s = w->s[W_DROP_ALBUM_SONG_COVERS];
+	sqlite3_bind_int64(s, 1, album_id);
+	return run(w, s);
+}
+
+int library_writer_song_cover(library_writer_t *w, int64_t album_id, uint32_t length, char src[17], int *state) {
+	if (!w)
+		return -1;
+	sqlite3_stmt *s = w->s[W_SONG_COVER];
+	sqlite3_bind_int64(s, 1, album_id);
+	sqlite3_bind_int64(s, 2, length);
+	int rc = sqlite3_step(s);
+	if (rc == SQLITE_ROW) {
+		col_text(s, 0, src, 17);
+		*state = sqlite3_column_int(s, 1);
+	}
+	done(s);
+	if (rc == SQLITE_ROW || rc == SQLITE_DONE)
+		return rc == SQLITE_ROW;
+	log_db(w->db, "song cover");
+	return -1;
+}
+
+int library_writer_folder_shared(library_writer_t *w, const char *track, int64_t album_id) {
+	if (!w || !track)
+		return -1;
+	const char *slash = strrchr(track, '/');
+	size_t n = slash ? (size_t)(slash - track) : 0, cap = n + 2;
+	char *b = malloc(n + 1 + 2 * cap);
+	if (!b)
+		return -1;
+	memcpy(b, track, n);
+	b[n] = '\0';
+	sqlite3_stmt *s = w->s[W_FOLDER_SHARED];
+	bind_folder(s, b, b + n + 1, b + n + 1 + cap, cap);
+	sqlite3_bind_int64(s, 4, album_id);
+	int rc = sqlite3_step(s);
+	done(s);
+	free(b);
+	if (rc == SQLITE_ROW || rc == SQLITE_DONE)
+		return rc == SQLITE_ROW;
+	log_db(w->db, "folder shared");
+	return -1;
+}
+
+bool library_writer_drop_stale_song_covers(library_writer_t *w, int64_t album_id) {
+	if (!w)
+		return false;
+	sqlite3_stmt *s = w->s[W_DROP_STALE_SONG_COVERS];
+	sqlite3_bind_int64(s, 1, album_id);
+	return run(w, s);
+}
+
+bool library_writer_drop_lost_song_covers(library_writer_t *w) {
+	return w && run(w, w->s[W_DROP_LOST_SONG_COVERS]);
+}
+
 bool library_writer_retry_refused_covers(library_writer_t *w, int64_t gen) {
 	if (!w)
 		return false;
 	sqlite3_stmt *s = w->s[W_RETRY_REFUSED];
+	sqlite3_bind_int64(s, 1, gen);
+	if (!run(w, s))
+		return false;
+	s = w->s[W_RETRY_REFUSED_SONGS];
 	sqlite3_bind_int64(s, 1, gen);
 	if (!run(w, s))
 		return false;

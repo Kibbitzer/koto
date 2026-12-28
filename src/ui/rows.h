@@ -48,6 +48,7 @@ lv_obj_t *rows_make_numbered(void *ud, lv_obj_t *parent);
 /* A grid row of ROWS_GRID_H: two clickable cells (children 0 and 1), each a
  * 220 px cover (scaled to fit the available width), title and artist. */
 #define ROWS_GRID_H 300
+#define ROWS_BOOK_GRID_H 312 /* a book grid's row: a bar under the cover too */
 #define ROWS_GRID_GAP 8 /* between its two covers */
 lv_obj_t *rows_make_album_pair(void *ud, lv_obj_t *parent);
 /* The right cell's title and artist end clear px short of the cell (0: at its edge), so text stays out from under
@@ -186,7 +187,7 @@ void rows_delete_waiting_ended(void);
  * library_track_paths and freed after the call. */
 void rows_play(const lib_track_query_t *q, size_t start, int shuffle, const char *label);
 
-/* An audiobook grid row of ROWS_GRID_H: two clickable cells (children 0 and 1), laid out as an
+/* An audiobook grid row of ROWS_BOOK_GRID_H: two clickable cells (children 0 and 1), laid out as an
  * album pair's (a 220 px cover, the title, the author) with a 5 px progress bar under the cover. */
 lv_obj_t *rows_make_book_pair(void *ud, lv_obj_t *parent);
 /* Fills cell 0 or 1; a NULL book hides the cell. saved NULL: not started. Allocates nothing. */

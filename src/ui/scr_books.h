@@ -12,7 +12,7 @@ void books_create(void);
 
 /* The book rows of the Audiobooks and Finished pages, as a vlist's make_row and bind_row with a rowcache of
  * lib_book_t as its ud; a tap plays the book and a hold opens its sheet (bookhold_open). The list's rows are
- * KIT_ROW_BOOK_H, the grid's ROWS_GRID_H with two books each. */
+ * KIT_ROW_BOOK_H, the grid's ROWS_BOOK_GRID_H with two books each. */
 lv_obj_t *books_make_row(void *cache, lv_obj_t *parent);
 void books_bind_row(void *cache, lv_obj_t *row, size_t index);
 lv_obj_t *books_make_pair(void *cache, lv_obj_t *parent);

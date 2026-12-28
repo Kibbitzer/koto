@@ -28,6 +28,7 @@
 - Sort and filter the Books tab in Audiobooks: by title, author, recently played or recently added,
   and by unfinished, in progress, not started or finished.
 - Books you haven't started no longer have an empty progress bar in the list.
+- In the grid of books, a title and author sit by their own cover, with more room before the next.
 - Choose how far the back and forward buttons in audiobooks and podcasts skip: 15, 30, 45 or 60
   seconds, under **Settings > Controls > Skip back** and **Skip forward**. Turn on **Next skips
   forward** below them and the Next button on the side, or on headphones, skips that far too,

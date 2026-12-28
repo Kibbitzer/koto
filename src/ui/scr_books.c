@@ -30,7 +30,8 @@
 #define FINISHED_H KIT_ROW_TEXT_H /* the "Finished" row after the books */
 #define SEG_H SEGTABS_H /* the Books / Authors / Series tabs */
 #define SEG_GAP 16 /* above the tabs */
-#define SEG_BELOW 8 /* between the tabs and the first row */
+#define SEG_BELOW 8 /* between the tabs and the first row, which has room of its own over its texts */
+#define SEG_BELOW_GRID SEG_GAP /* and the first covers, which have none */
 #define STATE_SEP '\x1f' /* an author's or a series' page state: the key, this, the name */
 #define NOTHING_H 156 /* the note and its button when no book is what the filter shows */
 #define NOTHING_BTN_Y 68
@@ -471,10 +472,10 @@ static void make_view(view_t *v, int kind, int32_t card, bool empty, bool author
 	bool tabs = !empty && (authors || series);
 	int32_t below = card ? CONTCARD_Y + card : KIT_LARGE_TITLE_H, header_h;
 	v->tabs_y = tabs ? below + SEG_GAP : 0;
-	if (tabs) header_h = v->tabs_y + SEG_H + SEG_BELOW;
+	if (tabs) header_h = v->tabs_y + SEG_H + (kind == VIEW_GRID ? SEG_BELOW_GRID : SEG_BELOW);
 	else header_h = below + (card ? BAND_H : 0) + (empty ? EMPTYPAGE_TITLE_H : 0);
 	vlist_t *list;
-	if (kind == VIEW_GRID) list = vlist_create(v->body, ROWS_GRID_H, header_h, books_make_pair, books_bind_pair, s.cache);
+	if (kind == VIEW_GRID) list = vlist_create(v->body, ROWS_BOOK_GRID_H, header_h, books_make_pair, books_bind_pair, s.cache);
 	else if (kind == VIEW_LIST) list = vlist_create(v->body, KIT_ROW_BOOK_H, header_h, books_make_row, books_bind_row, s.cache);
 	else if (kind == VIEW_AUTHORS) list = vlist_create(v->body, KIT_ROW_H, header_h, make_author_row, bind_author_row, NULL);
 	else list = vlist_create(v->body, KIT_ROW_BOOK_H, header_h, make_series_row, bind_series_row, NULL);
@@ -517,14 +518,14 @@ static void set_count(void) {
 	vlist_set_count(v->list, rows);
 	if (finished) {
 		books_nav_row_set(v->finished, finished, true);
-		lv_obj_set_y(v->finished, v->header_h + (int32_t)rows * (s.grid_shown ? ROWS_GRID_H : KIT_ROW_BOOK_H));
+		lv_obj_set_y(v->finished, v->header_h + (int32_t)rows * (s.grid_shown ? ROWS_BOOK_GRID_H : KIT_ROW_BOOK_H));
 	} else {
 		lv_obj_add_flag(v->finished, LV_OBJ_FLAG_HIDDEN);
 	}
 }
 
 /* Only the view in use is visible, and the top bar's hairline follows its scroll. The grid's list (its
- * pool of 300 px rows is the larger) is made the first time the grid is shown: a user who stays in the
+ * pool of 312 px rows is the larger) is made the first time the grid is shown: a user who stays in the
  * list never pays for it. */
 static void show_view(void) {
 	view_t *v = active();

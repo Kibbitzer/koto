@@ -1613,21 +1613,22 @@ void rows_folder_sheet(const char *title, bool any, size_t (*gather)(const char 
 
 /* ---- book grid -------------------------------------------------------------- */
 
-#define BOOK_CELL_BAR_Y 228    /* the progress bar, 8 px under the 220 px cover */
-#define BOOK_CELL_TITLE_Y 242
-#define BOOK_CELL_AUTHOR_Y 268 /* the author ends at 294, inside the 300 px row */
+/* The texts close to their own cover, 220 px, and well off the next row's. */
+#define BOOK_CELL_BAR_Y 226
+#define BOOK_CELL_TITLE_Y 235
+#define BOOK_CELL_AUTHOR_Y 261 /* ends at 287 */
 enum { BC_ART, BC_TITLE, BC_AUTHOR, BC_BAR }; /* a book cell's children */
 
 lv_obj_t *rows_make_book_pair(void *ud, lv_obj_t *parent) {
 	(void)ud;
 	lv_obj_t *r = lv_obj_create(parent);
 	lv_obj_remove_style_all(r);
-	lv_obj_set_size(r, W, ROWS_GRID_H);
+	lv_obj_set_size(r, W, ROWS_BOOK_GRID_H);
 	lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 	for (int c = 0; c < 2; c++) {
 		lv_obj_t *cell = row_base(r);
 		lv_obj_set_pos(cell, c ? 244 : 16, 0);
-		lv_obj_set_size(cell, CELL_W, ROWS_GRID_H);
+		lv_obj_set_size(cell, CELL_W, ROWS_BOOK_GRID_H);
 		lv_obj_set_scroll_dir(cell, LV_DIR_NONE);
 		lv_obj_t *art = rows_art_create(cell, CELL_ART);
 		lv_obj_set_pos(art, 0, 0);

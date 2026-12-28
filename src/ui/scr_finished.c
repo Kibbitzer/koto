@@ -54,7 +54,7 @@ static void on_grid_label(void *ud, size_t row, char *buf, size_t cap) {
 
 static void make_list(view_t *v, bool grid) {
 	int32_t header_h = KIT_LARGE_TITLE_H + LINE_BAND_H;
-	v->list = grid ? vlist_create(v->body, ROWS_GRID_H, header_h, books_make_pair, books_bind_pair, s.cache)
+	v->list = grid ? vlist_create(v->body, ROWS_BOOK_GRID_H, header_h, books_make_pair, books_bind_pair, s.cache)
 				   : vlist_create(v->body, KIT_ROW_BOOK_H, header_h, books_make_row, books_bind_row, s.cache);
 	if (grid) vlist_set_fastscroll_overlay(v->list, true, azstrip_autohide()); /* on the covers, as Albums' strip */
 	vlist_set_fastscroll(v->list, grid ? on_grid_label : NULL, NULL);

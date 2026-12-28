@@ -68,7 +68,7 @@ typedef struct {
 	bool signin;  /* sp_signin(true) was called for the card showing */
 	bool to_wifi; /* a tap on the card opens Wi-Fi settings */
 	bool retry;   /* a tap on the card asks the helper again (signed out: for a new code) */
-	bool liked_asked; /* the Liked Songs list was asked for (its count): once per show, so a failure is no loop */
+	bool liked_asked; /* the Liked Songs list was asked for: once per show, so a failure is no loop */
 	char line[N_ROWS][96]; /* what each row shows, so a refresh that changes nothing sets nothing */
 	lv_obj_t *header, *refresh_button, *refresh_status;
 	bool refreshing; /* Liked Songs (its count) asked for again */
@@ -350,7 +350,7 @@ static void refresh(page_t *p) {
 		show_rows(p, true);
 		char count[96] = "";
 		if (p->st.liked >= 0) fmt_songs(count, sizeof count, (size_t)p->st.liked);
-		else if (a && a->sp_list && !p->liked_asked) { /* the count comes with the list */
+		if (!p->st.liked_in && a && a->sp_list && !p->liked_asked) { /* ready for its row's tap */
 			p->liked_asked = true;
 			const ui_sp_item_t *items;
 			size_t n;

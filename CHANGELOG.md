@@ -69,6 +69,10 @@
 - Sliding the Night mode warmth no longer crashes koto.
 - A song you just liked on your phone or computer shows its heart, and can be unliked, as soon as it
   appears in Spotify's Liked Songs or TIDAL's Tracks.
+- Changes you make on another device to your playlists, liked songs, albums and artists show up the next
+  time you open them, once koto's copy is 2 minutes old, not 10. The number of Liked Songs on the Spotify page keeps up too.
+- A song you like, unlike or take out of a playlist while koto is updating that list stays the way you left it.
+- Refresh on the Spotify and TIDAL pages tries again by itself before it says "Couldn't refresh".
 - The round pictures under **Fans also like** on an artist's page no longer have a faint box
   around them when the background covers the whole page.
 - Playing a track with a very long title over Bluetooth could crash koto.

@@ -1,4 +1,4 @@
-//! `--fake` account: the script lines for the account side (signed-out, phone-signin, reject, reject-free, list-fail, list-ok,
+//! `--fake` account: the script lines for the account side (signed-out, phone-signin, reject, reject-free, list-fail, list-slow, list-ok, like-gone,
 //! offline, online, not-premium, premium). `list-fail like` makes LIKE fail too, `list-fail edit` PL_EDIT and PL_CREATE. The liked
 //! songs start as fake::LIKED and follow the LIKEs; a playlist's songs start as fake.rs's and follow the PL_EDITs. `script` is called by app.rs for a FAKE frame; the canned data itself is in fake.rs and
 //! library.rs. `check` is the fake's `Sessions::session()`: what a LIST, COVER or OPEN finds the account in.
@@ -17,6 +17,8 @@ use crate::spot::{fake, proto::ErrCode, session::Account, Ctx};
 pub struct State {
     /// LIST keys that answer ERR server until `list-ok`.
     fail: Mutex<HashSet<String>>,
+    /// LIST keys whose answer, read at once, takes 4 s to come (`list-slow`) until `list-ok`.
+    slow: Mutex<HashSet<String>>,
     /// `offline` until `online`: Spotify cannot be reached, so a request finds the account Offline.
     net_down: AtomicBool,
     /// `not-premium` until `premium`: the account, and any the "phone" signs in, has no Premium.
@@ -60,6 +62,10 @@ fn signed_in(ctx: &Ctx) -> Account {
 impl State {
     pub fn failing(&self, key: &str) -> bool {
         self.fail.lock().unwrap().contains(key)
+    }
+
+    pub fn slow(&self, key: &str) -> bool {
+        self.slow.lock().unwrap().contains(key)
     }
 
     pub fn followed(&self) -> Vec<String> {
@@ -170,10 +176,18 @@ pub fn script(ctx: &Arc<Ctx>, line: &str) -> bool {
         (Some("like-all"), None) => {
             *ctx.fake_account.liked.lock().unwrap() = Some(fake::TRACKS.iter().map(|t| t.id.to_string()).collect());
         }
+        // One more liked song, which Spotify has no metadata for: among the ids, not in Liked Songs.
+        (Some("like-gone"), None) => ctx.fake_account.set_liked("0000000000000000000t99", true),
         (Some("list-fail"), Some(key)) => {
             ctx.fake_account.fail.lock().unwrap().insert(key.to_string());
         }
-        (Some("list-ok"), None) => ctx.fake_account.fail.lock().unwrap().clear(),
+        (Some("list-slow"), Some(key)) => {
+            ctx.fake_account.slow.lock().unwrap().insert(key.to_string());
+        }
+        (Some("list-ok"), None) => {
+            ctx.fake_account.fail.lock().unwrap().clear();
+            ctx.fake_account.slow.lock().unwrap().clear();
+        }
         (Some("offline"), None) => {
             ctx.fake_account.net_down.store(true, Ordering::Relaxed);
             ctx.sessions.force(Account::Offline);

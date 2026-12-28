@@ -18,10 +18,18 @@ static void test_sp_idle_stop_due(void) {
 }
 
 static void test_sp_list_stale(void) {
-	CHECK(!sp_list_stale(5000, 5000 + 10 * MIN - 1000)); /* 9:59 */
-	CHECK(sp_list_stale(5000, 5000 + 10 * MIN));		  /* 10:00 */
-	CHECK(sp_list_stale(5000, 5000 + 30 * MIN));
-	CHECK(sp_list_stale(0, 2 * MIN)); /* made old (a refresh, a like) in the R1's first 10 minutes */
+	static const char *const own[] = {"liked", "playlists", "playlist:0000000000000000000p01", "albums", "artists", "recent"};
+	for (size_t i = 0; i < sizeof own / sizeof *own; i++) {
+		CHECK(!sp_list_stale(own[i], 5000, 5000 + 2 * MIN - 1000)); /* 1:59 */
+		CHECK(sp_list_stale(own[i], 5000, 5000 + 2 * MIN));			/* 2:00 */
+	}
+	static const char *const rest[] = {"likes", "mixes", "mix:x", "radio:x", "album:x", "artist:x"};
+	for (size_t i = 0; i < sizeof rest / sizeof *rest; i++) {
+		CHECK(!sp_list_stale(rest[i], 5000, 5000 + 10 * MIN - 1000)); /* 9:59 */
+		CHECK(sp_list_stale(rest[i], 5000, 5000 + 10 * MIN));		  /* 10:00 */
+	}
+	CHECK(sp_list_stale("liked", 0, MIN)); /* made old (a refresh, a like) in the R1's first minutes */
+	CHECK(sp_list_stale("mixes", 0, MIN));
 }
 
 static void test_sp_list_retry_ms(void) {

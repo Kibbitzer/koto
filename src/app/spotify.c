@@ -73,9 +73,10 @@ typedef struct {
 	uint64_t due_ms;     /* asked again then by itself; net_wait: failed then. 0 none */
 	bool net_wait;       /* loading, not asked for yet: Wi-Fi has yet to connect */
 	bool clock_wait;     /* failed "clock" with the clock still to be set: loading, asked again once it is */
-	bool refreshing;     /* asked again by the page's refresh while its items show: a failure keeps them */
+	bool refreshing;     /* asked again by the page's refresh while its items show: a failure keeps them, and toasts */
 	uint64_t used;       /* for evicting */
 	uint64_t asked_seq;  /* svc_t.seq as its last LIST was sent */
+	uint64_t wrote_seq;  /* and as a change to it was last answered: a LIST sent before may lack it */
 } list_t;
 
 /* A song added to a playlist here (Add to playlist, New playlist): its next add says "again" till the playlist is
@@ -150,10 +151,14 @@ typedef struct {
 	size_t nlikes;
 	bool likes_in, likes_asked;
 	uint64_t likes_ms, likes_retry_ms;
+	uint64_t likes_seq, like_seq; /* seq as the ids were asked for, and as a LIKE was last done */
+	long likes_gap;    /* how many more ids there are than songs in Liked Songs, as the two last agreed: it leaves out those
+	                    * with no metadata, and the end of a very long list */
+	bool likes_settle; /* the ids out were asked for as the two differed: likes_gap is what comes */
 	save_t saves[MAX_PENDING];
 	added_t added[ADDED_MAX]; /* gone with the account */
 	size_t added_next;
-	uint64_t seq; /* orders an add's answer and a list's ask */
+	uint64_t seq; /* orders an add's or a LIKE's answer and a list's ask */
 	sp_meta_t *meta; /* the queue's tracks (and the last list played) */
 	size_t nmeta;
 	char *saved_queue; /* the queue file as last written, to skip a write that would change nothing */
@@ -359,6 +364,8 @@ static void likes_free(svc_t *sp) {
 	sp->nlikes = 0;
 	sp->likes_in = sp->likes_asked = false;
 	sp->likes_ms = sp->likes_retry_ms = 0;
+	sp->likes_gap = 0;
+	sp->likes_settle = false;
 	memset(sp->added, 0, sizeof sp->added); /* the account's too */
 }
 
@@ -487,6 +494,8 @@ static const char *field_text(const char *const *s, const size_t *len, size_t nf
 
 /* l did not come. One whose items show keeps them, and is asked for again when it is old next. */
 static void list_fail(list_t *l, ui_sp_fail_t why) {
+	if (l->refreshing) ui_toast(tr("Couldn't refresh"));
+	l->refreshing = false;
 	l->tries = 0;
 	l->due_ms = 0;
 	l->net_wait = false;
@@ -670,11 +679,13 @@ static void send_quality(svc_t *sp) {
 }
 
 /* Spotify's liked songs' ids are asked for (with the account signed in and the helper running) when there are none
- * yet (not again within LIKES_RETRY_MS of a failure), or they are 10 minutes old. TIDAL keeps none. */
+ * yet, or they are old (10 minutes; 2 as a page of the service shows, spotify_ui_page), and not again within
+ * LIKES_RETRY_MS of a failure or before a rate limit is over. */
 static void likes_ask(svc_t *sp) {
 	if (sp->likes_asked || sp->app_fd < 0 || sp->account != UI_SP_SIGNED_IN) return;
 	uint64_t now = now_ms();
-	if (sp->likes_in ? !sp_list_stale(sp->likes_ms, now) : now < sp->likes_retry_ms) return;
+	if (now < sp->likes_retry_ms || (sp->likes_in && !sp_list_stale("likes", sp->likes_ms, now))) return;
+	sp->likes_seq = ++sp->seq;
 	sp->likes_asked = request1(sp, SP_LIST, "likes", PK_LIKES, "likes");
 }
 
@@ -682,11 +693,38 @@ static void likes_ask(svc_t *sp) {
  * ids are asked for again now, or a song listed there would show no heart, and could not be unliked, for 10 minutes. */
 static void likes_check(svc_t *sp, const list_t *l) {
 	if (!sp->likes_in || l->state != UI_SP_READY) return;
-	bool same = l->n == sp->nlikes;
+	bool same = (long)sp->nlikes - (long)l->n == sp->likes_gap;
 	for (size_t i = 0; same && i < l->n; i++) same = likes_has(sp, l->items[i].id);
 	if (same) return;
+	sp->likes_settle = true;
 	sp->likes_ms = 0;
 	likes_ask(sp);
+}
+
+/* The ids came in: Liked Songs, held, is old when they differ from it by more than it leaves out. */
+static void likes_came(svc_t *sp) {
+	list_t *l = list_find(sp, "liked");
+	if (!l || l->state != UI_SP_READY) return;
+	long gap = (long)sp->nlikes - (long)l->n;
+	if (sp->likes_settle) sp->likes_gap = gap;
+	else if (gap != sp->likes_gap) l->fetched_ms = 0;
+	sp->likes_settle = false;
+}
+
+/* A change to the list was answered: it is old (asked for again when next shown, now if it shows), and so is what a
+ * LIST sent before brings. */
+static void list_wrote(svc_t *sp, list_t *l) {
+	if (!l) return;
+	l->fetched_ms = 0;
+	l->wrote_seq = ++sp->seq;
+}
+
+/* A song is being added to the playlist or taken out of it: the answer makes the list old. */
+static bool list_writing(const svc_t *sp, const list_t *l) {
+	if (strncmp(l->key, "playlist:", 9)) return false;
+	for (size_t i = 0; i < MAX_PENDING; i++)
+		if (sp->pend[i].kind == PK_EDIT && !strcmp(sp->pend[i].key + 1, l->key + 9)) return true;
+	return false;
 }
 
 static void prepare_next(svc_t *sp) {
@@ -882,8 +920,8 @@ static void list_failed(svc_t *sp, list_t *l, const char *code) {
 		list_due(l, wait);
 		return;
 	}
-	/* Refused, or gone (a playlist deleted): the items held go too. */
-	if (!offline && strcmp(code, "server") != 0 && strcmp(code, "rate_limited") != 0) l->state = UI_SP_FAILED;
+	/* Refused, or gone (a playlist deleted): the items held go too (not at the button's refresh, which says so). */
+	if (!l->refreshing && !offline && strcmp(code, "server") != 0 && strcmp(code, "rate_limited") != 0) l->state = UI_SP_FAILED;
 	list_fail(l, offline ? UI_SP_FAIL_NETWORK : UI_SP_FAIL_OTHER);
 }
 
@@ -1003,24 +1041,28 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 		list_t *l = list_find(sp, r.key);
 		if (!l) return;
 		l->asked = false;
-		bool refreshing = l->refreshing;
-		l->refreshing = false;
-		if (ok) {
+		bool overtaken = l->wrote_seq > l->asked_seq;
+		if (ok && l->state == UI_SP_READY && (overtaken || list_writing(sp, l))) {
+			/* The items held have the change, which these may lack. */
+			LOG("%s: overtaken by a change\n", l->key);
+			l->fetched_ms = overtaken ? 0 : now_ms();
+			l->tries = 0;
+			l->refreshing = false;
+		} else if (ok) {
+			l->refreshing = false;
 			list_fill(sp, l, f->payload, f->len);
 			if ((!strcmp(l->key, "albums") || !strcmp(l->key, "artists")) && l->state == UI_SP_READY) saved_read(sp, l);
 			if (!strncmp(l->key, "playlist:", 9)) added_read(sp, l->key + 9, l->asked_seq);
-			if (!strcmp(l->key, "liked")) likes_check(sp, l);
+			if (overtaken) l->fetched_ms = 0;
+			else if (!strcmp(l->key, "liked")) likes_check(sp, l);
 			l->used = ++sp->list_use;
 			lists_trim(sp, l);
 			LOG("%s: %zu items\n", l->key, l->n);
 		} else if (clock_wait(sp, &r, code)) {
+			l->refreshing = false;
 			l->clock_wait = true; /* still loading */
 			LOG("%s: again once the clock is set\n", l->key);
 			if (!sp->clock_hold) list_clock_retry(sp, l); /* set meanwhile: now */
-		} else if (refreshing && l->state == UI_SP_READY) {
-			l->fetched_ms = now_ms(); /* the old list stays; asked again in 10 min or on the next refresh */
-			ui_toast(tr("Couldn't refresh"));
-			LOG("%s: refresh failed: %s (%s)\n", l->key, code, msg);
 		} else {
 			if (strcmp(code, "rate_limited") == 0) l->retry_ms = now_ms() + (uint64_t)strtoul(msg, NULL, 10) * 1000u;
 			LOG("%s failed: %s (%s)\n", l->key, code, msg);
@@ -1042,20 +1084,27 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 		}
 	} else if (r.kind == PK_LIKES) {
 		sp->likes_asked = false;
-		if (ok) {
+		if (ok && sp->likes_in && sp->like_seq > sp->likes_seq) {
+			/* May be from before a LIKE done meanwhile: the ids held have it, so they stay and are asked for again. */
+			LOG("likes: overtaken by a like\n");
+			sp->likes_ms = 0;
+			likes_ask(sp);
+		} else if (ok) {
 			likes_fill(sp, f->payload, f->len);
+			likes_came(sp);
 			LOG("likes: %zu\n", sp->nlikes);
 			notify();
 		} else {
-			sp->likes_retry_ms = now_ms() + LIKES_RETRY_MS;
+			uint64_t wait = strcmp(code, "rate_limited") == 0 ? (uint64_t)strtoul(msg, NULL, 10) * 1000u : 0;
+			sp->likes_retry_ms = now_ms() + (wait > LIKES_RETRY_MS ? wait : LIKES_RETRY_MS);
 			if (sp->likes_in) sp->likes_ms = now_ms(); /* the old ones stay, for another 10 minutes */
 			LOG("likes failed: %s\n", code);
 		}
 	} else if (r.kind == PK_LIKE) {
 		bool on = r.key[0] == '1';
 		if (ok) {
-			list_t *l = list_find(sp, "liked");
-			if (l) l->fetched_ms = 0; /* old: asked again when next shown (now, if it shows) */
+			sp->like_seq = ++sp->seq;
+			list_wrote(sp, list_find(sp, "liked"));
 			LOG("%s\n", on ? "liked" : "unliked");
 		} else {
 			likes_set(sp, r.key + 1, !on);
@@ -1070,8 +1119,7 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 		if (!a) return;
 		bool again = ok && a->wanted != on;
 		a->answered = ++sp->seq;
-		list_t *l = list_find(sp, a->artist ? "artists" : "albums");
-		if (l) l->fetched_ms = 0;
+		list_wrote(sp, list_find(sp, a->artist ? "artists" : "albums"));
 		if (again) {
 			spotify_ui_save(r.key + 1, !on);
 		} else if (ok) {
@@ -1093,16 +1141,14 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 		const char *pl = r.key + 1;
 		char key[KEY_MAX];
 		snprintf(key, sizeof key, "playlist:%.36s", pl);
-		list_t *l = list_find(sp, key);
-		if (l) l->fetched_ms = 0; /* old: asked again when next shown (now, if it shows); a failed removal comes back */
+		list_wrote(sp, list_find(sp, key)); /* a failed removal comes back */
 		added_t *a = NULL;
 		for (size_t i = 0; i < ADDED_MAX && add; i++)
 			if (sp->added[i].pl[0] && sp->added[i].req == f->id && !sp->added[i].ok_seq) a = &sp->added[i];
 		if (a && (ok || a->again)) a->ok_seq = ++sp->seq; /* in (a failed repeat: once, as before) */
 		else if (a) a->pl[0] = '\0'; /* not in */
 		if (ok) {
-			list_t *all = list_find(sp, "playlists");
-			if (all) all->fetched_ms = 0; /* its count */
+			list_wrote(sp, list_find(sp, "playlists")); /* its count */
 			LOG("%s %s\n", add ? "added to" : "removed from", pl);
 		} else {
 			if (sp->d->id == SVC_TIDAL && !strcmp(msg, "write_scope")) ui_toast(tr("Sign in to TIDAL again to make changes"));
@@ -1111,8 +1157,7 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 		}
 		notify();
 	} else if (r.kind == PK_CREATE) {
-		list_t *all = list_find(sp, "playlists");
-		if (all) all->fetched_ms = 0; /* the new one (or one made without its song): asked again when next shown */
+		list_wrote(sp, list_find(sp, "playlists")); /* the new one (or one made without its song) */
 		const char *s[2];
 		size_t sl[2];
 		char name[128] = "";
@@ -1875,7 +1920,9 @@ void spotify_ui_state(sp_service_t id, ui_sp_state_t *out) {
 	out->quality = sp->quality;
 	out->liked = -1;
 	const list_t *liked = list_find(sp, "liked");
-	if (liked && liked->state == UI_SP_READY) out->liked = (int)liked->n;
+	out->liked_in = liked && liked->state == UI_SP_READY;
+	if (sp->likes_in) out->liked = (int)sp->nlikes;
+	else if (out->liked_in) out->liked = (int)liked->n;
 }
 
 static void ask_again(svc_t *sp);
@@ -1889,6 +1936,11 @@ void spotify_ui_page(sp_service_t id, bool shown) {
 	if (!wifi_connected()) return;
 	spawn(sp);
 	if (sp->account == UI_SP_OFFLINE) ask_again(sp); /* a page shown, or its retry tapped */
+	/* The ids, for the page's count and the hearts, are as old here as Liked Songs may be. */
+	if (sp->likes_in && sp_list_stale("liked", sp->likes_ms, now_ms())) {
+		sp->likes_ms = 0;
+		likes_ask(sp);
+	}
 }
 
 /* Only a tap looks an account without Premium up again: each time is a login, and the pages show often. */
@@ -1948,6 +2000,12 @@ void spotify_ui_set_quality(sp_service_t id, int kbps) {
 	notify();
 }
 
+/* The items held are old, and a rate limit met asking for them again is over. */
+static bool list_old(const list_t *l) {
+	uint64_t now = now_ms();
+	return l->state == UI_SP_READY && sp_list_stale(l->key, l->fetched_ms, now) && now >= l->retry_ms;
+}
+
 static void list_ask(svc_t *sp, list_t *l) {
 	if (l->asked || l->due_ms) return;
 	l->failed_seen = false;
@@ -1994,7 +2052,7 @@ ui_sp_list_t spotify_ui_list(const char *key, const ui_sp_item_t **items, size_t
 		l = list_add(sp, key);
 		list_ask(sp, l);
 		l = list_find(sp, key); /* a lost helper cleared the lists */
-	} else if (l->state == UI_SP_READY && sp_list_stale(l->fetched_ms, now_ms())) {
+	} else if (list_old(l)) {
 		list_ask(sp, l); /* the old list shows meanwhile */
 	} else if (l->state == UI_SP_FAILED && l->failed_seen && now_ms() >= l->retry_ms) {
 		list_ask(sp, l); /* the failure was shown: this call is the person asking again */
@@ -2025,7 +2083,9 @@ bool spotify_ui_refresh(const char *key) {
 	for (size_t i = 0; i < MAX_LISTS; i++)
 		if (sp->lists[i].key[0]) sp->lists[i].fetched_ms = 0; /* every list is old: asked again when next shown */
 	list_t *l = list_find(sp, key);
-	if (l && l->state == UI_SP_READY && !l->asked) {
+	if (l && l->state == UI_SP_READY && l->asked) {
+		l->refreshing = true; /* on its way, asked for by itself */
+	} else if (l && l->state == UI_SP_READY) {
 		if (!helper_for_request(sp)) { /* the list stays as it is */
 			ui_toast(tr("Couldn't refresh"));
 			return false;
@@ -2053,7 +2113,7 @@ ui_sp_like_t spotify_ui_saved(const char *key) {
 	bool artist = !strncmp(own, "artist:", 7);
 	const char *id = own + (artist ? 7 : 6);
 	list_t *l = list_find(sp, artist ? "artists" : "albums");
-	if (l && l->state == UI_SP_READY && sp_list_stale(l->fetched_ms, now_ms())) list_ask(sp, l);
+	if (l && list_old(l)) list_ask(sp, l);
 	save_t *a = save_find(sp, key);
 	if (a) return a->wanted ? UI_SP_LIKE_YES : UI_SP_LIKE_NO;
 	if (!l || l->state != UI_SP_READY) return UI_SP_LIKE_NONE;
@@ -2179,7 +2239,7 @@ bool spotify_ui_pl_create(const char *path, const char *name) {
 bool spotify_ui_refreshing(const char *key) {
 	svc_t *sp = svc_of_key(key, &key);
 	const list_t *l = list_find(sp, key);
-	return l && l->asked && l->state == UI_SP_READY;
+	return l && l->refreshing && (l->asked || l->due_ms) && l->state == UI_SP_READY;
 }
 
 /* The name a list plays under: Liked Songs (TIDAL's Tracks), its playlist's, album's or mix's; a song's radio

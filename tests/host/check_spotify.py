@@ -561,7 +561,8 @@ def check_queue_lists(rig):
     recent = [*WIFI, "go spotify", "wait 800", "tapon Recently Played", "wait 800"]
     hold = held(where(rig, "bulk", recent, "Album Vorbis", paced=True), str(rig.base / "bulk.png"))
     add = [hold, "wait 400", "sheettap Add to queue", "wait 600"]
-    out, d = rig.play("bulk", [*recent, f"spfake list-fail album:{A01}", *add, "dump", "spfake list-ok",
+    # The toast comes with the third failure, 400 to 600 ms and more after the tap (the retries, on a 100 ms timer).
+    out, d = rig.play("bulk", [*recent, f"spfake list-fail album:{A01}", *add, "wait 600", "dump", "spfake list-ok",
                                *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 5000",
                                *add, "tapon Road", "wait 700", "tap 444 86", "wait 400", "sheettap Play next",
                                "wait 600", "queue"], paced=True)
@@ -681,6 +682,73 @@ def check_likes_elsewhere(rig):
     reads = [m for m in log if m.startswith("likes: ")]
     assert len(reads) == 2, f"elsewhere: the hearts were read {len(reads)} times {log}\n{out}"
     return "a song liked on another device can be unliked once Liked Songs shows it"
+
+
+def check_like_overtaken(rig):
+    """A song unliked while the hearts' ids are being read again: their answer, older than the unlike, does not bring
+    its heart back, and they are read once more."""
+    home = [*WIFI, "go spotify", "wait 800"]
+    liked = ["splistopen liked Liked Songs", "wait 600"]
+    road = [f"splistopen playlist:{P01} Road", "wait 800"]
+    changed = ["spfake like-all", "spfake list-slow likes", REFRESH, "wait 400"]
+    in_liked = held(where(rig, "overtaken_liked", [*home, *changed, *liked], "Forty-Four", paced=True), str(rig.base / "o1.png"))
+    in_road = held(where(rig, "overtaken_road", [*home, *road], "Forty-Four", paced=True), str(rig.base / "o2.png"))
+    out, _ = rig.play("overtaken", [*home, *changed, *liked, in_liked, "wait 300", "sheettap Remove from Liked Songs",
+                                    "wait 4000", *road, in_road, "wait 400", "dump", "wait 4000"], paced=True)
+    log = sp_log(out)
+    assert "unliked" in log and log.index("unliked") < len(log) - 1 - log[::-1].index("liked: 5 items"), f"overtaken: {log}\n{out}"
+    assert "Add to Liked Songs" in dumps(out)[0], f"overtaken: the heart came back {dumps(out)[0]} {log}\n{out}"
+    assert log[-1] != "likes: 6" and "likes: 5" in log, f"overtaken: the ids were not read again {log}\n{out}"
+    return "an answer older than an unlike does not bring the heart back"
+
+
+def check_edit_overtaken(rig):
+    """A song taken out of a playlist while the playlist is being read again: that older answer does not bring it back."""
+    road = [*WIFI, "go spotify", "wait 800", f"splistopen playlist:{P01} Road", "wait 800"]
+    hold = held(where(rig, "edit_row", road, "Forty-Four", paced=True), str(rig.base / "edit.png"))
+    out, _ = rig.play("edit_overtaken", [*road, f"spfake list-slow playlist:{P01}", REFRESH.replace("444", "30"), "wait 700",
+                                         REFRESH, "wait 300", f"splistopen playlist:{P01} Road", "wait 600", hold, "wait 300",
+                                         "sheettap Remove from this playlist", "wait 1000", "spfake list-ok", "dump",
+                                         "wait 3000", "dump", "wait 800", f"splist playlist:{P01}"], paced=True)
+    log = sp_log(out)
+    assert f"playlist:{P01}: overtaken by a change" in log, f"edit_overtaken: {log}\n{out}"
+    assert all("Forty-Four" not in d for d in dumps(out)), f"edit_overtaken: it came back {dumps(out)} {log}\n{out}"
+    assert splists(out)[-1][1] == 2, f"edit_overtaken: {splists(out)}\n{out}"
+    return "an answer older than a removal does not bring the song back to its playlist"
+
+
+def check_likes_gap(rig):
+    """A liked song Spotify has no metadata for is not in Liked Songs: the ids are read once more for it, not each time."""
+    out, _ = rig.play("likes_gap", [*WIFI, "go spotify", "wait 800", "spfake like-all", "spfake like-gone",
+                                    *[REFRESH, "wait 800"] * 4])
+    log = sp_log(out)
+    assert log.count("liked: 6 items") == 4 and log.count("likes: 7") == 1, f"likes_gap: {log}\n{out}"
+    return "a liked song with no metadata does not have the hearts read again each time"
+
+
+def check_refresh_retry(rig):
+    """The button's refresh is tried again by itself, saying Refreshing..., before it says it could not."""
+    out, _ = rig.play("refresh_retry", [*WIFI, "go spotify", "wait 800", "spfake list-fail liked", REFRESH, "wait 300", "dump",
+                                        "wait 700", "dump"],
+                      env={"R1_SPOTIFY_RETRY_MS": "150"})
+    trying, failed = dumps(out)
+    assert any("Refreshing" in t for t in trying) and "Couldn't refresh" not in trying, f"refresh_retry: {trying}\n{out}"
+    assert "Couldn't refresh" in failed and "4 songs" in failed, f"refresh_retry: {failed}\n{out}"
+    assert out.count("liked failed: server") == 3, out
+    return "a refresh that fails is tried twice more, then says so and keeps the list"
+
+
+def check_home_count(rig):
+    """Spotify's page, opened again 2 minutes on, reads the liked songs' ids for its count, not every song of Liked Songs;
+    a song unliked shows in the count at once."""
+    out, _ = rig.play("home_count", [*WIFI, "go spotify", "wait 800", "dump", "spfake like-all", "tapon Playlists", "wait 1200",
+                                     "spfake list-slow likes", BACK, "wait 800", "dump", "wait 4000", "dump"],
+                      env={"R1_SPOTIFY_STALE_MS": "1000"})
+    before, asking, after = dumps(out)
+    assert "4 songs" in before and "4 songs" in asking and "6 songs" in after, f"home_count: {before} {asking} {after}\n{out}"
+    assert not any("Refreshing" in t for t in asking), f"home_count: {asking}\n{out}"
+    assert len([m for m in sp_log(out) if m.startswith("liked: ")]) == 1, f"home_count: all of Liked Songs was read again {sp_log(out)}\n{out}"
+    return "the page's count of Liked Songs follows other devices"
 
 
 P03 = "0000000000000000000p03"  # Shared: someone else's, which the account cannot change
@@ -1227,7 +1295,7 @@ def cover_file(image_hex):
 def main():
     with tempfile.TemporaryDirectory(prefix="r1spotify-") as tmp:
         rig = Rig(Path(tmp))
-        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_likes_elsewhere, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
+        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_likes_elsewhere, check_like_overtaken, check_edit_overtaken, check_likes_gap, check_refresh_retry, check_home_count, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
                  check_seek_spotify, check_refused, check_leave_failing, check_blocked, check_plays_nothing, check_login_refused,
                  check_lost_source, check_helper_crash_twice, check_restore_offline,
                  check_wifi_off_while_playing, check_ring, check_ride, check_quality_pref, check_signout, check_not_premium, check_stopped_signout]

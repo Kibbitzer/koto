@@ -7,6 +7,7 @@
 
 #define IDLE_MS 300000u   /* 5 min */
 #define STALE_MS 600000u  /* 10 min */
+#define STALE_OWN_MS 120000u /* 2 min */
 #define LOSS_MS 60000u    /* a second loss within a minute */
 
 bool spotify_path(const char *path) {
@@ -38,8 +39,27 @@ bool sp_idle_stop_due(uint64_t last_use_ms, uint64_t now_ms, bool page_shown, bo
 	return !page_shown && !playing && now_ms >= last_use_ms && now_ms - last_use_ms >= idle_limit_ms();
 }
 
-bool sp_list_stale(uint64_t fetched_ms, uint64_t now_ms) {
-	return fetched_ms == 0 || (now_ms >= fetched_ms && now_ms - fetched_ms >= STALE_MS);
+/* R1_SPOTIFY_STALE_MS (host checks) in place of the 2 min. */
+static uint64_t stale_own_ms(void) {
+#if !defined(R1_TARGET)
+	const char *v = getenv("R1_SPOTIFY_STALE_MS");
+	long ms = v ? strtol(v, NULL, 10) : 0;
+	if (ms > 0) return (uint64_t)ms;
+#endif
+	return STALE_OWN_MS;
+}
+
+/* The lists the person changes, on any of their devices. */
+static bool list_own(const char *key) {
+	static const char *const own[] = {"liked", "playlists", "albums", "artists", "recent"};
+	for (size_t i = 0; i < sizeof own / sizeof *own; i++)
+		if (!strcmp(key, own[i])) return true;
+	return !strncmp(key, "playlist:", 9);
+}
+
+bool sp_list_stale(const char *key, uint64_t fetched_ms, uint64_t now_ms) {
+	if (!fetched_ms) return true;
+	return now_ms >= fetched_ms && now_ms - fetched_ms >= (list_own(key) ? stale_own_ms() : STALE_MS);
 }
 
 uint32_t sp_list_retry_ms(const char *code, int tries, uint32_t base_ms) {

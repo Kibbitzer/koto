@@ -294,7 +294,8 @@ typedef struct {
 	ui_sp_account_t state;
 	char user[64];
 	char cached_user[64]; /* Last known name for Online, independent of connection state. */
-	int liked; /* -1 unknown */
+	int liked; /* how many liked songs; -1 unknown */
+	bool liked_in; /* the list Liked Songs is held */
 	int quality;
 	char code[16], url[48]; /* TIDAL, signed out: the code to enter on the phone and where; "" none yet */
 	ui_sp_login_t login;    /* signed out: whether the last login was refused */
@@ -620,7 +621,7 @@ typedef struct {
 	 * Premium is looked up again. sp_signin: the sign-in card shows (advertise to phones) or not.
 	 * sp_sign_out signs out (the helper keeps running; one that stopped starts again, signed out). sp_set_quality saves spotify.quality (320, 160
 	 * or 96). sp_list: a list by key (the protocol's: playlists, albums, liked, playlist:<id>,
-	 * album:<id>, mixes, mix:<id>, Spotify recent, artist:<id> and radio:<track id>, a song's radio); asks the helper when it is missing or 10 minutes old, and again for a failed one on the
+	 * album:<id>, mixes, mix:<id>, Spotify recent, artist:<id> and radio:<track id>, a song's radio); asks the helper when it is missing or old (sp_list_stale), and again for a failed one on the
 	 * call after the one that returned the failure (a screen that shows UI_SP_FAILED does not call again
 	 * until the person taps to retry); the items stay valid until ui_spotify_changed, after which a screen
 	 * asks again. sp_list_failed: whether key's list stands failed, and why, asking for nothing: false once the
@@ -649,13 +650,13 @@ typedef struct {
 	void (*sp_play)(const char *key, size_t start, int shuffle, const char *origin);
 	void (*sp_cover)(const char *cover_key);
 	/* sp_refresh: the page's refresh button. Every list is made old (each is asked for again when next shown) and
-	 * key's, showing, is asked for again now; its items show meanwhile, and stay when that fails (a toast says
-	 * so). False when it could not be asked (no helper; toasted). sp_refreshing: key's list is being asked for
-	 * again while its items show. */
+	 * key's, showing, is asked for again now; its items show meanwhile, and stay when that fails (tried again
+	 * by itself first; a toast says so). False when it could not be asked (no helper; toasted). sp_refreshing: key's list is being asked for
+	 * again for the button (not by itself, as an old one is) while its items show. */
 	bool (*sp_refresh)(const char *key);
 	bool (*sp_refreshing)(const char *key);
 	/* sp_liked: whether a Spotify path's song is in Liked Songs, from the liked songs' ids the app keeps (asked for
-	 * when the account signs in, and again when 10 minutes old or when Liked Songs, read again, differs;
+	 * when the account signs in, and again when 10 minutes old (2 as a page of the service shows) or when Liked Songs, read again, differs;
 	 * ui_spotify_changed when they come). sp_like adds it
 	 * (on) or takes it out: the change shows at once and is sent; a failure puts it back with a toast (and
 	 * ui_spotify_changed). False when it could not be sent (toasted). */

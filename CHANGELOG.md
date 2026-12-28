@@ -50,11 +50,12 @@
   at the top: it appears once Play reaches the title bar.
 - Pages with nothing in them yet say how to fill them, with a button that does it: scan the card again or
   choose another folder, find a podcast or a station, make a playlist. Home says "No music yet", not "0 albums".
-- A song with a cover of its own shows it, even when the rest of its album has another: on Now Playing,
-  in lists, the queue and the lock screen. An album of loose tracks no longer gives them all the first one's.
+- A `cover`, `folder` or `front` image (JPG or PNG) in an album's folder is the cover of the album and of all its
+  songs, ahead of the ones embedded in them. The first scan makes such covers again. An image of another name is
+  used only when nothing is embedded. Books, and folders with songs of several albums, keep the embedded ones first.
+- In an album without such an image, a song with a cover of its own shows it, on Now Playing, in lists, the
+  queue and the lock screen. An album of loose tracks no longer gives them all the first one's.
   The next scan makes the covers, each about 125 KB on the card.
-- An image in an album's folder is its cover, ahead of the one embedded in its songs: `cover`, `folder` or
-  `front`, or the folder's only JPG or PNG whatever its name. The first scan makes such covers again.
 - Rename or move music on a computer and it keeps its favourites, play counts, book places and
   bookmarks. koto recognises the files at its next scan and updates your playlists to match,
   changing only the lines of the files that moved. Files without a title tag still follow when

@@ -196,7 +196,8 @@ void lib_folder_images_add(lib_folder_images_t *im, const char *folder, const li
 		return;
 	}
 	snprintf(rel, cap, "%s%s%s", folder, fl ? "/" : "", pick->name);
-	im->v[im->n++] = (lib_folder_image_t){.rel = rel, .folder = fl, .mtime = pick->mtime, .size = pick->size};
+	im->v[im->n++] = (lib_folder_image_t){.rel = rel, .folder = fl, .mtime = pick->mtime, .size = pick->size,
+									   .named = pick->rank < FOLDER_IMAGES};
 }
 
 void lib_folder_images_free(lib_folder_images_t *im) {
@@ -212,8 +213,9 @@ static int cmp_folder(const void *a, const void *b) {
 	return c ? c : (x->folder > y->folder) - (x->folder < y->folder);
 }
 
-/* The image of the folder of the track at rel (relative to the root) into src. False when there is none. */
-static bool find_folder_image(const pass_t *p, char *rel, source_t *src) {
+/* The image of the folder of the track at rel (relative to the root) into src, and whether it has a cover's name. False
+ * when there is none. */
+static bool find_folder_image(const pass_t *p, char *rel, source_t *src, bool *named) {
 	const char *slash = strrchr(rel, '/');
 	lib_folder_image_t k = {.rel = rel, .folder = slash ? (size_t)(slash - rel) : 0};
 	const lib_folder_image_t *f =
@@ -225,6 +227,7 @@ static bool find_folder_image(const pass_t *p, char *rel, source_t *src) {
 	src->length = 0;
 	src->mtime = f->mtime;
 	src->size = f->size;
+	*named = f->named;
 	return true;
 }
 
@@ -247,15 +250,14 @@ static bool embedded_source(const lib_cover_album_t *a, source_t *src) {
 }
 
 /* The image in the folder of a's track that is the album's cover: 1 with src filled in, 0 for none, -1 on a database
- * error. Music's comes before an embedded one, unless the folder has other albums too (whose is it?) or it is the
- * embedded image (the same size: its thumbnails are there already). A book's is for want of an embedded one. */
+ * error. One with a cover's name comes before music's embedded ones, unless the folder has other albums too (whose is
+ * it?). A book's, and one of another name (a back cover, a photo), are for want of an embedded one. */
 static int folder_source(const pass_t *p, lib_cover_album_t *a, source_t *src) {
-	if (!a->has_track || (a->book && a->cover_length) || !find_folder_image(p, a->track, src))
+	bool named;
+	if (!a->has_track || (a->book && a->cover_length) || !find_folder_image(p, a->track, src, &named))
 		return 0;
 	if (a->cover_length) {
-		if (src->size == (int64_t)a->cover_length)
-			return 0;
-		int shared = library_writer_folder_shared(p->w, a->track, a->id);
+		int shared = named ? library_writer_folder_shared(p->w, a->track, a->id) : 1;
 		if (shared)
 			return shared < 0 ? -1 : 0;
 	}
@@ -421,17 +423,17 @@ static bool batched(pass_t *p, const atomic_bool *cancel) {
 	return true;
 }
 
-/* The songs' own covers: each of the images embedded in a's songs but the album cover's, of `shown` bytes. There may be
+/* The songs' own covers: each of the images embedded in a's songs but the album cover's. There may be
  * thousands (loose files in one folder), so those made, refused or found on the card count towards the batch as albums do. */
 static album_t check_songs(pass_t *p, const lib_cover_album_t *a, const lib_song_image_t *images, size_t n,
-						   uint32_t shown, const atomic_bool *cancel) {
-	if (!library_writer_drop_song_cover(p->w, a->id, shown)) /* one that has become the album's */
+						   const atomic_bool *cancel) {
+	if (!library_writer_drop_song_cover(p->w, a->id, a->cover_length)) /* one that has become the album's */
 		return ALBUM_DB_ERROR;
 	album_t r = ALBUM_OK;
 	for (size_t i = 0; i < n && r == ALBUM_OK && !atomic_load(cancel); i++) {
 		lib_cover_album_t song;
 		source_t src;
-		if (images[i].length == shown)
+		if (images[i].length == a->cover_length)
 			continue;
 		if (!library_writer_song_image(p->w, a->id, &images[i], &song))
 			return ALBUM_DB_ERROR;
@@ -450,9 +452,9 @@ static album_t check_songs(pass_t *p, const lib_cover_album_t *a, const lib_song
 	return r;
 }
 
-/* An album's cover (its folder's image; its embedded one when there is none or it could not be had), then its songs' own. Songs that all have one image are
- * an album with a cover, and show the folder's, most often the same picture made larger; where they have several, each
- * shows its own. Most albums have one image throughout: that costs them one look at their tracks. */
+/* An album's cover: its folder's image, and then its songs show it too; without one (or when it could not be had) its
+ * embedded one, and then, where the songs have several, each shows its own. Most albums have one image throughout: that
+ * costs them one look at their tracks. */
 static album_t check_album(pass_t *p, lib_cover_album_t *a, const atomic_bool *cancel) {
 	source_t src;
 	lib_song_image_t *images = NULL;
@@ -468,7 +470,6 @@ static album_t check_album(pass_t *p, lib_cover_album_t *a, const atomic_bool *c
 			return ALBUM_DB_ERROR;
 		folder = !(noted && state == LIB_COVER_FAILED && strcmp(refused_src, src.hex) == 0);
 	}
-	uint32_t shown = a->cover_length;
 	bool refused = false;
 	album_t r = ALBUM_OK;
 	if (folder) {
@@ -477,23 +478,17 @@ static album_t check_album(pass_t *p, lib_cover_album_t *a, const atomic_bool *c
 			return r;
 		if (refused && !library_writer_set_song_cover(p->w, a->id, 0, src.hex, LIB_COVER_FAILED, 0))
 			return ALBUM_DB_ERROR;
-		folder = a->cover_state == LIB_COVER_READY;
-		if (folder)
-			shown = src.size <= UINT32_MAX ? (uint32_t)src.size : 0;
+		if (a->cover_state == LIB_COVER_READY)
+			return r == ALBUM_OK && !library_writer_drop_album_song_covers(p->w, a->id) ? ALBUM_DB_ERROR : r;
 	}
-	if (!folder) {
-		bool embedded = embedded_source(a, &src);
-		album_t e = check_cover(p, a, false, a->title, embedded ? &src : NULL, cancel, NULL);
-		r = r == ALBUM_STOP && e == ALBUM_OK ? ALBUM_STOP : e;
-		if (r != ALBUM_OK || !embedded)
-			return r;
-	}
-	if (r != ALBUM_OK)
-		return r;
+	bool embedded = embedded_source(a, &src);
+	album_t e = check_cover(p, a, false, a->title, embedded ? &src : NULL, cancel, NULL);
+	if (e != ALBUM_OK || r != ALBUM_OK || !embedded)
+		return e != ALBUM_OK ? e : r;
 	if (!library_writer_song_images(p->w, a->id, &images, &n))
 		return ALBUM_DB_ERROR;
 	if (n > 1)
-		r = check_songs(p, a, images, n, shown, cancel);
+		r = check_songs(p, a, images, n, cancel);
 	else if (!library_writer_drop_album_song_covers(p->w, a->id))
 		r = ALBUM_DB_ERROR;
 	free(images);

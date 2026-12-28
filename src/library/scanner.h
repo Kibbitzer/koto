@@ -30,6 +30,7 @@ typedef struct {
 	char *rel;	   /* its path, relative to the root */
 	size_t folder; /* of which its folder's: the bytes before the last slash (0: the root) */
 	int64_t mtime, size;
+	bool named; /* one of the names of a cover; else the folder's only image */
 } lib_folder_image_t;
 typedef struct {
 	lib_folder_image_t *v;
@@ -53,9 +54,10 @@ void lib_folder_images_free(lib_folder_images_t *im);
  * writer after a walk that read every directory and its removals. For each
  * album it finds the cover's source (the first of cover.jpg, cover.jpeg,
  * folder.jpg, folder.jpeg, front.jpg, front.jpeg, cover.png, folder.png,
- * front.png in any case, else the only JPEG or PNG, in its cover track's
- * folder; else that track's embedded cover. The embedded one comes first for
- * a book, and where the folder has several albums) and the source's key
+ * front.png in any case in its cover track's folder; else that track's
+ * embedded cover; else the only JPEG or PNG in the folder. The embedded one
+ * comes first for a book, and where the folder has several albums) and the
+ * source's key
  * (thumb_key). An album whose key is its cover_src and whose state is ready,
  * none or failed is skipped (a ready one only while its .r1c is there). One
  * without a source becomes none. Else, when the key's .r1c is there and whole
@@ -69,7 +71,8 @@ void lib_folder_images_free(lib_folder_images_t *im);
  * short); else still pending, to be retried next
  * scan (the file could not be opened or read, memory ran out, or a thumbnail
  * could not be written). Each but ready logs "covers: <title>: <why>". After
- * an album whose songs have several embedded images come those that are not its cover's
+ * an album that does not show its folder's image, and whose songs have
+ * several embedded ones, come those that are not its cover's
  * (library_writer_song_images), each brought up to date the same way
  * (logged by its track's path). It
  * commits every 20 albums or songs' covers made, their files synced first (thumb_sync, one for all),

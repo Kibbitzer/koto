@@ -1311,8 +1311,8 @@ static void image_key(const env_t *e, const char *rel, char want[17]) {
 	key_hex(thumb_key(rel, 0, 0, st.st_mtime, st.st_size), want);
 }
 
-/* A folder's image is the album's cover before the embedded ones. Songs that all embed one image show it too; where
- * they embed several, each shows its own. One that is refused leaves the embedded ones, and is not tried again. */
+/* A folder's cover, folder or front image is the cover of the album and of all its songs, whatever they embed. One of
+ * another name is used only when nothing is embedded. One refused leaves the embedded ones, and is not tried again. */
 static void test_scan_folder_image_first(void) {
 	env_t e;
 	env_init(&e, false);
@@ -1323,7 +1323,7 @@ static void test_scan_folder_image_first(void) {
 	make_mp3(&e, "M/a.mp3", "A", 1, one, one_len);
 	make_mp3(&e, "M/b.mp3", "B", 2, one, one_len);
 	char art[512], p[512], want[17];
-	path_in(&e, "M/scan 1.JPG", art, sizeof art); /* the only image: any name */
+	path_in(&e, "M/Cover.JPG", art, sizeof art);
 	CHECK(copy_file("build/fixtures/covers/gray600.jpg", art));
 	library_t *l = env_open(&e);
 	if (l) {
@@ -1331,7 +1331,7 @@ static void test_scan_folder_image_first(void) {
 		lib_track_t t[8];
 		scan_result_t r = scan(l);
 		CHECK(done(&r) && r.covers.added == 1 && r.covers.failed == 0);
-		image_key(&e, "M/scan 1.JPG", want);
+		image_key(&e, "M/Cover.JPG", want);
 		CHECK(find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) == 0);
 		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 2);
 		CHECK(strcmp(t[0].cover, want) == 0 && strcmp(t[1].cover, want) == 0);
@@ -1339,27 +1339,48 @@ static void test_scan_folder_image_first(void) {
 		r = scan(l);
 		CHECK(done(&r) && r.covers.added == 0);
 
-		/* Another song, with another image: now each has its own. */
+		/* Another song, with another image: it shows the folder's too. */
 		make_mp3(&e, "M/c.mp3", "C", 3, two, two_len);
 		r = scan(l);
-		CHECK(done(&r) && r.covers.added == 2 && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) == 0);
-		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 3);
-		CHECK(t[0].cover[0] && strcmp(t[0].cover, want) != 0 && strcmp(t[1].cover, t[0].cover) == 0);
-		CHECK(t[2].cover[0] && strcmp(t[2].cover, want) != 0 && strcmp(t[2].cover, t[0].cover) != 0);
-		CHECK(count_files(library_covers_dir(l), ".r1c") == 3);
+		CHECK(done(&r) && r.covers.added == 0 && album_tracks(l, "Mixed", NULL, t, 8) == 3);
+		for (int i = 0; i < 3; i++)
+			CHECK(strcmp(t[i].cover, want) == 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 1);
 
-		/* A song's image that is the folder's (the unreleased songs, one's cover saved beside them): no other set. */
-		CHECK(unlink(art) == 0);
+		/* Under another name it is no cover, the only image or not: each song has its own. */
+		path_in(&e, "M/scan 1.JPG", p, sizeof p);
+		CHECK(rename(art, p) == 0);
+		r = scan(l);
+		CHECK(done(&r) && r.covers.added == 2 && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) != 0);
+		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 3);
+		CHECK(strcmp(t[0].cover, al.cover) == 0 && strcmp(t[1].cover, al.cover) == 0);
+		CHECK(t[2].cover[0] && strcmp(t[2].cover, al.cover) != 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 2);
+		CHECK(unlink(p) == 0);
+
+		/* The folder's is the same file as one song's (the unreleased songs): every song shows it, none its own. */
 		path_in(&e, "M/cover.jpg", p, sizeof p);
 		CHECK(copy_file("build/fixtures/covers/solid.jpg", p));
 		r = scan(l);
 		image_key(&e, "M/cover.jpg", want);
 		CHECK(done(&r) && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) == 0);
 		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 3);
-		CHECK(strcmp(t[2].cover, want) == 0 && strcmp(t[0].cover, want) != 0);
-		CHECK(count_files(library_covers_dir(l), ".r1c") == 2);
+		for (int i = 0; i < 3; i++)
+			CHECK(strcmp(t[i].cover, want) == 0);
+		CHECK(count_files(library_covers_dir(l), ".r1c") == 1);
 
-		/* Back to one image: the songs follow the folder's. */
+		/* It cannot be shown: each song has its own again. */
+		CHECK(copy_file(FIXTURE_LIB "/Untagged/folder.jpg", p));
+		r = scan(l);
+		CHECK(done(&r) && r.covers.failed == 1 && r.covers.added == 2);
+		CHECK(album_tracks(l, "Mixed", NULL, t, 8) == 3 && t[0].cover[0] && t[2].cover[0]);
+		CHECK(strcmp(t[0].cover, t[2].cover) != 0);
+		CHECK(copy_file("build/fixtures/covers/solid.jpg", p));
+		r = scan(l);
+		image_key(&e, "M/cover.jpg", want);
+		CHECK(done(&r) && album_tracks(l, "Mixed", NULL, t, 8) == 3 && strcmp(t[0].cover, want) == 0);
+
+		/* One image throughout again. */
 		path_in(&e, "M/c.mp3", p, sizeof p);
 		CHECK(unlink(p) == 0);
 		r = scan(l);
@@ -1370,6 +1391,8 @@ static void test_scan_folder_image_first(void) {
 		/* The folder's image cannot be shown: the embedded one, tried once. */
 		path_in(&e, "M/cover.jpg", p, sizeof p);
 		CHECK(copy_file(FIXTURE_LIB "/Untagged/folder.jpg", p));
+		struct timespec old[2] = {{.tv_sec = 1000000000}, {.tv_sec = 1000000000}}; /* not the one refused above */
+		CHECK(utimensat(AT_FDCWD, p, old, 0) == 0);
 		r = scan(l);
 		CHECK(done(&r) && r.covers.failed == 1 && find_album(l, "Mixed", NULL, &al));
 		CHECK(cover_state(&e, "Mixed", NULL) == 1 && has_thumbs(l, al.cover, NULL));
@@ -1387,6 +1410,14 @@ static void test_scan_folder_image_first(void) {
 		snprintf(before, sizeof before, "%s", al.cover);
 		r = scan(l);
 		CHECK(done(&r) && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, before) == 0);
+
+		/* The only image, of any name, where nothing is embedded. */
+		CHECK(unlink(p) == 0);
+		make_mp3(&e, "M/a.mp3", "A", 1, NULL, 0);
+		make_mp3(&e, "M/b.mp3", "B", 2, NULL, 0);
+		r = scan(l);
+		image_key(&e, "M/back.jpg", want);
+		CHECK(done(&r) && find_album(l, "Mixed", NULL, &al) && strcmp(al.cover, want) == 0);
 	}
 	library_close(l);
 	free(one);

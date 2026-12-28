@@ -53,8 +53,8 @@ download that is cut short goes on where it stopped. koto installs only updates 
 An `r1.upt` of your own on the card is put back afterwards.
 
 koto also looks for an update once a day when Wi-Fi connects, by asking GitHub for the latest release.
-It only shows in Settings, and nothing is downloaded until you ask. Turn it off with **Check
-automatically**.
+A brief message announces each new version once. You can find it again in **Settings > System >
+Updates**. Nothing is downloaded until you ask. Turn off automatic checks with **Check automatically**.
 
 **From the SD card** (koto 0.9.0 has only this way):
 

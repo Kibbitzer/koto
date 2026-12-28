@@ -159,8 +159,15 @@ static void check_line(podnet_job_t *j, const pod_line_t *l) {
 	snprintf(text, sizeof text, "%s %" PRIu64 " %s", l->up_version, l->size, l->up_sha256);
 	if (!upd_parse(text, &r)) return;
 	printf("update: the latest release is %s, this is %s\n", r.version, system_version());
+	/* A manual check already opens the download sheet. The saved release survives restarts. */
+	bool announce = !up.by_hand && upd_newer(r.version, up.latest.version);
 	prefs_set("update.latest", text);
 	set_latest(&r);
+	if (announce && up.latest.version[0]) {
+		printf("update: toast: koto %s is available\n", r.version);
+		/* TR: %s is a version, "0.10.0" */
+		ui_toast(tr("koto %s is available"), r.version);
+	}
 }
 
 static void check_end(podnet_job_t *j, podnet_end_t end, const pod_line_t *last) {

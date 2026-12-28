@@ -267,18 +267,24 @@ def check_no_network(rig):
 
 
 def check_by_itself(rig):
-    """Wi-Fi connects: one look, kept, no toast, shown in Settings; not again within the day, nor with the switch off,
-    nor by turning Wi-Fi on. A newer release later: the old image goes."""
+    """One toast per new release, even across restarts. A later release replaces the old image."""
     srv = rig.srv
     srv.release(rig.base)
     rig.settings("")
     out = rig.run("wait 1500", "updatestate")
     assert srv.requests == [] and states(out)[-1][0] == "none", srv.requests
-    out = rig.run("wifi on", "updatewait found 15000", "go settings", "wait 300", "reveal Update available")
-    assert toasts(out) == [] and re.search(r"^reveal: \d", out, re.M), out
+    out = rig.run("wifi on", "updatewait found 15000", "wait 300", "dump", "go settings", "wait 300", "reveal Update available")
+    assert toasts(out) == ["koto 0.10.0 is available"], out
+    assert re.search(r"^dump: \d+ koto 0\.10\.0 is available$", out, re.M), out
+    assert re.search(r"^reveal: \d", out, re.M), out
     n = len(srv.requests)
     out = rig.run("updatestate", "wifi on", "wait 2000", "updatestate")
     assert len(srv.requests) == n and states(out)[0][:2] == ("found", "0.10.0"), out
+    assert toasts(out) == [], out
+    latest = rig.pref("update.latest")
+    rig.settings(f"update.checked=1\nupdate.latest={latest}\n")
+    out = rig.run("wifi on", "wait 2500")
+    assert len(srv.requests) > n and rig.pref("update.checked") != "1" and toasts(out) == [], out
     rig.run("wifi on", "wait 2500", "go settings", "wait 300", "tapon System", "wait 400", "tapon Updates",
             "wait 400", "tapon Download", "updatewait ready 15000")
     assert rig.files() == ["update-0.10.0.upt"], rig.files()
@@ -287,10 +293,11 @@ def check_by_itself(rig):
     rig.settings("wifi.on=1\nupdate.auto=0\n")
     rig.run("wait 2000")
     assert len(srv.requests) == n, srv.requests[n:]
-    rig.settings("wifi.on=1\nupdate.checked=1\n")
+    rig.settings(f"wifi.on=1\nupdate.checked=1\nupdate.latest={latest}\n")
     out = rig.run("updatewait found 15000", "updatestate")
     assert states(out)[-1][:2] == ("found", "0.10.1") and rig.files() == [], (out, rig.files())
-    return "once a day at a connect, quietly; the switch; the old image gone"
+    assert toasts(out) == ["koto 0.10.1 is available"], out
+    return "once a day at a connect, one toast per release; the switch; the old image gone"
 
 
 def from_packer(rig):

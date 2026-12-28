@@ -69,6 +69,9 @@
 - Playlists with accents in their file name get their covers, and series and author pages with
   very long names are no longer empty.
 
+### Updates
+- When an automatic check finds a new version of koto, a brief message shows its version number once.
+
 ### Fixes
 - Sliding the Night mode warmth no longer crashes koto.
 - A song you just liked on your phone or computer shows its heart, and can be unliked, as soon as it

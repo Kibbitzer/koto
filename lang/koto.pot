@@ -4531,6 +4531,11 @@ msgid_plural "hours"
 msgstr[0] ""
 msgstr[1] ""
 
+#. TR: %s is a version, "0.10.0"
+#, c-format
+msgid "koto %s is available"
+msgstr ""
+
 #. TR: %s is a version, "0.10.0"; "Settings > System" as those two are translated
 #, c-format
 msgid "koto %s is downloaded: install it in Settings > System"

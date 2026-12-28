@@ -2,8 +2,8 @@
  * (update-check, update-get; spotify/src/net/update.rs has what a release is and how it is signed) on podnet's queue.
  *
  * The check: by hand, or by itself when Wi-Fi connects and the last one is a day old (update.auto, on unless "0"). One
- * by itself never turns Wi-Fi on, never stops a download and says nothing: Settings shows what it found. What the last
- * check found is kept (update.latest), so it still shows after a restart.
+ * by itself never turns Wi-Fi on or stops a download. It announces each new version once. What the last check found
+ * is kept (update.latest), so it still shows in Settings after a restart.
  *
  * The download and the install are only ever by hand. The image goes to <card>/.koto/update-<version>.upt, a .part
  * until it is whole and its SHA-256 is the signed one; a download cut short goes on from there. The install checks it

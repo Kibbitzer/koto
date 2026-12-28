@@ -678,6 +678,17 @@ static void likes_ask(svc_t *sp) {
 	sp->likes_asked = request1(sp, SP_LIST, "likes", PK_LIKES, "likes");
 }
 
+/* Liked Songs came in: when it and the ids differ (a song liked or unliked on another device since they were read) the
+ * ids are asked for again now, or a song listed there would show no heart, and could not be unliked, for 10 minutes. */
+static void likes_check(svc_t *sp, const list_t *l) {
+	if (!sp->likes_in || l->state != UI_SP_READY) return;
+	bool same = l->n == sp->nlikes;
+	for (size_t i = 0; same && i < l->n; i++) same = likes_has(sp, l->items[i].id);
+	if (same) return;
+	sp->likes_ms = 0;
+	likes_ask(sp);
+}
+
 static void prepare_next(svc_t *sp) {
 	if (sp->app_fd < 0) return;
 	const char *next = player_next_path();
@@ -998,6 +1009,7 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 			list_fill(sp, l, f->payload, f->len);
 			if ((!strcmp(l->key, "albums") || !strcmp(l->key, "artists")) && l->state == UI_SP_READY) saved_read(sp, l);
 			if (!strncmp(l->key, "playlist:", 9)) added_read(sp, l->key + 9, l->asked_seq);
+			if (!strcmp(l->key, "liked")) likes_check(sp, l);
 			l->used = ++sp->list_use;
 			lists_trim(sp, l);
 			LOG("%s: %zu items\n", l->key, l->n);

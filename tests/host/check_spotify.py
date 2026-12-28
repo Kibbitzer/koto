@@ -667,6 +667,22 @@ def check_likes(rig):
     return "a song's hold and Now Playing's heart put it in Liked Songs and take it out; a failure puts it back"
 
 
+def check_likes_elsewhere(rig):
+    """A song liked on another device has its heart as soon as Liked Songs, read again, lists it: its hold offers the
+    removal, which works. Liked Songs that match the hearts do not ask for them again."""
+    liked = [*WIFI, "go spotify", "wait 800", "spfake like-all", REFRESH, "wait 800", "splistopen liked Liked Songs", "wait 800"]
+    row = where(rig, "elsewhere_row", liked, "Album One", paced=True)
+    out, _ = rig.play("elsewhere", [*liked, held(row, str(rig.base / "elsewhere.png")), "wait 400", "dump",
+                                    "sheettap Remove from Liked Songs", "wait 600", *listed("liked"), "splist liked"], paced=True)
+    log = sp_log(out)
+    assert "Remove from Liked Songs" in dumps(out)[0], f"elsewhere: the sheet {dumps(out)[0]}\n{out}"
+    assert "UNLIKE" in log and "unliked" in log, f"elsewhere: not sent {log}\n{out}"
+    assert T(2) not in [i for i, _, _ in splists(out)[-1][2]], f"elsewhere: still listed {splists(out)[-1]}\n{out}"
+    reads = [m for m in log if m.startswith("likes: ")]
+    assert len(reads) == 2, f"elsewhere: the hearts were read {len(reads)} times {log}\n{out}"
+    return "a song liked on another device can be unliked once Liked Songs shows it"
+
+
 P03 = "0000000000000000000p03"  # Shared: someone else's, which the account cannot change
 
 
@@ -1211,7 +1227,7 @@ def cover_file(image_hex):
 def main():
     with tempfile.TemporaryDirectory(prefix="r1spotify-") as tmp:
         rig = Rig(Path(tmp))
-        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
+        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_likes_elsewhere, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
                  check_seek_spotify, check_refused, check_leave_failing, check_blocked, check_plays_nothing, check_login_refused,
                  check_lost_source, check_helper_crash_twice, check_restore_offline,
                  check_wifi_off_while_playing, check_ring, check_ride, check_quality_pref, check_signout, check_not_premium, check_stopped_signout]

@@ -57,10 +57,11 @@ install and recovery.
 
 ## Spotify
 
-- **Spotify needs a paid Premium account.** A Premium free trial couldn't play songs in testing:
-  every song showed as unavailable. koto stops and says so after three songs.
+- **Spotify needs a Premium account.** Free accounts don't work.
 - **Spotify blocks some accounts, mostly newer ones, even with paid Premium.** You can sign in and
-  see your music, but no song plays and koto shows "Spotify is blocking koto". koto can't fix this:
+  see your music, but no song plays and koto shows "Spotify is blocking koto". Spotify is reportedly
+  phasing out the kind of playback koto uses, so a blocked account is unlikely to start working, and
+  one that works now may stop. koto can't fix this:
   see [librespot issue 1649](https://github.com/librespot-org/librespot/issues/1649).
 - **The R1 isn't a Spotify Connect speaker.** Choosing **HiBy R1** on your phone only signs you in.
   Choose the music on the R1.

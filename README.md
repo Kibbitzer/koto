@@ -101,7 +101,7 @@ the fallback.
 - **Card not read / missing tracks:** Make sure the card is FAT32 or exFAT and files have standard
   extensions. Audiobooks appear under **Audiobooks**; `Podcasts` and `Ambient` aren't indexed as
   music. Run **Settings > Library > Rescan library** after adding files.
-- **Spotify won't play:** Requires Wi-Fi and a paid Spotify Premium account (free trials may not work).
+- **Spotify won't play:** Requires Wi-Fi and a Spotify Premium account.
   Sign in by choosing **HiBy R1** in the Spotify app's Devices menu on your phone.
   That only signs you in: choose the music on the R1, not on the phone. Spotify also blocks some
   accounts, mostly newer ones, even with Premium: see [KNOWN-ISSUES.md](KNOWN-ISSUES.md).

@@ -57,8 +57,7 @@ void history_open_clear(void) {
 
 static void sheet_chosen(void *ud, int choice) {
 	(void)ud;
-	if (choice == HIST_KINDS) history_open_listening();
-	else if (choice >= 0 && choice < HIST_KINDS) nav_go(SCR_HISTORY_LIST, (intptr_t)choice);
+	if (choice >= 0 && choice < HIST_KINDS) nav_go(SCR_HISTORY_LIST, (intptr_t)choice);
 }
 
 void history_open_sheet(void) {
@@ -69,13 +68,12 @@ void history_open_sheet(void) {
 		any[0] = any[1] = library_history_any(lib, 0, now);
 		any[2] = any[0] && library_history_any(lib, 2, now);
 	}
-	sheet_row_t rows[HIST_KINDS + 1];
+	sheet_row_t rows[HIST_KINDS];
 	for (int i = 0; i < HIST_KINDS; i++) {
 		bool none = !any[kinds[i].count]; /* grey and inert */
 		rows[i] = (sheet_row_t){.kind = SHEET_ROW_VALUE, .text = tr(kinds[i].title), .dim = none};
 	}
-	rows[HIST_KINDS] = (sheet_row_t){.kind = SHEET_ROW_VALUE, .text = tr("Listening stats")};
-	sheet_open_rows(tr("History"), rows, HIST_KINDS + 1, sheet_chosen, NULL);
+	sheet_open_rows(tr("History"), rows, HIST_KINDS, sheet_chosen, NULL);
 }
 
 /* ---- a list ------------------------------------------------------------------- */

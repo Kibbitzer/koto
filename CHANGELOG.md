@@ -46,6 +46,8 @@
 - The heart in Library, now left of History, opens **Favourites** straight away, with a switch
   between your favourite tracks and albums. The covers at the top, Play and Shuffle follow the
   switch, and the page opens on the side you used last. A button set to open Favourites goes there too.
+- **Listening stats** is no longer in Library's History menu. It is under **Settings > Library**, and
+  the listening widget in the Control Panel still opens it.
 - The scroll bar in Favourites, Spotify's Liked Songs and TIDAL's Tracks no longer lies over the covers
   at the top: it appears once Play reaches the title bar.
 - Pages with nothing in them yet say how to fill them, with a button that does it: scan the card again or

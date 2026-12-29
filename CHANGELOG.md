@@ -125,6 +125,8 @@ copy `r1.upt` to the top level of the SD card and choose **Settings > System > U
   devices until Bluetooth is back.
 - A radio station could stay silent after a pause, or stop just after it was started.
 - Holding a song and then sliding no longer queues it under its menu.
+- LocalSend: declining, or leaving the page just as the last file arrived, could show an error on
+  the sending device.
 - Podcast feeds with a bare "&" or older text encodings can be added, and a podcast download that
   resumes no longer joins two different versions of a file.
 - A downloaded update is checked again just before it is installed, and a damaged `r1.upt` can no

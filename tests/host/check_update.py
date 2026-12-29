@@ -222,7 +222,7 @@ def check_refused_image(rig):
 def check_stop_and_go_on(rig):
     """A download stopped keeps what came, across a restart too, and goes on from there."""
     rig.srv.release(rig.base)
-    rig.srv.slow = 0.05
+    rig.srv.slow = 0.3  # 10 s in all: still under way when the script gets to the stop
     out = rig.run(*CHECK, *FETCH, "wait 700", "updatestate", "tapon Updates", "wait 400",
                   "tapon Stop the download", "updatewait found 30000", "updatestate")
     part = rig.koto / "update-0.10.0.upt.part"

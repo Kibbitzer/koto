@@ -498,9 +498,9 @@ def check_swipe_rebind(rig):
     args = dict(paced=True, settings="ui.np_on_play=0\n")
     row = where(rig, "rebind", road, "Album Two", **args)
     y = int(row.split()[2])
-    out, _ = rig.play("rebind", [*road, "spfake list-fail edit", held(row, str(rig.base / "rebind.png")), "wait 400",
+    out, _ = rig.play("rebind", [*road, "spfake list-fail edit", "spfake list-slow edit", held(row, str(rig.base / "rebind.png")), "wait 400",
                                  "sheettap Remove from this playlist", "wait 30", f"finger 150 {y}", "wait 20",
-                                 f"finger 190 {y}", "wait 20", f"finger 260 {y}", "wait 20", "dumpg", "wait 500", "dumpg",
+                                 f"finger 190 {y}", "wait 20", f"finger 260 {y}", "wait 20", "dumpg", "wait 4500", "dumpg",
                                  f"finger 390 {y}", "wait 60", "finger up", "wait 500", "queue"], **args)
     during, after = [{g[4]: g for g in part} for part in geos(out)]
     assert during["Mono Song"][0] > after["Forty-Four"][0] and "Album Two" not in during, f"rebind: not dragged {during}\n{out}"

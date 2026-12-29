@@ -114,6 +114,17 @@ make image       # build/koto.upt (needs make sysroot and the stock r1.upt)
 `build/check/<name>.log`, and it ends with a pass/fail table and the wall time.
 `build/test/unit_tests <suite>...` runs only the named unit suites.
 
+A test must give the same answer on a busy computer. In both kinds of test, time is the app's: time
+a thread spent waiting for a CPU core is left out (`src/app/corewait.h`), so `wait 500` in an
+`R1_VERIFY` script gives koto its 500 ms however loaded the computer is. When you write one:
+
+- Wait for the thing itself (`await`, `lswait`, `tapwait`, `wait_for` in the unit tests) with a long
+  limit, 30 s or so. A fixed wait is for what takes a known time, such as an animation.
+- If a script has to catch something under way, hold it there: slow the fake server or helper down
+  (`spfake slow-read`, `list-slow`) rather than hurry the script.
+- In the unit tests use `test_now_ms` and `test_sleep_ms`, not the clock and `usleep`.
+- Several copies run side by side: no fixed ports, and no files with fixed names.
+
 The packer and the other tools have their own tests:
 
 ```bash

@@ -627,14 +627,15 @@ static void refresh(void) {
 	if (s.empty) say_empty(active()); /* a scan started or ended, or the folder is another */
 }
 
-/* The other view: a different list, from the top. */
+/* Keep the same book in view when changing layout. */
 static void on_toggle(lv_event_t *e) {
 	(void)e;
+	vlist_place_t place = vlist_place(active()->list, s.grid_shown ? 2 : 1);
 	s.grid_shown = !s.grid_shown;
 	prefs_set("books.view", s.grid_shown ? "grid" : "list");
 	show_view();
 	refresh();
-	vlist_scroll_to(active()->list, 0);
+	vlist_restore_place(active()->list, s.grid_shown ? 2 : 1, place);
 }
 
 static void choose(int sort, int show) {

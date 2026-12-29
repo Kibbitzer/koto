@@ -11,6 +11,7 @@
 #include "src/ui/fmt.h"
 #include "src/ui/kit.h"
 #include "src/ui/nav.h"
+#include "src/ui/origin.h"
 #include "src/ui/rows.h"
 #include "src/ui/scr_album.h"
 #include "src/ui/sheet.h"
@@ -123,7 +124,9 @@ static void on_track_tap(lv_event_t *e) {
 	const char **paths = malloc(ls.n * sizeof *paths);
 	if (!paths) return;
 	for (size_t i = 0; i < ls.n; i++) paths[i] = ls.tracks[i].path;
-	act->play(paths, ls.n, start, -1, tr(kinds[ls.kind].title), "");
+	char origin[64];
+	origin_now(origin, sizeof origin);
+	act->play(paths, ls.n, start, -1, tr(kinds[ls.kind].title), origin);
 	free(paths);
 }
 

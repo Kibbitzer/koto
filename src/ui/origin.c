@@ -13,6 +13,7 @@ static const struct {
 } names[] = {
 	{"album", SCR_ALBUM}, {"artist", SCR_ARTIST}, {"tracks", SCR_TRACKS}, {"playlist", SCR_PLAYLIST},
 	{"folders", SCR_FOLDERS}, {"files", SCR_FILES}, {"search", SCR_SEARCH}, {"sp_list", SCR_SP_LIST},
+	{"history", SCR_HISTORY_LIST},
 	{"show", SCR_SHOW}, /* a podcast show's page, its id the arg: a show queue's (the player's "show <id> ") */
 };
 

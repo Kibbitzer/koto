@@ -102,14 +102,15 @@ static void show_view(void) {
 	lv_label_set_text(s.toggle_label, s.grid_shown ? ICON_LIST : ICON_SQUARES_FOUR); /* the view it switches to */
 }
 
-/* The other view, from the top; the choice is the Audiobooks page's too. */
+/* The choice is shared with the Audiobooks page. */
 static void on_toggle(lv_event_t *e) {
 	(void)e;
+	vlist_place_t place = vlist_place(active()->list, s.grid_shown ? 2 : 1);
 	s.grid_shown = !s.grid_shown;
 	prefs_set("books.view", s.grid_shown ? "grid" : "list");
 	show_view();
 	refresh();
-	vlist_scroll_to(active()->list, 0);
+	vlist_restore_place(active()->list, s.grid_shown ? 2 : 1, place);
 }
 
 static void show(intptr_t arg, int32_t scroll_y) {

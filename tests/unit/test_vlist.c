@@ -596,6 +596,35 @@ static void test_rows_album_pair_hides_missing_cell(void) {
 	lv_obj_delete(row);
 }
 
+static void test_vlist_change_layout(void) {
+	ui_init();
+	lv_obj_t *parent = lv_obj_create(lv_screen_active());
+	lv_obj_remove_style_all(parent);
+	lv_obj_set_size(parent, 480, 624);
+	fx_t f = {0};
+	vlist_t *list = vlist_create(parent, 80, 240, make_row, bind_row, &f);
+	vlist_t *grid = vlist_create(parent, 300, 240, make_row, bind_row, &f);
+	vlist_set_count(list, 51);
+	vlist_set_count(grid, 26);
+	vlist_scroll_to(list, 135);
+	vlist_restore_place(grid, 2, vlist_place(list, 1));
+	CHECK(vlist_scroll_y(grid) == 135);
+	vlist_scroll_to(list, 240 + 80);
+	vlist_restore_place(grid, 2, vlist_place(list, 1));
+	CHECK(vlist_scroll_y(grid) == 240); /* second item, first pair */
+	vlist_scroll_to(list, 240 + 9 * 80 + 55);
+	vlist_restore_place(grid, 2, vlist_place(list, 1));
+	CHECK(vlist_scroll_y(grid) == 240 + 5 * 300);
+	vlist_restore_place(list, 1, vlist_place(grid, 2));
+	CHECK(vlist_scroll_y(list) == 240 + 10 * 80);
+	vlist_scroll_to_index(grid, 25);
+	vlist_restore_place(list, 1, vlist_place(grid, 2));
+	CHECK(vlist_scroll_y(list) == 240 + 51 * 80 + VLIST_BOTTOM_PAD - 624);
+	vlist_destroy(list);
+	vlist_destroy(grid);
+	lv_obj_delete(parent);
+}
+
 static void test_vlist_grid_jump_and_inset(void) {
 	ui_init();
 	lv_obj_t *parent = lv_obj_create(lv_screen_active());
@@ -1051,6 +1080,7 @@ void run_vlist_tests(void) {
 	RUN(test_title_room_follows_duration);
 	RUN(test_grouped_rows_follow_available_width);
 	RUN(test_grouped_row_rebound_before_layout);
+	RUN(test_vlist_change_layout);
 	RUN(test_vlist_grid_jump_and_inset);
 	RUN(test_album_rows_fit_strip_and_reclaim_width);
 	RUN(test_azstrip_visibility_and_eligibility);

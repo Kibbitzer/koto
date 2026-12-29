@@ -497,20 +497,40 @@ int32_t vlist_scroll_y(vlist_t *v) {
 	return lv_obj_get_scroll_y(v->scroller);
 }
 
-void vlist_scroll_to(vlist_t *v, int32_t y) {
-	/* Layout only when the scroller, its spacer or its parent is dirty: during fast-scroll or
-	 * autoscroll only a sibling (the bubble) or a row moved, and a full layer_top layout walk
-	 * would run twice in the same frame. */
+/* Layout only when the scroller, its spacer or its parent is dirty: during fast-scroll or
+ * autoscroll only a sibling (the bubble) or a row moved, and a full layer_top layout walk
+ * would run twice in the same frame. */
+static void ensure_layout(vlist_t *v) {
 	lv_obj_t *p = lv_obj_get_parent(v->scroller);
 	if (v->scroller->layout_inv || v->spacer->layout_inv || (p && p->layout_inv) || lv_obj_get_height(v->scroller) == 0)
 		lv_obj_update_layout(v->scroller);
+}
+
+void vlist_scroll_to(vlist_t *v, int32_t y) {
+	ensure_layout(v);
 	int32_t before = lv_obj_get_scroll_y(v->scroller);
 	lv_obj_scroll_to_y(v->scroller, y, LV_ANIM_OFF);
 	if (lv_obj_get_scroll_y(v->scroller) == before) refresh(v, false); /* a move already ran on_scroll -> refresh */
 }
 
+vlist_place_t vlist_place(vlist_t *v, size_t columns) {
+	int32_t y = LV_MAX(0, vlist_scroll_y(v));
+	if (!v->n || y < v->header_h) return (vlist_place_t){.header_y = y};
+	size_t row = vshorts_row(&v->shorts, v->row_h, y - v->header_h);
+	if (row >= v->n) row = v->n - 1;
+	if (row + 1 < v->n && 2LL * y >= row_y(v, row) + row_y(v, row + 1)) row++;
+	return (vlist_place_t){.item = row * columns, .header_y = -1};
+}
+
+void vlist_restore_place(vlist_t *v, size_t columns, vlist_place_t place) {
+	if (place.header_y >= 0) vlist_scroll_to(v, LV_MIN(place.header_y, v->header_h));
+	else if (place.item < columns) vlist_scroll_to(v, v->header_h); /* row zero without the header */
+	else vlist_scroll_to_item(v, place.item, columns);
+}
+
 void vlist_scroll_to_index(vlist_t *v, size_t index) {
-	int64_t max = row_y(v, v->n) + v->bottom_pad - v->view_h;
+	ensure_layout(v);
+	int64_t max = row_y(v, v->n) + v->bottom_pad - fs_view_h(v);
 	int64_t y = index == 0 ? 0 : row_y(v, index);
 	if (max < 0) max = 0;
 	vlist_scroll_to(v, (int32_t)(y > max ? max : y));

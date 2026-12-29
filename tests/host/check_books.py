@@ -169,6 +169,22 @@ def check_sorts(rig):
     return "Books tab: four sorts, In progress, Not started and Finished, kept"
 
 
+def check_view_place(rig):
+    rig.places()
+    rig.prefs("books.view=list", "books.sort=title")
+    out = rig.run(*PAGE, "reveal Zero Hour", "wait 300", "dumpg",
+                  "tap 370 85", "wait 600", "dumpg", "tap 370 85", "wait 600", "dumpg")
+    pages = [labels(part + "dumpg: end\n") for part in out.split("dumpg: end")[:-1]]
+    assert len(pages) == 3, out
+    # The first visible list title (aligned with vlist_place's row midpoint) stays in the first pair
+    # and is still visible on return.
+    first = min((y, t) for _, y, _, _, t in pages[0] if t in TITLES and y >= 90)[1]
+    assert first != "Amber", pages[0]
+    assert any(t == first and y < 470 for _, y, _, _, t in pages[1]), pages[1]
+    assert any(t == first and 90 <= y < 400 for _, y, _, _, t in pages[2]), pages[2]
+    return "Changing view keeps the current book visible"
+
+
 def main():
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
@@ -176,6 +192,7 @@ def main():
         rig = Rig(Path(d))
         print(check_card(rig))
         print(check_sorts(rig))
+        print(check_view_place(rig))
     print("books: ok")
 
 

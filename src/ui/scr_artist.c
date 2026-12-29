@@ -342,6 +342,7 @@ static void save_view(void *ud) {
 
 static void on_toggle(lv_event_t *e) {
 	(void)e;
+	vlist_place_t place = vlist_place(active()->list, s.grid_shown ? 2 : 1);
 	vlist_set_count(active()->list, 0); /* the hidden view keeps no rows bound */
 	s.grid_shown = !s.grid_shown;
 	if (!s.view_saving) {
@@ -351,7 +352,7 @@ static void on_toggle(lv_event_t *e) {
 	show_view();
 	sync_play();
 	refresh();
-	vlist_scroll_to(active()->list, 0);
+	vlist_restore_place(active()->list, s.grid_shown ? 2 : 1, place);
 	refresh_bg();
 }
 

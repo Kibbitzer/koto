@@ -53,6 +53,15 @@ void vlist_rebind_all(void);
 void vlist_set_right_inset(vlist_t *, int32_t inset);
 int32_t vlist_scroll_y(vlist_t *);
 void vlist_scroll_to(vlist_t *, int32_t y);
+/* Changing between a list and a grid of the same items: keep the header's scroll
+ * while it is visible, otherwise the first item at least halfway in view. */
+typedef struct {
+	size_t item;
+	int32_t header_y; /* -1 once the header has scrolled away */
+} vlist_place_t;
+vlist_place_t vlist_place(vlist_t *, size_t columns);
+void vlist_restore_place(vlist_t *, size_t columns, vlist_place_t place);
+
 /* Puts row `index` at the top, clamped to the end of the list (its bottom pad in view); index 0 is
  * the very top (the header too). */
 void vlist_scroll_to_index(vlist_t *, size_t index);

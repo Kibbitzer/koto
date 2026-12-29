@@ -73,6 +73,8 @@ static const struct decoder_ops *ops_for_path(const char *path) {
 		return &dec_flac_ops;
 	if (strcasecmp(dot, ".mp3") == 0)
 		return &dec_mp3_ops;
+	if (strcasecmp(dot, ".aac") == 0)
+		return &dec_adts_ops;
 	if (strcasecmp(dot, ".m4a") == 0 || strcasecmp(dot, ".m4b") == 0)
 		return &mp4_by_codec;
 	if (strcasecmp(dot, ".dsf") == 0 || strcasecmp(dot, ".dff") == 0)

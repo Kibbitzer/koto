@@ -435,7 +435,7 @@ bool library_extinf(void *l, const char *abs, char *out, size_t cap);
  * the keys are (lib_foldkey: case and accents, punctuation and articles
  * kept), and also taken as a sort key (lib_sortkey: leading punctuation, and
  * with the articles rule a leading article, dropped, as the keys have them); a
- * key matches when it starts with or holds either, the LIKE wildcards % _ \ in them matching only
+ * key matches when it contains the folded query or starts with the sort key. LIKE wildcards % _ \ match only
  * themselves. Artists and playlists (the card's files) match by name; albums by title or shown artist; tracks
  * by title, artist (artists' row: the album artist, else the artist) or album
  * title. Within each group: a match on the result's own name starting with

@@ -72,6 +72,13 @@ static bool add_rows(library_t *l) {
 		t = tags(title, "Filler", "Fill");
 		ok = library_writer_put(w, rel, 1, 100, &t, 1);
 	}
+	const char *night[] = {"The Night", "In the Night", "Goodnight", "Midnight"};
+	for (size_t i = 0; ok && i < sizeof night / sizeof *night; i++) {
+		char path[64];
+		snprintf(path, sizeof path, "Dusk/%zu.flac", i);
+		t = tags(night[i], "Knight", "Midnight");
+		ok = library_writer_put(w, path, 1, 100, &t, 1);
+	}
 	t = tags("100% Pure", "Percent", "Pure");
 	ok = ok && library_writer_put(w, "Percent/Pure/01.flac", 1, 100, &t, 1);
 	t = tags("000", "Percent", "Pure");
@@ -223,6 +230,10 @@ static void test_library_search_articles(void) {
 	lib_search_t *r = search("the");
 	CHECK(track_at(r, "Other One") >= 0);
 	CHECK(track_at(r, "Come Together") >= 0);
+	r = search("the night");
+	CHECK(r->n_tracks == 2 && track_at(r, "The Night") == 0 && track_at(r, "In the Night") == 1);
+	CHECK(r->n_artists == 0 && r->n_albums == 0);
+	CHECK(track_at(search("night"), "Goodnight") >= 0);
 }
 
 static void test_library_search_wildcards(void) {

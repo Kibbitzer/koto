@@ -38,22 +38,29 @@ bool hilite_find(const char *text, const char *query, size_t *start, size_t *len
 	size_t fq = lib_foldkey(trimmed, q, sizeof q);
 	if (fq == 0) return false;
 	for (size_t i = 0; text[i]; i += char_at(text + i)) {
-		/* The folded characters from i on, until they hold the query or part of them differs. */
-		size_t have = 0;
-		for (size_t j = i; text[j]; j += char_at(text + j)) {
-			char one[5], piece[16];
-			size_t n = char_at(text + j);
-			memcpy(one, text + j, n);
-			one[n] = '\0';
-			size_t pn = lib_foldkey(one, piece, sizeof piece);
-			if (j == i && pn == 0) break; /* a match does not start on a character that folds to nothing */
-			size_t take = pn < fq - have ? pn : fq - have;
-			if (memcmp(piece, q + have, take) != 0) break;
-			have += take;
-			if (have == fq) {
-				*start = i;
-				*len = j + n - i;
-				return true;
+		/* A folded letter can expand to two, e.g. ß -> ss. Try either start,
+		 * always highlighting the entire source character. */
+		size_t attempts = 1;
+		for (size_t skip = 0; skip < attempts; skip++) {
+			size_t have = 0;
+			for (size_t j = i; text[j]; j += char_at(text + j)) {
+				char one[5], piece[16];
+				size_t n = char_at(text + j);
+				memcpy(one, text + j, n);
+				one[n] = '\0';
+				size_t pn = lib_foldkey(one, piece, sizeof piece);
+				if (j == i && pn == 0) break; /* a match does not start on a character that folds to nothing */
+				size_t offset = j == i ? skip : 0;
+				if (j == i && pn == 2 && (unsigned char)piece[1] < 128 && piece[1] == q[0]) attempts = 2;
+				pn -= offset;
+				size_t take = pn < fq - have ? pn : fq - have;
+				if (memcmp(piece + offset, q + have, take) != 0) break;
+				have += take;
+				if (have == fq) {
+					*start = i;
+					*len = j + n - i;
+					return true;
+				}
 			}
 		}
 	}

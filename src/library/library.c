@@ -431,10 +431,10 @@ enum {
 	" row_number() OVER (PARTITION BY k ORDER BY c DESC, n) i FROM g)"
 
 /* The search queries take the LIKE patterns of the query's two keys (see
- * library_search): ?1 and ?3 match a key starting with them, ?2 and ?4 one
- * holding them; ?5 = limit. */
+ * library_search): ?1 and ?3 match a key starting with them, ?2 matches the full
+ * folded query anywhere. Only a prefix can have lost a leading article. ?5 = limit. */
 #define SEARCH_STARTS(k) "(" k " LIKE ?1 ESCAPE '\\' OR " k " LIKE ?3 ESCAPE '\\')"
-#define SEARCH_HOLDS(k) "(" k " LIKE ?2 ESCAPE '\\' OR " k " LIKE ?4 ESCAPE '\\')"
+#define SEARCH_HOLDS(k) "(" k " LIKE ?2 ESCAPE '\\' OR " k " LIKE ?3 ESCAPE '\\')"
 #define ARTIST_COLS                                                                                                \
 	"SELECT ar.id, ar.name,"                                                                                       \
 	" (SELECT count(DISTINCT album_id) FROM tracks WHERE artist_id = ar.id AND is_book = 0),"                      \
@@ -628,15 +628,15 @@ static const char *const ui_sql[Q_COUNT] = {
 	/* Stage 2: covering-index UNION using instr() (keys are always lowercase), fetching full tracks rows only for matches. */
 	[Q_SEARCH_TRACKS_INDEX] = "WITH matched(id) AS ("
 							  "SELECT id FROM tracks INDEXED BY tracks_book_title"
-							  " WHERE is_book = 0 AND (instr(title_key, ?1) > 0 OR instr(title_key, ?2) > 0)"
+							  " WHERE is_book = 0 AND (instr(title_key, ?1) > 0 OR (title_key >= ?2 AND title_key < ?4))"
 							  " UNION SELECT id FROM tracks INDEXED BY tracks_artist_id"
-							  " WHERE is_book = 0 AND artist_id IN (SELECT id FROM artists WHERE instr(name_key, ?1) > 0 OR instr(name_key, ?2) > 0)"
+							  " WHERE is_book = 0 AND artist_id IN (SELECT id FROM artists WHERE instr(name_key, ?1) > 0 OR (name_key >= ?2 AND name_key < ?4))"
 							  " UNION SELECT id FROM tracks INDEXED BY tracks_album_id"
-							  " WHERE is_book = 0 AND album_id IN (SELECT id FROM albums WHERE tracks > 0 AND (instr(title_key, ?1) > 0 OR instr(title_key, ?2) > 0))"
+							  " WHERE is_book = 0 AND album_id IN (SELECT id FROM albums WHERE tracks > 0 AND (instr(title_key, ?1) > 0 OR (title_key >= ?2 AND title_key < ?4)))"
 							  ") " TRACK_COLS " LEFT JOIN artists ar ON ar.id = t.artist_id"
 							  " WHERE t.id IN (SELECT id FROM matched)"
 							  " ORDER BY CASE WHEN (t.title_key >= ?1 AND t.title_key < ?3) OR (t.title_key >= ?2 AND t.title_key < ?4) THEN 0"
-							  " WHEN instr(t.title_key, ?1) > 0 OR instr(t.title_key, ?2) > 0 THEN 1"
+							  " WHEN instr(t.title_key, ?1) > 0 THEN 1"
 							  " WHEN (ar.name_key >= ?1 AND ar.name_key < ?3) OR (ar.name_key >= ?2 AND ar.name_key < ?4)"
 							  " OR (a.title_key >= ?1 AND a.title_key < ?3) OR (a.title_key >= ?2 AND a.title_key < ?4) THEN 2"
 							  " ELSE 3 END, t.title_key, t.path LIMIT ?5",
@@ -2949,18 +2949,17 @@ bool library_playlist_by_path(library_t *l, const char *rel, lib_playlist_t *out
 /* The LIKE patterns of a key: starts with it ("k%") and holds it ("%k%"),
  * with % _ \ escaped by \. Each needs 2 * strlen(key) + 3 bytes. */
 static void search_patterns(const char *key, char *starts, char *holds) {
-	char *a = starts, *b = holds;
-	*b++ = '%';
+	char *a = starts;
 	for (const char *p = key; *p; p++) {
-		if (*p == '%' || *p == '_' || *p == '\\') {
+		if (*p == '%' || *p == '_' || *p == '\\')
 			*a++ = '\\';
-			*b++ = '\\';
-		}
 		*a++ = *p;
-		*b++ = *p;
 	}
 	memcpy(a, "%", 2);
-	memcpy(b, "%", 2);
+	if (holds) {
+		holds[0] = '%';
+		memcpy(holds + 1, starts, (size_t)(a - starts) + 2);
+	}
 }
 
 static bool is_space(char c) {
@@ -2969,13 +2968,13 @@ static bool is_space(char c) {
 
 /* Runs a search query over the patterns, reading each row with read into
  * out (rows of size bytes, at most cap); false on an error. */
-static bool search_run(library_t *l, int which, char pat[4][2 * LIB_SEARCH_MAX_BYTES + 3], void *out, size_t size,
+static bool search_run(library_t *l, int which, char pat[3][2 * LIB_SEARCH_MAX_BYTES + 3], void *out, size_t size,
 					   size_t cap, size_t *n, void (*read)(const library_t *, sqlite3_stmt *, void *)) {
 	*n = 0;
 	sqlite3_stmt *s = query(l, which);
 	if (!s)
 		return false;
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < 3; i++)
 		sqlite3_bind_text(s, i + 1, pat[i], -1, SQLITE_STATIC);
 	sqlite3_bind_int64(s, 5, i64(cap));
 	int rc = SQLITE_DONE;
@@ -3024,7 +3023,7 @@ static bool prefix_upper(const char *key, char *hi, size_t cap) {
 }
 
 static bool search_artists_fast(library_t *l, const char *folded, const char *sorted,
-								char pat[4][2 * LIB_SEARCH_MAX_BYTES + 3], lib_artist_t *out, size_t cap, size_t *n) {
+								char pat[3][2 * LIB_SEARCH_MAX_BYTES + 3], lib_artist_t *out, size_t cap, size_t *n) {
 	*n = 0;
 	bool fresh = summary_fresh(l);
 	char f_hi[LIB_SEARCH_MAX_BYTES + 2];
@@ -3051,7 +3050,7 @@ static bool search_artists_fast(library_t *l, const char *folded, const char *so
 }
 
 static bool search_albums_fast(library_t *l, const char *folded, const char *sorted,
-							   char pat[4][2 * LIB_SEARCH_MAX_BYTES + 3], lib_album_t *out, size_t cap, size_t *n) {
+							   char pat[3][2 * LIB_SEARCH_MAX_BYTES + 3], lib_album_t *out, size_t cap, size_t *n) {
 	*n = 0;
 	char f_hi[LIB_SEARCH_MAX_BYTES + 2], s_hi[LIB_SEARCH_MAX_BYTES + 2];
 	if (prefix_upper(folded, f_hi, sizeof f_hi) && prefix_upper(sorted, s_hi, sizeof s_hi)) {
@@ -3082,7 +3081,7 @@ static bool search_albums_fast(library_t *l, const char *folded, const char *sor
 }
 
 static bool search_tracks_fast(library_t *l, const char *folded, const char *sorted,
-							   char pat[4][2 * LIB_SEARCH_MAX_BYTES + 3], lib_track_t *out, size_t cap, size_t *n) {
+							   char pat[3][2 * LIB_SEARCH_MAX_BYTES + 3], lib_track_t *out, size_t cap, size_t *n) {
 	*n = 0;
 	char f_hi[LIB_SEARCH_MAX_BYTES + 2], s_hi[LIB_SEARCH_MAX_BYTES + 2];
 	bool f_ok = prefix_upper(folded, f_hi, sizeof f_hi);
@@ -3165,9 +3164,9 @@ bool library_search(library_t *l, const char *q, lib_search_t *out) {
 	lib_sortkey(text, lib_strip_articles(), sorted, sizeof sorted);
 	if (strcmp(sorted, "\xff") == 0)
 		memcpy(sorted, folded, sizeof sorted);
-	char pat[4][2 * LIB_SEARCH_MAX_BYTES + 3];
+	char pat[3][2 * LIB_SEARCH_MAX_BYTES + 3];
 	search_patterns(folded, pat[0], pat[1]);
-	search_patterns(sorted, pat[2], pat[3]);
+	search_patterns(sorted, pat[2], NULL);
 	bool ok = search_artists_fast(l, folded, sorted, pat, out->artists, sizeof out->artists / sizeof out->artists[0], &out->n_artists) &&
 			  search_albums_fast(l, folded, sorted, pat, out->albums, sizeof out->albums / sizeof out->albums[0], &out->n_albums) &&
 			  search_run(l, Q_SEARCH_PLAYLISTS, pat, out->playlists, sizeof out->playlists[0], sizeof out->playlists / sizeof out->playlists[0],

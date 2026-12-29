@@ -48,6 +48,8 @@
  *                              or "reveal: none". The same script lands on the same place in every run, whatever the
  *                              load (a drag's fling does not)
  *   tapon <text>               reveal, then a tap on the label's centre: "tapon: <x> <y>", or "tapon: none" (no tap)
+ *   fingeron <dy> <text>       reveal, the label then brought to the middle of its list, and a finger down dy below its
+ *                              centre at once (as `finger x y`): "fingeron: <x> <y>" or "fingeron: none"
  *   tapwait <text>             tapon as soon as the label is there, for at most 30 s
  *   scanevent <started|progress <files>|covers <checked> <total> [made]|done [files]|failed>  that library event into the UI (ui_library_event), as a scan
  *                              would send it; the library itself is not touched (test-only: a scan held mid-way)
@@ -1373,6 +1375,25 @@ static bool radio_line(const char *l) {
 	return true;
 }
 
+/* A finger down dy below the label's centre, the label in the middle of its list if that can scroll so far. */
+static void fingeron(int dy, const char *text) {
+	lv_area_t a;
+	lv_obj_t *root = nav_current() ? nav_current()->root : NULL, *l, *sc;
+	if (!root || !reveal(text, &a) || !(l = find_label(root, text))) {
+		printf("fingeron: none\n");
+		return;
+	}
+	if ((sc = scroller_of(l))) {
+		lv_obj_scroll_by_bounded(sc, 0, (REVEAL_TOP + REVEAL_BOTTOM) / 2 - (a.y1 + a.y2) / 2, LV_ANIM_OFF);
+		lv_refr_now(v.disp);
+		if ((l = find_label(root, text))) lv_obj_get_coords(l, &a);
+	}
+	v.finger = true;
+	v.finger_read = false;
+	v.finger_at = (lv_point_t){(a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2 + dy};
+	printf("fingeron: %d %d\n", (int)v.finger_at.x, (int)v.finger_at.y);
+}
+
 /* A tap on the label from here, or "tapon: none". */
 static void tapon(const char *text) {
 	lv_area_t a;
@@ -1564,6 +1585,8 @@ static void step(lv_timer_t *t) {
 				printf("reveal: none\n");
 		} else if (strncmp(l, "tapon ", 6) == 0) {
 			tapon(l + 6);
+		} else if (sscanf(l, "fingeron %d %511[^\n]", &v.y0, arg) == 2) {
+			fingeron(v.y0, arg);
 		} else if (strncmp(l, "tapwait ", 8) == 0) {
 			v.act = ACT_TAPWAIT;
 			v.dur = 30000;

@@ -59,7 +59,7 @@ def slow_card(rig):
     print("ok: leaving the page cancels deferred playback")
 
     # The last two rows stay visible while checks remove the ones above. Hold the second copy of song 0.
-    out = rig.run(*page, "reveal Song 00001", "wait 120", "finger 175 650", "wait 850", "finger up",
+    out = rig.run(*page, "fingeron 80 Song 00001", "wait 850", "finger up",
                   "wait 2500", "dump", "depth", "tapon Remove from playlist", "wait 300")
     sheet = [t for _, t in dumps(out)[0] if not "\ue000" <= t[:1] <= "\uf8ff"]  # without the icons
     assert sheet[-5:] == ["Play next", "Queue", "Unfavourite", "Add to playlist…", "Remove from playlist"], sheet

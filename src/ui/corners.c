@@ -7,7 +7,7 @@
 #include "lvgl.h"
 #include "src/core/prefs.h"
 
-#define CORNER_MAX 40
+#define CORNER_MAX 56
 #define CORNER_AA 4
 #define CORNER_SIZE (CORNER_MAX * CORNER_MAX)
 

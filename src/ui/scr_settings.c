@@ -86,7 +86,7 @@ typedef enum {
 
 /* The rows with a switch in place of a value and a caret. */
 static bool is_switch(row_id_t id) {
-	return id == ROW_ADB || id == ROW_OTA_AUTO || id == ROW_STANDBY || id == ROW_KEYS_DARK || id == ROW_NEXT_FORWARD || id == ROW_ARTICLES || id == ROW_PANEL_CAL || id == ROW_NP_ON_PLAY || id == ROW_ROUNDED || id == ROW_BOLD_TEXT || id == ROW_DYN_ACCENT;
+	return id == ROW_ADB || id == ROW_OTA_AUTO || id == ROW_STANDBY || id == ROW_KEYS_DARK || id == ROW_NEXT_FORWARD || id == ROW_ARTICLES || id == ROW_PANEL_CAL || id == ROW_NP_ON_PLAY || id == ROW_BOLD_TEXT || id == ROW_DYN_ACCENT;
 }
 
 /* The articles row's name if it fits beside the switch, else the stacked name and its second line. */
@@ -117,9 +117,9 @@ static const char *const skip_names[] = {TR_MARK("15 s"), TR_MARK("30 s"), TR_MA
 static const char *const skip_prefs[] = {"15", "30", "45", "60"};
 #define SKIP_N 4
 /* TR: the corner radius presets; "Off" is a level ("Off" elsewhere in the settings). */
-static const char *const corner_names[] = {TR_MARK("Off"), TR_MARK("20 px"), TR_MARK("28 px"), TR_MARK("36 px")};
-static const int corner_radii[] = {0, 20, 28, 36};
-#define CORNER_N 4
+static const char *const corner_names[] = {TR_MARK("Off"), TR_MARK("20 px"), TR_MARK("28 px"), TR_MARK("36 px"), TR_MARK("44 px"), TR_MARK("48 px"), TR_MARK("56 px")};
+static const int corner_radii[] = {0, 20, 28, 36, 44, 48, 56};
+#define CORNER_N 7
 
 static struct {
 	nav_screen_t scr[PG_COUNT];
@@ -1089,6 +1089,7 @@ static void on_row(lv_event_t *e) {
 		bool on = strcmp(prefs_get("ui.bold_text", "0"), "1") != 0;
 		prefs_set("ui.bold_text", on ? "1" : "0");
 		theme_set_bold(on);
+		nav_relayout_headers();
 		refresh_display();
 		break;
 	}
@@ -1250,6 +1251,9 @@ static void make_icon_row(lv_obj_t *card, row_id_t id, const char *glyph, const 
 	int32_t name_w = CARD_W - ICON_TEXT_X - right, value_w = name_w;
 	if (has_value) {
 		int32_t nw = lv_text_get_width(name, (uint32_t)strlen(name), type_body, 0);
+		/* room for bold (wider) too, else name wraps to an invisible 2nd line */
+		int32_t nwb = lv_text_get_width(name, (uint32_t)strlen(name), &inter_semibold_28, 0);
+		if (nwb > nw) nw = nwb;
 		if (nw > name_w - VALUE_GAP - VALUE_MIN_W) nw = name_w - VALUE_GAP - VALUE_MIN_W;
 		value_w = name_w - nw - VALUE_GAP;
 		name_w = nw;
@@ -1281,6 +1285,9 @@ static void make_row(lv_obj_t *group, row_id_t id, const char *name, bool stacke
 	int32_t name_w = CARD_W - KIT_MARGIN - right, value_w = name_w;
 	if (has_value && !stacked) { /* the name as wide as its text, the value the rest */
 		int32_t nw = lv_text_get_width(name, (uint32_t)strlen(name), type_body, 0);
+		/* room for bold (wider) too, else name wraps to an invisible 2nd line */
+		int32_t nwb = lv_text_get_width(name, (uint32_t)strlen(name), &inter_semibold_28, 0);
+		if (nwb > nw) nw = nwb;
 		if (nw > name_w - VALUE_GAP - VALUE_MIN_W) nw = name_w - VALUE_GAP - VALUE_MIN_W;
 		value_w = name_w - nw - VALUE_GAP;
 		name_w = nw;

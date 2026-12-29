@@ -467,6 +467,8 @@ static void layout(header_t *h) {
 	int32_t room = SCREEN_W - 2 * side - 2 * TITLE_GAP;
 	bool title_up = title_wanted(h);
 	h->title_up = title_up;
+	/* remeasure: font can change (bold toggle) after title was set */
+	h->title_full = text_width(h->title, h->text);
 	int32_t title_w = title_up ? h->title_full : 0;
 	if (title_w > room) title_w = room;
 	if (title_w < 0) title_w = 0;
@@ -474,6 +476,7 @@ static void layout(header_t *h) {
 	set_shown(h->title, title_up);
 	if (!h->back) return;
 
+	h->back_full = text_width(h->back_label, lv_label_get_text(h->back_label));
 	int32_t w = h->back_full;
 	int32_t beside = (SCREEN_W - title_w) / 2 - TITLE_GAP - h->label_x - BACK_PAD;
 	if (w > BACK_LABEL_MAX) w = BACK_LABEL_MAX;
@@ -632,6 +635,11 @@ void nav_header_set_right(lv_obj_t *header, int32_t right_w) {
 	if (!h) return;
 	h->right_w = right_w > 0 ? right_w : 0;
 	layout(h);
+}
+
+void nav_relayout_headers(void) {
+	for (int i = 0; i < HEADERS_MAX; i++)
+		if (headers[i].bar) layout(&headers[i]);
 }
 
 void nav_header_set_title(lv_obj_t *header, const char *title) {

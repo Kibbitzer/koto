@@ -59,11 +59,11 @@
 #define ALT_COVER_Y 0
 #define ALT_COVER_W W
 #define ALT_COVER_H 480
-#define ALT_COVER_SCALE 307 /* ~480 / 400 * 256 */
+#define ALT_COVER_SCALE 308 /* 480 / 400 * 256, rounds up so it fully fills 480 */
 #define ALT_TITLE_Y (ALT_COVER_H + 20)
 #define ALT_ARTIST_Y (ALT_TITLE_Y + 36)
-#define ALT_BAR_Y 608
-#define ALT_TRANSPORT_Y 688
+#define ALT_BAR_Y 626
+#define ALT_TRANSPORT_Y 748
 #define GRAD_TOP 25 /* the gradient holds the cover's colour above this row, then fades to bg at the page's foot */
 /* The reflection's strip: as wide as the cover and its soft sides, from the gap under the cover. */
 #define REFL_X (COVER_X - BACKDROP_REFL_PAD)
@@ -89,12 +89,12 @@
 #define SKIP_COMMIT 80 /* a track swipe let go of this far out skips: a thumb's from a side ends 75-150 px out, slowly (recorded on the R1) */
 #define UPNEXT_Y 718 /* the Up next bar: x 16-464, y 718-782 */
 #define UPNEXT_H 64
-#define BADGE_RIGHT 456 /* the format badge's right edge, centred on y 32 */
+#define BADGE_RIGHT 456 /* format badge right edge == heart right edge */
 #define LINES_X 16 /* the title and artist lines' hold target: from the cover's foot to the artist line's, up to the heart's target */
 #define LINES_Y 464
 #define LINES_W 376
 #define LINES_H 82
-#define BADGE_RADIUS 7
+#define BADGE_RADIUS 6
 #define BADGE_MAX_W 140
 #define SRC_HALF 160 /* the source line is x 80-400 when nothing is in its way */
 /* The close target, from the top-left corner. Taps on the R1 land around (70, 72), well right of and below the
@@ -102,7 +102,8 @@
 #define CLOSE_W 112
 #define CLOSE_H 128
 #define LOGO_GAP 5 /* between a service's logo and the badge's text */
-#define BADGE_H 29      /* a Caption line, 2 px of padding and the 1 px outline on each side */
+#define BADGE_H 27      /* a Caption line, 1 px padding and the 1 px outline on each side (~5% smaller) */
+#define BADGE_PAD_H 7
 /* A swipe up that begins on the Up next bar raises the Queue sheet. Fed mirrored (y' = H - y),
  * as the mini player's pull-up is: a press at y' >= this (y < UPNEXT_Y) never begins one. */
 #define SHEET_PULL_DEAD (H - UPNEXT_Y + 1)
@@ -1109,9 +1110,56 @@ static int32_t np_cover_h(void);
 static uint32_t np_cover_scale(void);
 static int32_t np_seek_top(void);
 static void place_badge_current(void);
+static void paint_alt_overlay(void);
+
+static bool cover_dark(void) {
+	uint32_t c = np.dominant ? np.dominant : style_rgb(ROLE_BG);
+	uint8_t r = (uint8_t)((c >> 16) & 0xff), g = (uint8_t)((c >> 8) & 0xff), b = (uint8_t)(c & 0xff);
+	int lum = (int)r * 30 + (int)g * 59 + (int)b * 11; /* 0..25500 */
+	return lum < 12800;
+}
+
+static void paint_alt_overlay(void) {
+	if (!np.ready) return;
+	lv_obj_t *down = lv_obj_get_parent(np.down_icon);
+	if (!np.alt) {
+		lv_obj_set_style_bg_opa(down, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
+		style_apply(np.down_icon, PROP_TEXT, ROLE_TEXT, 0);
+		style_apply(np.queue_icon, PROP_TEXT, ROLE_TEXT, 0);
+		lv_obj_set_style_shadow_width(np.down_icon, 0, 0);
+		lv_obj_set_style_shadow_opa(np.down_icon, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_shadow_width(np.queue_icon, 0, 0);
+		lv_obj_set_style_shadow_opa(np.queue_icon, LV_OPA_TRANSP, 0);
+		return;
+	}
+	bool dark = cover_dark();
+	lv_color_t c = dark ? lv_color_white() : lv_color_black();
+	lv_obj_set_style_bg_opa(down, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_text_color(np.down_icon, c, 0);
+	lv_obj_set_style_text_color(np.queue_icon, c, 0);
+	if (dark) {
+		lv_obj_set_style_shadow_color(np.down_icon, lv_color_black(), 0);
+		lv_obj_set_style_shadow_width(np.down_icon, 18, 0);
+		lv_obj_set_style_shadow_opa(np.down_icon, LV_OPA_40, 0);
+		lv_obj_set_style_shadow_offset_x(np.down_icon, 0, 0);
+		lv_obj_set_style_shadow_offset_y(np.down_icon, 1, 0);
+		lv_obj_set_style_shadow_color(np.queue_icon, lv_color_black(), 0);
+		lv_obj_set_style_shadow_width(np.queue_icon, 18, 0);
+		lv_obj_set_style_shadow_opa(np.queue_icon, LV_OPA_40, 0);
+		lv_obj_set_style_shadow_offset_x(np.queue_icon, 0, 0);
+		lv_obj_set_style_shadow_offset_y(np.queue_icon, 1, 0);
+	} else {
+		lv_obj_set_style_shadow_width(np.down_icon, 0, 0);
+		lv_obj_set_style_shadow_opa(np.down_icon, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_shadow_width(np.queue_icon, 0, 0);
+		lv_obj_set_style_shadow_opa(np.queue_icon, LV_OPA_TRANSP, 0);
+	}
+}
 
 static void apply_layout(void) {
-	bool alt = np.alt;
+	bool alt = np.alt && !np.live;
 	lv_obj_t *down = lv_obj_get_parent(np.down_icon);
 	int32_t bar_y = alt ? ALT_BAR_Y : BAR_Y;
 	int32_t seek_top = np_seek_top();
@@ -1123,7 +1171,7 @@ static void apply_layout(void) {
 	lv_obj_set_size(np.cover_box, np_cover_w(), np_cover_h());
 	lv_obj_set_style_radius(np.cover_box, alt ? 0 : KIT_R_COVER_L, 0);
 	lv_image_set_scale(np.cover_img, np_cover_scale());
-	lv_image_set_inner_align(np.cover_img, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_inner_align(np.cover_img, alt ? LV_IMAGE_ALIGN_TOP_LEFT : LV_IMAGE_ALIGN_CENTER);
 	lv_obj_set_pos(np.lyr_btn, np_cover_w() - 12 - LYR_BTN_CHIP, np_cover_h() - 12 - LYR_BTN_CHIP);
 
 	lv_obj_set_flag(np.from_label, LV_OBJ_FLAG_HIDDEN, alt);
@@ -1133,17 +1181,15 @@ static void apply_layout(void) {
 	lv_obj_set_flag(np.upnext_bar, LV_OBJ_FLAG_HIDDEN, alt);
 
 	if (alt) {
-		/* Dark circular scrims keep Back and Queue legible over any cover. */
+		/* Overlay controls over full-bleed cover; contrast painted by paint_alt_overlay(). */
 		lv_obj_set_pos(down, 8, 8);
 		lv_obj_set_size(down, 64, 64);
 		lv_obj_set_style_radius(down, LV_RADIUS_CIRCLE, 0);
-		style_bg(down, ROLE_BLACK);
-		lv_obj_set_style_bg_opa(down, 100, 0);
+		lv_obj_set_style_bg_opa(down, LV_OPA_TRANSP, 0);
 		lv_obj_align(np.down_icon, LV_ALIGN_CENTER, 0, 0);
 		lv_obj_set_pos(np.queue_btn, W - 8 - 64, 8);
 		lv_obj_set_style_radius(np.queue_btn, LV_RADIUS_CIRCLE, 0);
-		style_bg(np.queue_btn, ROLE_BLACK);
-		lv_obj_set_style_bg_opa(np.queue_btn, 100, 0);
+		lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
 
 		lv_obj_set_pos(np.title_box, 40, ALT_TITLE_Y);
 		lv_obj_set_pos(np.artist, 40, ALT_ARTIST_Y);
@@ -1184,11 +1230,12 @@ static void apply_layout(void) {
 	lv_obj_set_pos(np.next, 332 - 36, transport_y - 36);
 	lv_obj_set_pos(np.repeat_btn, 424 - 36, transport_y - 36);
 	pulldown_reset(&np.pd, seek_top, seek_top + (SEEK_BOTTOM - SEEK_TOP));
+	paint_alt_overlay();
 }
 
 void nowplaying_layout_changed(void) {
 	if (!np.ready) return;
-	np.alt = alt_layout_pref();
+	np.alt = alt_active();
 	apply_layout();
 	if (np.bound) place_badge_current(); /* reposition badge/text for mode */
 	paint_controls();
@@ -1387,8 +1434,8 @@ void nowplaying_create(lv_obj_t *parent) {
 	style_apply(np.format, PROP_BORDER, ROLE_NP_DIM, 0);
 	lv_obj_set_style_border_width(np.format, 1, 0);
 	lv_obj_set_style_radius(np.format, BADGE_RADIUS, 0);
-	lv_obj_set_style_pad_ver(np.format, 2, 0);
-	lv_obj_set_style_pad_hor(np.format, 8, 0);
+	lv_obj_set_style_pad_ver(np.format, 1, 0);
+	lv_obj_set_style_pad_hor(np.format, BADGE_PAD_H, 0);
 	lv_obj_set_style_text_align(np.format, LV_TEXT_ALIGN_CENTER, 0);
 	lv_label_set_long_mode(np.format, LV_LABEL_LONG_MODE_CLIP);
 	lv_obj_remove_flag(np.format, LV_OBJ_FLAG_CLICKABLE);
@@ -1469,7 +1516,7 @@ void nowplaying_create(lv_obj_t *parent) {
 	np.body_opa = LV_OPA_COVER;
 	style_listen(theme_changed);
 	np.ready = true;
-	np.alt = alt_layout_pref();
+	np.alt = alt_active();
 	apply_layout();
 }
 
@@ -1533,13 +1580,13 @@ static void place_badge(const char *text, logo_t logo) {
 		lv_text_get_size(&lsz, logo.glyph, logo.font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 		lead = text[0] ? lsz.x + LOGO_GAP : lsz.x - 1; /* the logo alone fills the text's room */
 	}
-	int32_t w = lead + sz.x + 1 + 2 * 8 + 2; /* the logo, the text, the padding and the outline */
+	int32_t w = lead + sz.x + 1 + 2 * BADGE_PAD_H + 2; /* the logo, the text, the padding and the outline */
 	if (w > BADGE_MAX_W) w = BADGE_MAX_W; /* the label clips */
-	lv_obj_set_style_pad_left(np.format, 8 + lead, 0);
+	lv_obj_set_style_pad_left(np.format, BADGE_PAD_H + lead, 0);
 	set_text(np.format, text);
 	int32_t right = BADGE_RIGHT;
 	int32_t cy = np.alt ? ALT_ARTIST_Y + lv_font_get_line_height(type_np_body) / 2 : 32;
-	show_logo(np.format_logo, logo, right - w + 1 + 8, cy);
+	show_logo(np.format_logo, logo, right - w + 1 + BADGE_PAD_H, cy);
 	lv_obj_set_size(np.format, w, BADGE_H);
 	lv_obj_set_pos(np.format, right - w, cy - BADGE_H / 2);
 	int32_t tw = w + 16 > 64 ? w + 16 : 64;
@@ -1629,6 +1676,11 @@ static bool alt_layout_pref(void) {
 	return strcmp(prefs_get("np.alt_layout", "0"), "0") != 0;
 }
 
+/* Alt/fullscreen cover layout: only for non-radio tracks when enabled. */
+static bool alt_active(void) {
+	return alt_layout_pref() && !np.live && !ui_is_station(np.path);
+}
+
 /* During the mini-player morph the cover animates to the standard 400x400 geometry (morph_px is COVER-sized). */
 static int32_t np_cover_x(void) {
 	return np.alt && !np.morphing ? ALT_COVER_X : COVER_X;
@@ -1654,10 +1706,9 @@ static int32_t np_seek_top(void) {
 	return np.alt ? ALT_BAR_Y - 32 : SEEK_TOP;
 }
 
-/* Alt shows the reflection's gradient strip full width without a cover mirror (the 400x400 mirror would not match
- * the 480x480 cover); std keeps the cover's mirror. */
+/* Reflection under cover. Alt: full-width floor strip aligned to cover bottom. */
 static bool reflection_wanted(const np_look_t *look) {
-	return look->reflection && np.cover_ok && !np.alt;
+	return (look->reflection || (np.alt && !np.live)) && np.cover_ok;
 }
 
 /* Applies np.corner_radius to the split background: when r > 0 and grad_ok, grad_cap_clip clips a 2*r rounded
@@ -1762,7 +1813,7 @@ static void paint_reflection(void) {
 	}
 	int floor_y = np_cover_y() + np_cover_h();
 	int refl_y = floor_y + BACKDROP_REFL_GAP;
-	int max_h = H - COVER; /* enough for cover at y=0 */
+	int max_h = H; /* enough for any cover geometry */
 	if (want && !np.refl_px) np.refl_px = malloc((size_t)W * (size_t)max_h * 2);
 	if (!want || !np.refl_px) {
 		free(np.refl_px);
@@ -1772,10 +1823,16 @@ static void paint_reflection(void) {
 	}
 	static bool logged[2];
 	uint32_t t0 = lv_tick_get();
-	const int sx = look.floor ? 0 : (np_cover_x() - BACKDROP_REFL_PAD);
-	const int sy = look.floor ? floor_y : refl_y;
-	const int sw = look.floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD);
+	bool floor = look.floor || np.alt; /* alt: full-width strip aligned to cover bottom */
+	const int sx = floor ? 0 : (np_cover_x() - BACKDROP_REFL_PAD);
+	const int sy = floor ? floor_y : refl_y;
+	const int sw = floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD);
 	const int sh = H - sy;
+	if (sw <= 0 || sh <= 0 || sx < 0 || sx + sw > W) {
+		np.refl_ok = false;
+		refl_visible();
+		return;
+	}
 	init_dsc(&np.refl_dsc, np.refl_px, sw, sh);
 	lv_obj_set_pos(np.refl_img, sx, sy);
 	uint16_t bg = nighttint_px(style_rgb(ROLE_BG));
@@ -1787,9 +1844,9 @@ static void paint_reflection(void) {
 	}
 	int rows = (sh * look.reach + 50) / 100, peak = look.strength * 256 / 100;
 	if (np.draft) {
-		if (np.refl_gen != np.cover_gen || np.refl_keep.floor != look.floor || !np.refl_keep.pl) {
+		if (np.refl_gen != np.cover_gen || np.refl_keep.floor != floor || !np.refl_keep.pl) {
 			backdrop_refl_end(&np.refl_keep);
-			backdrop_refl_keep(&np.refl_keep, look.floor, np.cover_show, COVER, KIT_R_COVER_L, sw, sh);
+			backdrop_refl_keep(&np.refl_keep, floor, np.cover_show, COVER, KIT_R_COVER_L, sw, sh);
 			np.refl_gen = np.cover_gen;
 		}
 		backdrop_refl_draft(&np.refl_keep, np.refl_px, rows, peak, look.fade);
@@ -1797,10 +1854,10 @@ static void paint_reflection(void) {
 		refl_visible();
 		return;
 	}
-	if (look.floor) backdrop_reflect_floor(np.cover_show, COVER, KIT_R_COVER_L, np.refl_px, sw, sh, rows, peak, look.fade);
+	if (floor) backdrop_reflect_floor(np.cover_show, COVER, KIT_R_COVER_L, np.refl_px, sw, sh, rows, peak, look.fade);
 	else backdrop_reflect(np.cover_show, COVER, KIT_R_COVER_L, np.refl_px, rows, peak, look.fade);
-	if (!logged[look.floor]) printf("nowplaying: %s reflection in %u ms\n", look.floor ? "floor" : "plain", (unsigned)lv_tick_elaps(t0));
-	logged[look.floor] = true;
+	if (!logged[floor ? 1 : 0]) printf("nowplaying: %s reflection in %u ms\n", floor ? "floor" : "plain", (unsigned)lv_tick_elaps(t0));
+	logged[floor ? 1 : 0] = true;
 	np.refl_ok = true;
 	refl_visible();
 }
@@ -1813,6 +1870,7 @@ static void paint_background(uint32_t dominant) {
 	np_bg_t s = bg_style();
 	if (!np.grad_px || dominant == 0 || s == NP_BG_PLAIN) {
 		show_background(false);
+		paint_alt_overlay();
 		return;
 	}
 	uint32_t tint = np_player_tint(dominant, style_appearance());
@@ -1826,6 +1884,7 @@ static void paint_background(uint32_t dominant) {
 	else np_gradient(np.grad_px, W, H, tint, tint, 0, H);
 	nighttint_buf(np.grad_px, W, W, H);
 	show_background(true);
+	paint_alt_overlay();
 }
 
 static uint16_t behind_cover(int x, int y, void *ud) {
@@ -2122,6 +2181,15 @@ static void bind(bool reread_heart) {
 			title_roll(true); /* a new title scrolls from its start, not from where the last one was */
 		}
 		np.live = ui_is_station(np.path);
+		{
+			bool want_alt = alt_active();
+			if (want_alt != np.alt) {
+				np.alt = want_alt;
+				apply_layout();
+				np.repaint_due = !layer_shown();
+				if (layer_shown()) repaint();
+			}
+		}
 		show_kind(np.episode ? NPBOOK_EPISODE : np.book ? NPBOOK_BOOK : NPBOOK_MUSIC, np.live);
 		char shown_artist[256];
 		snprintf(np.artist_text, sizeof np.artist_text, "%s", np.episode ? episode_date() :

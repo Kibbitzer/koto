@@ -23,6 +23,7 @@ void theme_no_scroll_install(void);
 /* Apply the ui.bold_text preference: bump text fonts one weight step where a bolder variant of
  * the same size exists, keeping fallback chains intact. Call after theme_init. */
 void theme_set_bold(bool on);
+bool theme_bold_text(void);
 
 /* Copies of the Inter fonts (fonts/fonts.h) that carry the chain at their own
  * size. display Bold 40, title Semibold 28, headline Semibold 28, body Regular 28,

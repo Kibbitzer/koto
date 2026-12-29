@@ -138,7 +138,14 @@ static const lv_font_t *const bold_alt[N_FONTS] = {
 	[10] = &inter_semibold_24, /* type_np_body: Regular 24 -> Semibold 24 */
 };
 
+static bool bold_on;
+
+bool theme_bold_text(void) {
+	return bold_on;
+}
+
 void theme_set_bold(bool on) {
+	bold_on = on;
 	/* Public type_* pointers point at copies[], so changing its contents swaps the font
 	 * every existing label already uses; each slot keeps its own fallback chain (same size). */
 	const lv_font_t *fallback[N_FONTS];

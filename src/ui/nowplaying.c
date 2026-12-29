@@ -3228,7 +3228,7 @@ static void scale_nearest_rows(const uint16_t *src, int s, uint16_t *dst, int n,
 		memcpy(dst, src, (size_t)draw_h * (size_t)n * sizeof *dst);
 		return;
 	}
-	uint16_t sx[COVER];
+	uint16_t sx[W]; /* W >= COVER: alt morph can scale up to full width */
 	uint32_t step = ((uint32_t)s << 16) / (uint32_t)n;
 	uint32_t u = step >> 1;
 	for (int x = 0; x < n; x++, u += step) {

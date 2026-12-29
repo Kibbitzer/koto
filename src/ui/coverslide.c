@@ -36,7 +36,8 @@ static struct {
 } cs;
 
 static int32_t pitch(void) {
-	return cs.box_size + COVERSLIDE_GAP;
+	int32_t gap = cs.box_size >= 480 ? 0 : COVERSLIDE_GAP; /* full-width covers sit edge to edge */
+	return cs.box_size + gap;
 }
 
 /* The corner's square (0 top left, 1 top right, 2 bottom left, 3 bottom right) in px. */

@@ -539,26 +539,26 @@ static void open_ota(const ui_update_t *u) {
 	char title[48], size[32], body[256];
 	snprintf(title, sizeof title, "koto %s", u->version);
 	cp_size_text(u->size, size, sizeof size);
-	const char *options[] = {NULL, tr("Cancel")};
+	sheet_row_t rows[] = {{.kind = SHEET_ROW_BUTTON}, {.kind = SHEET_ROW_BUTTON, .text = tr("Cancel")}};
 	switch (u->phase) {
 	case UI_UPDATE_FOUND:
-		options[0] = tr("Download");
+		rows[0].text = tr("Download");
 		/* TR: %1$s is a size ("46 MB"), %2$s this koto's version ("0.9.0") */
 		snprintf(body, sizeof body, tr("A %1$s download, saved to the card. You have koto %2$s."), size, s.version);
 		break;
 	case UI_UPDATE_DOWNLOADING:
-		options[0] = tr("Stop the download");
-		options[1] = tr("Close");
+		rows[0].text = tr("Stop the download");
+		rows[1].text = tr("Close");
 		snprintf(body, sizeof body, "%s", tr("You can go on listening. What has come is kept if you stop."));
 		break;
 	case UI_UPDATE_READY:
-		options[0] = tr("Install");
+		rows[0].text = tr("Install");
 		snprintf(body, sizeof body, "%s", tr("The R1 restarts into recovery and installs it."));
 		break;
 	default: return;
 	}
 	sheet_set_body(body);
-	sheet_open(title, options, 2, ota_chosen, (void *)(intptr_t)u->phase);
+	sheet_open_rows(title, rows, 2, ota_chosen, (void *)(intptr_t)u->phase);
 	s.ota_sheet = true; /* after: a sheet it takes the place of was closed first */
 }
 
@@ -599,9 +599,8 @@ static void on_adb_switch(lv_event_t *e) {
 		adb_set(false);
 		return;
 	}
-	const char *const options[] = {tr("Turn on"), tr("Cancel")};
 	sheet_set_body(tr("Anyone with a USB cable and a computer can get full access to the R1, including saved passwords and logins, until you switch it off."));
-	sheet_open(tr("Turn on ADB"), options, 2, adb_on_chosen, NULL);
+	sheet_open_confirm(tr("Turn on ADB"), tr("Turn on"), false, adb_on_chosen, NULL);
 }
 
 static void stock_chosen(void *ud, int choice) {
@@ -844,7 +843,6 @@ static void on_row(lv_event_t *e) {
 			ui_toast(tr("No r1.upt on the card"));
 			break;
 		}
-		const char *const options[] = {tr("Update"), tr("Cancel")};
 		/* The file's name, size and date (local), then what happens. */
 		char date[32] = "", body[200];
 		time_t t = (time_t)s.sys.update_mtime;
@@ -853,13 +851,12 @@ static void on_row(lv_event_t *e) {
 		snprintf(body, sizeof body, "%s · %s%s%s\n%s", s.sys.update_name, s.update_size, date[0] ? " · " : "", date,
 			tr("The R1 restarts into recovery and installs it."));
 		sheet_set_body(body);
-		sheet_open(tr("Update"), options, 2, update_chosen, NULL);
+		sheet_open_confirm(tr("Update"), tr("Update"), false, update_chosen, NULL);
 		break;
 	}
 	case ROW_STOCK: {
-		const char *const options[] = {tr("Restart"), tr("Cancel")};
 		sheet_set_body(tr("The next start runs the stock player once."));
-		sheet_open(tr("Restart into stock player"), options, 2, stock_chosen, NULL);
+		sheet_open_confirm(tr("Restart into stock player"), tr("Restart"), false, stock_chosen, NULL);
 		break;
 	}
 	case ROW_ABOUT: {

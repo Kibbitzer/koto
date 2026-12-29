@@ -181,7 +181,10 @@ static void on_more(lv_event_t *e) {
 	(void)e;
 	lib_track_query_t q = artist_query();
 	char shown[128];
-	rows_tracks_sheet(fmt_shown_name(s.name, shown, sizeof shown), &q);
+	const char *covers[MOSAIC_COVERS];
+	size_t nc = LV_MIN(s.n_covers, (size_t)MOSAIC_COVERS);
+	for (size_t i = 0; i < nc; i++) covers[i] = s.covers[i].cover;
+	rows_tracks_sheet(fmt_shown_name(s.name, shown, sizeof shown), covers, nc, &q);
 }
 
 static lv_obj_t *make_row(void *ud, lv_obj_t *parent) {

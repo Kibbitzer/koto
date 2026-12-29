@@ -356,7 +356,7 @@ def check_go_album(rig):
     tracks = [*TIDAL_PAGE, "wait 800", "splistopen tidal:liked Tracks", "wait 800"]
     hold = held(where(rig, "go_album", tracks, "Song 104", **kw), str(rig.base / "go_album.png"))
     out, _ = rig.play("go_album", [*tracks, hold, "wait 400", "sheettap Go to album", "wait 800", "dump",
-                                   "tap 444 86", "wait 400", "sheettap Add to queue", "wait 500", "queue"], **kw)
+                                   "tap 444 86", "wait 400", "sheettap Queue", "wait 500", "queue"], **kw)
     assert "Song 103" in dumps(out)[0], out
     assert re.findall(r"^queued: \d+ tidal:track:(\d+)", out, re.M) == ["101", "102", "103"], out
     return "Go to album and queue the whole TIDAL album"
@@ -389,8 +389,8 @@ def check_likes(rig):
     album = [*TIDAL_PAGE, "wait 800", "splistopen tidal:album:9 Al", "wait 800"]
     hold = held(where(rig, "likes", album, "Song 101", **kw), str(rig.base / "likes.png"))
     read = [*listed("tidal:liked"), "splist tidal:liked"]
-    out, _ = rig.play("likes", [*album, hold, "wait 400", "dump", "sheettap Add to Tracks", "wait 600", *read,
-                                hold, "wait 400", "sheettap Remove from Tracks", "wait 600", *read], **kw)
+    out, _ = rig.play("likes", [*album, hold, "wait 400", "dump", "sheettap Like", "wait 600", *read,
+                                hold, "wait 400", "sheettap Unlike", "wait 600", *read], **kw)
     assert "Go to song radio" not in dumps(out)[0], out
     added, removed = splists(out)[1::2]
     assert added[2][0][0] == "101" and removed[1] == 3 and not server.bad, out
@@ -420,7 +420,8 @@ def check_playlist_edits(rig):
     out, _ = rig.play("remove", [*road, hold, "wait 400", "dump", "sheettap Remove from this playlist", "wait 800",
                                  f"splist {key}"], **kw)
     sheet = dumps(out)[0]
-    assert sheet[-5:] == ["Play next", "Add to queue", "Add to playlist", "Add to Tracks", "Remove from this playlist"], sheet
+    sheet = [t for t in sheet if not "\ue000" <= t[:1] <= "\uf8ff"]  # without the icons
+    assert sheet[-5:] == ["Play next", "Queue", "Like", "Add to playlist", "Remove from this playlist"], sheet
     assert not {"Go to artist", "Go to album", "Go to song radio", "Cancel"}.intersection(sheet), sheet
     assert [i for i, _, _ in splists(out)[-1][2]] == ["104", "102", "102"] and server.revision == 4 and not server.bad, out
     server.reject_edit = True

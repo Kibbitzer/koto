@@ -152,12 +152,8 @@ void dac_usb_start(void (*cancelled)(void)) {
 		return;
 	}
 	ask.cancelled = cancelled;
-	const sheet_row_t rows[] = {
-		{.kind = SHEET_ROW_ACTION, .text = tr("Start USB DAC"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
-	};
 	sheet_set_body(tr("The computer is using the card. Eject it on the computer first, or a copy in progress may be damaged."));
-	sheet_open_rows(tr("Take the card back?"), rows, 2, take_card_chosen, NULL);
+	sheet_open_confirm(tr("Take the card back?"), tr("Start USB DAC"), true, take_card_chosen, NULL);
 }
 
 static void on_start(lv_event_t *e) {

@@ -22,16 +22,22 @@ typedef enum {
 	SHEET_ROW_CHECK,  /* a choice: a tick at the right when checked */
 	SHEET_ROW_VALUE,  /* a row that opens something: its value (may be NULL) and a chevron (no_caret: none, inert) */
 	SHEET_ROW_STEPPER, /* text centred (the value), with a minus and a plus pill at the margins (held, they repeat) */
+	/* These stand beside each other, those of a kind that follow one another as a group: */
+	SHEET_ROW_TILE,   /* a frequent action of an item's menu: its icon over its text, up to three across */
+	SHEET_ROW_BUTTON, /* an answer: of two, the first (what the sheet asks about: accent, or red) is at the right and the
+	                   * second (Cancel) at the left, or, with a text too long for a half, the first over the second */
+	SHEET_ROW_CHIP,   /* a short choice (a time, a speed): filled when checked, up to four across, or three when there are more */
 } sheet_row_kind_t;
 
 typedef struct {
 	sheet_row_kind_t kind;
 	const char *text;
 	const char *value; /* VALUE rows */
-	bool checked;      /* CHECK rows */
+	bool checked;      /* CHECK rows and CHIPs; a TILE: its icon is lit (a favourite's heart) */
+	const char *icon;  /* TILE, and ACTION rows (left of the text; all of a card's or none): an ICON_*, NULL none */
 	uint32_t dot;      /* CHECK rows: 0 none, else 0x1000000 | rgb */
 	bool dim;          /* the whole row ROLE_TEXT_DIM and inert (a tap does nothing, the sheet stays) */
-	bool red;          /* ACTION rows: the text in ROLE_REMOVE_TEXT (a destructive choice) */
+	bool red;          /* ACTION rows and BUTTONs: the text in ROLE_REMOVE_TEXT (a destructive choice) */
 	bool stack;        /* VALUE rows: a value too wide for the right goes under the text (a taller row) */
 	bool no_caret;     /* VALUE rows: no chevron, and inert as dim is (a value shown, nothing to open) */
 } sheet_row_t;
@@ -46,7 +52,8 @@ void sheet_create(void);
 /* Shows the sheet. title is copied; rows (at most SHEET_MAX_ROWS; the texts are copied too) and ud
  * are as given to fn, whose choice is the row's index in rows. The sheet is closed before fn runs,
  * so fn may open another. An open sheet is replaced (its fn gets -1 first). It slides up over
- * SHEET_SLIDE_MS; closing is at once. */
+ * SHEET_SLIDE_MS. Closed, its panel slides down by itself, no part of the sheet any more (sheet_is_open is false and
+ * touches reach the page), unless another sheet or a page comes. */
 void sheet_open_rows(const char *title, const sheet_row_t *rows, size_t n, sheet_fn fn, void *ud);
 /* Sets the text shown in row (an index in the rows given): a stepper's value. Without a rebuild;
  * nothing if there is no such row or no sheet is open. */
@@ -54,9 +61,9 @@ void sheet_set_row_text(size_t row, const char *text);
 /* Sets the open sheet's body text, without a rebuild (the rows keep their place, and a press on one stays live): a
  * body of as many lines as the one it replaces. Nothing if no sheet is open or it has no body. */
 void sheet_update_body(const char *body);
-/* Shows or hides a check row's tick, without a rebuild; nothing for any other row or no sheet. */
+/* Checks a check row or a chip, or not, without a rebuild; nothing for any other row or no sheet. */
 void sheet_set_checked(size_t row, bool on);
-/* For the next open only: a tap on a check row calls fn with its index and the sheet stays open
+/* For the next open only: a tap on a check row or a chip calls fn with its index and the sheet stays open
  * (fn moves the tick with sheet_set_checked); a tap outside or a swipe still closes it (fn gets -1). */
 void sheet_set_keep_open(void);
 /* For the next open only: the sheet shows at its place at once, without the slide up (a sheet open already, shown
@@ -65,6 +72,12 @@ void sheet_set_in_place(void);
 /* Every pointer reading (nav's touch listener, after the Control Panel): a touch that starts on an
  * open sheet's panel is the sheet's (true), and a swipe down on it closes it. */
 bool sheet_touch(bool pressed, int32_t x, int32_t y, uint32_t now);
+/* Asks: the pending body (sheet_set_body) over two buttons, `action` (0; red: it takes something away) and Cancel (1). */
+void sheet_open_confirm(const char *title, const char *action, bool red, sheet_fn fn, void *ud);
+/* For the next open only: the sheet is about one item, and says so: its title beside its picture, sub (its artist; NULL
+ * or "" none) under it. covers: n thumbnail keys (thumbs.h; "" draws the plain square): one is the picture, more make a
+ * playlist's mosaic, n 0 leaves it out. All copied. A pop-up has only its title. */
+void sheet_set_subject(const char *sub, const char *const *covers, size_t n);
 /* sheet_open_rows with one ACTION row per option. */
 void sheet_open(const char *title, const char *const *options, size_t n, sheet_fn fn, void *ud);
 /* For the next sheet_open_rows, sheet_open or sheet_open_text only: instead of rising from the bottom, it is a small card
@@ -108,7 +121,7 @@ typedef struct {
 } sheet_value_opts_t;
 void sheet_open_value_ex(const char *title, int lo, int hi, int value, int zero, const sheet_value_opts_t *o,
 	void (*text)(int v, char *buf, size_t n), void (*changed)(int v));
-/* A sheet with the caller's own content under the title and one row, `done`, under it: build(panel, y) makes the
+/* A sheet with the caller's own content under the title and one button, `done`, under it: build(panel, y) makes the
  * content in the panel from y down and returns its height (a touch on it never drags the sheet down, so it may
  * scroll: rollers). fn(ud, 0) is called when done is tapped, the content still alive; -1 for a tap outside or a
  * swipe. */
@@ -132,8 +145,10 @@ lv_obj_t *sheet_root(void);
  * outside, so whoever opened it knows it is gone. */
 void sheet_close(void);
 bool sheet_is_open(void);
+/* A closed sheet's panel still on its way down goes at once: another page, the lock screen or the dark comes. */
+void sheet_drop_leaving(void);
 /* The first row from which its panel hides all that is under it to the screen's foot (under its rounded top corners),
- * or -1: closed, or a pop-up's card. nav cuts redraws there, so that nothing under it is drawn below. */
+ * or -1: closed (and gone), or a pop-up's card. nav cuts redraws there, so that nothing under it is drawn below. */
 int32_t sheet_opaque_top(void);
 /* How many times a sheet has closed on a choice (not a cancel): another count, and what a sheet can do may be done. */
 uint32_t sheet_choices(void);

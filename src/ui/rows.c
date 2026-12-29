@@ -1301,10 +1301,12 @@ static struct {
 	/* Go to album / Go to artist (0: no row) and the artist's name for its page. */
 	int64_t go_album, go_artist;
 	char artist[128];
+	char sub[128], cover[17]; /* the sheet's head: the line under the title and the picture ("" the plain square) */
+	bool head;
 	int acts[9]; /* the open sheet's rows, by index: what each one does */
 } qs;
 
-enum { QA_NEXT, QA_QUEUE, QA_PLAYLIST, QA_ALBUM, QA_ARTIST, QA_FAV, QA_DELETE, QA_REMOVE, QA_CANCEL };
+enum { QA_NEXT, QA_QUEUE, QA_PLAYLIST, QA_ALBUM, QA_ARTIST, QA_FAV, QA_DELETE, QA_REMOVE };
 
 /* Delete's confirm sheet: opened with "Counting…" while the worker counts, reopened with the figures. */
 static struct {
@@ -1335,8 +1337,8 @@ static void del_open(void) {
 		else /* TR: %2$s is a size such as "12.3 MB". */
 			snprintf(body, sizeof body, trn("%1$zu file, %2$s. This can't be undone.", "%1$zu files, %2$s. This can't be undone.", (long)del.files), del.files, size);
 	}
-	sheet_row_t rows[] = {{.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .dim = !del.counted, .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")}};
+	sheet_row_t rows[] = {{.kind = SHEET_ROW_BUTTON, .text = tr("Delete"), .dim = !del.counted, .red = true},
+		{.kind = SHEET_ROW_BUTTON, .text = tr("Cancel")}};
 	sheet_set_body(body);
 	del.reopening = true; /* the sheet it replaces says -1 */
 	sheet_open_rows(title, rows, 2, del_chosen, NULL);
@@ -1483,26 +1485,37 @@ static void qs_chosen(void *ud, int choice) {
 	qs_free();
 }
 
-/* Opens the sheet for the subject in qs: the queue rows, Add to playlist… (qs.pl), the Go to rows, Favourites
- * (qs.fav), Delete (qs.del set) and Remove from playlist (qs.remove). */
+/* The sheet's head is of this track or album. */
+static void qs_head(const char *artist, const char *cover) {
+	char shown[128];
+	utf8_copy(qs.sub, sizeof qs.sub, fmt_shown_name(artist, shown, sizeof shown));
+	snprintf(qs.cover, sizeof qs.cover, "%s", cover);
+	qs.head = true;
+}
+
+/* Opens the sheet for the subject in qs: the queue's tiles and Favourites' (qs.fav), then the rows: Add to playlist…
+ * (qs.pl), the Go to rows, Delete (qs.del set) and Remove from playlist (qs.remove). */
 static void qs_open(const char *title) {
 	sheet_row_t rows[9];
 	size_t n = 0;
-#define QS_ROW(what, ...) (qs.acts[n] = (what), rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, __VA_ARGS__})
-	QS_ROW(QA_NEXT, .text = tr("Play next"), .dim = !qs.n && !qs.any);
-	QS_ROW(QA_QUEUE, .text = tr("Add to queue"), .dim = !qs.n && !qs.any);
-	if (qs.pl) QS_ROW(QA_PLAYLIST, .text = tr("Add to playlist\xe2\x80\xa6"), .dim = !ui_library() || !qs.n);
-	if (qs.go_album) QS_ROW(QA_ALBUM, .text = tr("Go to album"));
-	if (qs.go_artist) QS_ROW(QA_ARTIST, .text = tr("Go to artist"));
+#define QS_ADD(what, k, ...) (qs.acts[n] = (what), rows[n++] = (sheet_row_t){.kind = (k), __VA_ARGS__})
+#define QS_ROW(what, ...) QS_ADD(what, SHEET_ROW_ACTION, __VA_ARGS__)
+	QS_ADD(QA_NEXT, SHEET_ROW_TILE, .text = tr("Play next"), .icon = ICON_QUEUE, .dim = !qs.n && !qs.any);
+	QS_ADD(QA_QUEUE, SHEET_ROW_TILE, .text = trc("swipe", "Queue"), .icon = ICON_PLUS, .dim = !qs.n && !qs.any);
 	if (qs.fav) {
 		userdata_t *u = ui_userdata();
 		qs.was_fav = u && (qs.album ? userdata_is_favourite_album(u, qs.key) : userdata_is_favourite(u, qs.key));
-		QS_ROW(QA_FAV, .text = qs.was_fav ? tr("Remove from Favourites") : tr("Add to Favourites"));
+		QS_ADD(QA_FAV, SHEET_ROW_TILE, .text = qs.was_fav ? tr("Unfavourite") : tr("Favourite"), .icon = ICON_HEART,
+			.checked = qs.was_fav);
 	}
-	if (qs.del[0]) QS_ROW(QA_DELETE, .text = tr("Delete"), .red = true);
-	if (qs.remove) QS_ROW(QA_REMOVE, .text = tr("Remove from playlist"), .red = true);
-	else QS_ROW(QA_CANCEL, .text = tr("Cancel"));
+	if (qs.pl) QS_ROW(QA_PLAYLIST, .text = tr("Add to playlist\xe2\x80\xa6"), .icon = ICON_PLAYLIST, .dim = !ui_library() || !qs.n);
+	if (qs.go_album) QS_ROW(QA_ALBUM, .text = tr("Go to album"), .icon = ICON_VINYL_RECORD);
+	if (qs.go_artist) QS_ROW(QA_ARTIST, .text = tr("Go to artist"), .icon = ICON_MICROPHONE_STAGE);
+	if (qs.del[0]) QS_ROW(QA_DELETE, .text = tr("Delete"), .icon = ICON_TRASH, .red = true);
+	if (qs.remove) QS_ROW(QA_REMOVE, .text = tr("Remove from playlist"), .icon = ICON_MINUS, .red = true);
 #undef QS_ROW
+#undef QS_ADD
+	if (qs.head) sheet_set_subject(qs.sub, (const char *const[]){qs.cover}, 1);
 	sheet_open_rows(title, rows, n, qs_chosen, NULL);
 }
 
@@ -1520,7 +1533,8 @@ static void qs_begin(const char *title, bool fav) {
 	qs.changed = NULL;
 	qs.remove = NULL;
 	qs.go_album = qs.go_artist = 0;
-	qs.artist[0] = '\0';
+	qs.artist[0] = qs.sub[0] = qs.cover[0] = '\0';
+	qs.head = false;
 	utf8_copy(qs.title, sizeof qs.title, title);
 }
 
@@ -1560,6 +1574,7 @@ void rows_track_sheet(const lib_track_t *t, void (*changed)(void)) {
 	if (!t || !ui_library() || !library_rel(ui_library(), t->path, rel, sizeof rel)) return;
 	qs_begin(t->title, true);
 	qs.pl = true;
+	qs_head(t->artist, t->cover);
 	snprintf(qs.key, sizeof qs.key, "%s", rel);
 	qs.changed = changed;
 	qs_track_places(t);
@@ -1572,6 +1587,7 @@ void rows_playlist_track_sheet(const lib_track_t *t, void (*changed)(void), void
 	if (!t || !ui_library() || !library_rel(ui_library(), t->path, rel, sizeof rel)) return;
 	qs_begin(t->title, true);
 	qs.pl = true;
+	qs_head(t->artist, t->cover);
 	snprintf(qs.key, sizeof qs.key, "%s", rel);
 	qs.changed = changed;
 	qs.remove = remove;
@@ -1584,6 +1600,7 @@ void rows_file_sheet(const lib_track_t *t, const char *abs_path) {
 	if (!t || !abs_path || !ui_library() || !library_rel(ui_library(), t->path, rel, sizeof rel)) return;
 	qs_begin(t->title, true);
 	qs.pl = true;
+	qs_head(t->artist, t->cover);
 	snprintf(qs.key, sizeof qs.key, "%s", rel);
 	snprintf(qs.del, sizeof qs.del, "%s", abs_path);
 	qs_track_places(t);
@@ -1597,6 +1614,7 @@ void rows_album_sheet(const lib_album_t *a, void (*changed)(void)) {
 	if (!library_album_identity(ui_library(), a->id, qs.key, sizeof qs.key)) return;
 	qs.album = true;
 	qs.pl = true;
+	qs_head(a->artist, a->cover);
 	qs.changed = changed;
 	int64_t artist = library_album_artist(ui_library(), a->id); /* 0 for Various Artists: no row */
 	if (artist && !showing(SCR_ARTIST, artist) && !showing(SCR_TRACKS, artist)) {
@@ -1609,13 +1627,16 @@ void rows_album_sheet(const lib_album_t *a, void (*changed)(void)) {
 	library_free_paths(paths, n);
 }
 
-void rows_tracks_sheet(const char *title, const lib_track_query_t *q) {
+void rows_tracks_sheet(const char *title, const char *const *covers, size_t n_covers, const lib_track_query_t *q) {
 	if (!q || !ui_library()) return;
 	qs_begin(title, false);
 	qs.pl = true;
 	char **paths;
 	size_t n = library_track_paths(ui_library(), q, &paths);
-	if (qs_set_paths(paths, n)) qs_open(title);
+	if (qs_set_paths(paths, n)) {
+		sheet_set_subject(NULL, covers, n_covers);
+		qs_open(title);
+	}
 	library_free_paths(paths, n);
 }
 

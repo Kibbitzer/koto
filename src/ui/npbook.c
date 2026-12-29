@@ -192,7 +192,7 @@ static void on_speed(lv_event_t *e) {
 	rows[0] = (sheet_row_t){.kind = SHEET_ROW_STEPPER, .text = value};
 	for (size_t i = 0; i < N_SPEEDS; i++) {
 		bookspeed_format(names[i], sizeof names[i], speeds[i]);
-		rows[1 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = names[i], .checked = speeds[i] == cur};
+		rows[1 + i] = (sheet_row_t){.kind = SHEET_ROW_CHIP, .text = names[i], .checked = speeds[i] == cur};
 	}
 	sheet_set_keep_open();
 	sheet_open_rows(tr("Speed"), rows, 1 + N_SPEEDS, on_speed_choice, NULL);

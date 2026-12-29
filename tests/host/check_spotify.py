@@ -419,7 +419,7 @@ def check_queue(rig):
     hold = held(row, str(rig.base / "queue.png"))
     out, d = rig.play("queue", [*album, *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 5000",
                                 hold, "wait 400", "sheettap Play next", "wait 350", "dump", "wait 500",
-                                hold, "wait 400", "sheettap Add to queue", "wait 350", "dump", "queue",
+                                hold, "wait 400", "sheettap Queue", "wait 350", "dump", "queue",
                                 "np", "wait 400", "dump"], paced=True)
     assert re.findall(r"^queued: \d+ spotify:track:(\w+)", out, re.M) == [T(i) for i in (1, 2, 3, 5, 2)], out
     first, last, playing = dumps(out)
@@ -560,7 +560,7 @@ def check_queue_lists(rig):
     """A hold fetches an unloaded album; the playlist's menu queues its songs together."""
     recent = [*WIFI, "go spotify", "wait 800", "tapon Recently Played", "wait 800"]
     hold = held(where(rig, "bulk", recent, "Album Vorbis", paced=True), str(rig.base / "bulk.png"))
-    add = [hold, "wait 400", "sheettap Add to queue", "wait 600"]
+    add = [hold, "wait 400", "sheettap Queue", "wait 600"]
     # The toast comes with the third failure, 400 to 600 ms and more after the tap (the retries, on a 100 ms timer).
     out, d = rig.play("bulk", [*recent, f"spfake list-fail album:{A01}", *add, "wait 600", "dump", "spfake list-ok",
                                *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 5000",
@@ -577,9 +577,9 @@ def check_album_holds(rig):
     grid = held("tap 114 220", str(rig.base / "grid.png"))
     row = held("tap 220 172", str(rig.base / "row.png"))
     out, _ = rig.play("album_holds", [*WIFI, "go spotify", "wait 800", "tapon Albums", "wait 800",
-                                      grid, "wait 400", "sheettap Add to queue", "await playing 1 5000",
+                                      grid, "wait 400", "sheettap Queue", "await playing 1 5000",
                                       "key play down", "key play up", "tap 444 86", "wait 500",
-                                      row, "wait 400", "sheettap Add to queue", "wait 500", "queue"],
+                                      row, "wait 400", "sheettap Queue", "wait 500", "queue"],
                       settings="ui.np_on_play=0\n", paced=True)
     assert re.findall(r"^queued: \d+ spotify:track:(\w+)", out, re.M) == [T(i) for i in (2, 3, 4)] * 2, out
     return "Albums queues from the grid and the list"
@@ -634,18 +634,18 @@ def check_likes(rig):
     album = [*WIFI, "go spotify", "wait 800", f"splistopen album:{A01} Album Vorbis", "wait 800"]
     row = where(rig, "likes_row", album, "Album One", paced=True)
     hold = held(row, str(rig.base / "likes_row.png"))
-    out, _ = rig.play("likes_row", [*album, hold, "wait 400", "dump", "sheettap Add to Liked Songs", "wait 300",
+    out, _ = rig.play("likes_row", [*album, hold, "wait 400", "dump", "sheettap Like", "wait 300",
                                     "dump", "wait 300", *listed("liked"), "splist liked",
-                                    hold, "wait 400", "dump", "sheettap Remove from Liked Songs", "wait 600",
+                                    hold, "wait 400", "dump", "sheettap Unlike", "wait 600",
                                     *listed("liked"), "splist liked"], paced=True)
     sheet, added, sheet_again = dumps(out)[:3]
-    assert "Add to Liked Songs" in sheet and "Go to song radio" in sheet, f"likes: the hold's sheet {sheet}\n{out}"
+    assert "Like" in sheet and "Go to song radio" in sheet, f"likes: the hold's sheet {sheet}\n{out}"
     assert "Added to Liked Songs" in added, f"likes: no word of the add {added}\n{out}"
     assert "LIKE" in sp_log(out) and "liked" in sp_log(out), f"likes: not sent {sp_log(out)}\n{out}"
     # Each listed() reads twice: the first may be the old list (made old by the write, asked again), the second is new.
     liked = splists(out)[1::2]
     assert liked[0][1] == 5 and liked[0][2][0][0] == T(2), f"likes: Liked Songs after the add {liked[0]}\n{out}"
-    assert "Remove from Liked Songs" in sheet_again, f"likes: the sheet of a liked song {sheet_again}\n{out}"
+    assert "Unlike" in sheet_again, f"likes: the sheet of a liked song {sheet_again}\n{out}"
     assert liked[-1][1] == 4 and T(2) not in [i for i, _, _ in liked[-1][2]], f"likes: after the removal {liked[-1]}\n{out}"
 
     # Now Playing: Forty-Four plays (liked; Road's first, the 20 s song); the heart unlikes it, then, with the writes
@@ -674,9 +674,9 @@ def check_likes_elsewhere(rig):
     liked = [*WIFI, "go spotify", "wait 800", "spfake like-all", REFRESH, "wait 800", "splistopen liked Liked Songs", "wait 800"]
     row = where(rig, "elsewhere_row", liked, "Album One", paced=True)
     out, _ = rig.play("elsewhere", [*liked, held(row, str(rig.base / "elsewhere.png")), "wait 400", "dump",
-                                    "sheettap Remove from Liked Songs", "wait 600", *listed("liked"), "splist liked"], paced=True)
+                                    "sheettap Unlike", "wait 600", *listed("liked"), "splist liked"], paced=True)
     log = sp_log(out)
-    assert "Remove from Liked Songs" in dumps(out)[0], f"elsewhere: the sheet {dumps(out)[0]}\n{out}"
+    assert "Unlike" in dumps(out)[0], f"elsewhere: the sheet {dumps(out)[0]}\n{out}"
     assert "UNLIKE" in log and "unliked" in log, f"elsewhere: not sent {log}\n{out}"
     assert T(2) not in [i for i, _, _ in splists(out)[-1][2]], f"elsewhere: still listed {splists(out)[-1]}\n{out}"
     reads = [m for m in log if m.startswith("likes: ")]
@@ -693,11 +693,11 @@ def check_like_overtaken(rig):
     changed = ["spfake like-all", "spfake list-slow likes", REFRESH, "wait 400"]
     in_liked = held(where(rig, "overtaken_liked", [*home, *changed, *liked], "Forty-Four", paced=True), str(rig.base / "o1.png"))
     in_road = held(where(rig, "overtaken_road", [*home, *road], "Forty-Four", paced=True), str(rig.base / "o2.png"))
-    out, _ = rig.play("overtaken", [*home, *changed, *liked, in_liked, "wait 300", "sheettap Remove from Liked Songs",
+    out, _ = rig.play("overtaken", [*home, *changed, *liked, in_liked, "wait 300", "sheettap Unlike",
                                     "wait 4000", *road, in_road, "wait 400", "dump", "wait 4000"], paced=True)
     log = sp_log(out)
     assert "unliked" in log and log.index("unliked") < len(log) - 1 - log[::-1].index("liked: 5 items"), f"overtaken: {log}\n{out}"
-    assert "Add to Liked Songs" in dumps(out)[0], f"overtaken: the heart came back {dumps(out)[0]} {log}\n{out}"
+    assert "Like" in dumps(out)[0], f"overtaken: the heart came back {dumps(out)[0]} {log}\n{out}"
     assert log[-1] != "likes: 6" and "likes: 5" in log, f"overtaken: the ids were not read again {log}\n{out}"
     return "an answer older than an unlike does not bring the heart back"
 
@@ -777,7 +777,7 @@ def check_refresh_overtaken(rig):
     start = [*WIFI, "go spotify", "wait 800"]
     hold = held(where(rig, "refresh_ov_row", [*start, *road], "Forty-Four", paced=True), str(rig.base / "ov.png"))
     out, _ = rig.play("refresh_ov", [*start, "spfake like-all", "spfake list-slow liked", REFRESH, "wait 100", *road, hold,
-                                     "wait 300", "sheettap Remove from Liked Songs", "wait 700", "spfake list-ok", "wait 3500"],
+                                     "wait 300", "sheettap Unlike", "wait 700", "spfake list-ok", "wait 3500"],
                       paced=True)
     log = sp_log(out)
     assert "liked: overtaken by a change" in log and "liked: 5 items" in log, f"refresh_ov: {log}\n{out}"
@@ -849,7 +849,8 @@ def check_playlist_edits(rig):
                                      *listed(f"playlist:{P01}"), f"splist playlist:{P01}"], paced=True)
     ls = splists(out)
     sheet, removed, sheet2, failed = dumps(out)[:4]
-    assert sheet[-6:] == ["Play next", "Add to queue", "Add to playlist", "Remove from Liked Songs",
+    sheet = [t for t in sheet if not "\ue000" <= t[:1] <= "\uf8ff"]  # without the icons
+    assert sheet[-6:] == ["Play next", "Queue", "Unlike", "Add to playlist",
                           "Go to song radio", "Remove from this playlist"], sheet
     assert not {"Go to artist", "Go to album", "Cancel"}.intersection(sheet), sheet
     assert ls[0][1] == 2 and T(3) not in [i for i, _, _ in ls[0][2]], f"pledit: not taken out at once {ls[0]}\n{out}"

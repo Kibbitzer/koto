@@ -9,7 +9,7 @@
 /* Builds and registers the Playlists screen (SCR_PLAYLISTS): the playlists the
  * scan found, by name. A row opens SCR_PLAYLIST. */
 void playlists_create(void);
-/* The sheet a hold on the playlist opens: Play next, Add to queue, Rename and Delete. changed (may be NULL) is called
+/* The sheet a hold on the playlist opens: Play next, Queue, Rename and Delete. changed (may be NULL) is called
  * after a Delete, with the sheet closed; a Rename is a page of its own (plname_open_rename). */
 void playlists_sheet(const lib_playlist_t *p, void (*changed)(void));
 /* A playlist's folder relative to the card's root, its row's second line; "" at the root and in Playlists, where koto

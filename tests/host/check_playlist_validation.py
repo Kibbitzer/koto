@@ -36,7 +36,7 @@ def slow_card(rig):
     assert "play: " not in out and songs(dumps(out)[0]) == [0, 1, 0], out[-1500:]
     print("ok: tapping a missing row does not play another track")
 
-    out = rig.run(*page, "tap 448 85", "wait 260", "tapon Add to queue", "queue", "depth", "wait 2500", "queue")
+    out = rig.run(*page, "tap 448 85", "wait 260", "tapon Queue", "queue", "depth", "wait 2500", "queue")
     assert re.findall(r"^queue: n=(\d+)", out, re.M) == ["0", "3"], out[-1500:]
     print("ok: Add to queue waits for validation without blocking")
 
@@ -61,8 +61,8 @@ def slow_card(rig):
     # The last two rows stay visible while checks remove the ones above. Hold the second copy of song 0.
     out = rig.run(*page, "reveal Song 00001", "wait 120", "finger 175 650", "wait 850", "finger up",
                   "wait 2500", "dump", "depth", "tapon Remove from playlist", "wait 300")
-    sheet = [t for _, t in dumps(out)[0]]
-    assert sheet[-5:] == ["Play next", "Add to queue", "Add to playlist…", "Remove from Favourites", "Remove from playlist"], sheet
+    sheet = [t for _, t in dumps(out)[0] if not "\ue000" <= t[:1] <= "\uf8ff"]  # without the icons
+    assert sheet[-5:] == ["Play next", "Queue", "Unfavourite", "Add to playlist…", "Remove from playlist"], sheet
     assert not {"Go to artist", "Go to album", "Cancel"}.intersection(sheet), sheet
     assert rig.entries() == [0, 1], out[-1500:]
     assert file.read_text().count("absent/") == 96
@@ -82,9 +82,9 @@ def last_favourite(rig):
         settings.write("\nnav.page_slide=0\n")
     out = rig.run("go library", "wait 900", "finger 300 155", "wait 200", "finger up", "wait 1600", "dump", "depth",
                   "finger 160 494", "wait 950", "finger up", "wait 700", "dump", "depth",
-                  "finger 239 691", "wait 200", "finger up", "wait 800", "dump", "depth", runner=runner)
+                  "finger 392 500", "wait 200", "finger up", "wait 800", "dump", "depth", runner=runner)
     page, sheet, empty = dumps(out)
-    assert songs(page) == [0] and "Remove from Favourites" in [t for _, t in sheet], (page, sheet)
+    assert songs(page) == [0] and "Unfavourite" in [t for _, t in sheet], (page, sheet)
     labels = [t for _, t in empty]
     assert "No favourite tracks yet. Long-press a track to add it." in labels and not {"Play", "Shuffle"} & set(labels), labels
     print("ok: last favourite with a cover removed", "(Memcheck)" if runner else "(UI only)")

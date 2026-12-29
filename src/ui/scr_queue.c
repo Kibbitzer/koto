@@ -1006,10 +1006,8 @@ static void on_menu(void *ud, int choice) {
 	if (choice == MENU_SAVE) {
 		save_as_playlist();
 	} else if (choice == MENU_CLEAR) {
-		const sheet_row_t rows[] = {{.kind = SHEET_ROW_ACTION, .text = tr("Clear queue"), .red = true},
-			{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")}};
 		sheet_set_body(tr("Only the song playing stays."));
-		sheet_open_rows(tr("Clear the queue?"), rows, 2, on_clear_chosen, NULL);
+		sheet_open_confirm(tr("Clear the queue?"), tr("Clear queue"), true, on_clear_chosen, NULL);
 	}
 }
 

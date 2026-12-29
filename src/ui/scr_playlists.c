@@ -113,8 +113,8 @@ static void sheet_chosen(void *ud, int choice) {
 	} else if (choice == 3) {
 		char title[160];
 		snprintf(title, sizeof title, tr("Delete %s?"), sh.name);
-		sheet_row_t rows[] = {{.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .red = true}, {.kind = SHEET_ROW_ACTION, .text = tr("Cancel")}};
-		sheet_open_rows(title, rows, 2, delete_chosen, NULL);
+		sheet_set_body(tr("The songs stay on the card."));
+		sheet_open_confirm(title, tr("Delete"), true, delete_chosen, NULL);
 	}
 	sh_free_paths();
 }
@@ -126,12 +126,14 @@ void playlists_sheet(const lib_playlist_t *p, void (*changed)(void)) {
 	snprintf(sh.name, sizeof sh.name, "%s", p->name);
 	sh.id = p->id;
 	sh.changed = changed;
-	sheet_row_t rows[] = {{.kind = SHEET_ROW_ACTION, .text = tr("Play next")},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Add to queue")},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Rename\xe2\x80\xa6")},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")}};
-	sheet_open_rows(p->name, rows, 5, sheet_chosen, NULL);
+	const sheet_row_t rows[] = {{.kind = SHEET_ROW_TILE, .text = tr("Play next"), .icon = ICON_QUEUE},
+		{.kind = SHEET_ROW_TILE, .text = trc("swipe", "Queue"), .icon = ICON_PLUS},
+		{.kind = SHEET_ROW_ACTION, .text = tr("Rename\xe2\x80\xa6"), .icon = ICON_PENCIL_SIMPLE},
+		{.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .icon = ICON_TRASH, .red = true}};
+	const char *covers[LIB_PLAYLIST_COVERS];
+	for (size_t i = 0; i < p->n_covers; i++) covers[i] = p->covers[i].cover;
+	sheet_set_subject(NULL, covers, p->n_covers);
+	sheet_open_rows(p->name, rows, 4, sheet_chosen, NULL);
 }
 
 static void on_long(lv_obj_t *row) {

@@ -136,7 +136,7 @@ def main():
                 ("Tracks", "drag 240 {y} 240 {y} 900", ["Song 2-1", "Song 5-2"], "favourites", ["a2/1.flac", "a5/2.flac"]),
                 ("Albums", "drag 120 400 120 400 900", ["Album 3", "Album 1", "Album 4"], "favourite_albums", ["id3", "id1", "id4"])):
             rig.favourites(FAV_TRACKS, FAV_ALBUMS)
-            out = rig.run(*OPEN, f"tapon {side}", "wait 500", row.format(y=122 + PLAY_Y + 64 + 20 + 40), "wait 500", "tapon Remove from Favourites",
+            out = rig.run(*OPEN, f"tapon {side}", "wait 500", row.format(y=122 + PLAY_Y + 64 + 20 + 40), "wait 500", "tapon Unfavourite",
                           "wait 700", *DUMP, f"tap {UNDO[0]} {UNDO[1]}", "wait 700", *DUMP)
             gone, back = dumps(out)
             assert {"Removed favourite", "Undo", titles[0]} <= gone and any(re.match(rf"{len(titles) - 1} (track|album)", t) for t in gone), gone

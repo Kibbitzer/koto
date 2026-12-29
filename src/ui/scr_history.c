@@ -47,10 +47,8 @@ void history_open_clear(void) {
 		ui_toast(tr("No history to clear"));
 		return;
 	}
-	sheet_row_t rows[] = {{.kind = SHEET_ROW_ACTION, .text = tr("Clear history"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")}};
 	sheet_set_body(tr("Clears Recently played, Most played and your recaps. This cannot be undone."));
-	sheet_open_rows(tr("Clear history?"), rows, 2, clear_chosen, NULL);
+	sheet_open_confirm(tr("Clear history?"), tr("Clear history"), true, clear_chosen, NULL);
 }
 
 /* ---- the sheet ----------------------------------------------------------------- */

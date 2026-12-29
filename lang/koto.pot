@@ -647,9 +647,6 @@ msgstr ""
 msgid "Add to %s"
 msgstr ""
 
-msgid "Add to Favourites"
-msgstr ""
-
 msgid "Add to Liked Songs"
 msgstr ""
 
@@ -664,9 +661,6 @@ msgid "Add to playlist"
 msgstr ""
 
 msgid "Add to playlist…"
-msgstr ""
-
-msgid "Add to queue"
 msgstr ""
 
 #. TR: %zu is the number of tracks added, %s the playlist's name (library data): "Added 3 to Road trip".
@@ -1767,6 +1761,9 @@ msgstr ""
 msgid "Fast filter Phase compensated"
 msgstr ""
 
+msgid "Favourite"
+msgstr ""
+
 msgid "Favourite albums"
 msgstr ""
 
@@ -2254,6 +2251,9 @@ msgid "Light"
 msgstr ""
 
 msgid "Light or dark"
+msgstr ""
+
+msgid "Like"
 msgstr ""
 
 msgid "Liked Songs"
@@ -3248,9 +3248,6 @@ msgstr ""
 msgid "Remove"
 msgstr ""
 
-msgid "Remove from Favourites"
-msgstr ""
-
 msgid "Remove from Liked Songs"
 msgstr ""
 
@@ -4002,6 +3999,9 @@ msgstr ""
 msgid "The sender"
 msgstr ""
 
+msgid "The songs stay on the card."
+msgstr ""
+
 msgid "The time is set over Wi-Fi."
 msgstr ""
 
@@ -4217,6 +4217,9 @@ msgstr ""
 msgid "Undo"
 msgstr ""
 
+msgid "Unfavourite"
+msgstr ""
+
 msgid "Unfinished"
 msgstr ""
 
@@ -4224,6 +4227,9 @@ msgid "Unknown"
 msgstr ""
 
 msgid "Unknown artist"
+msgstr ""
+
+msgid "Unlike"
 msgstr ""
 
 msgid "Unsubscribe"

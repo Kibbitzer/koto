@@ -154,8 +154,8 @@ void rows_bind_album_cell(lv_obj_t *row, int cell, const lib_album_t *a, const c
  * the screen's own SHORT_CLICKED handler, so a long press never plays. */
 void rows_on_long_press(lv_obj_t *row, void (*fn)(lv_obj_t *row));
 
-/* The long-press sheet of a track or an album: its title, "Play next", "Add to queue" (the track, or the album's
- * tracks in album order: ui_actions_t.queue_add), "Add to Favourites" or "Remove from Favourites", and Cancel. The
+/* The long-press sheet of a track or an album: its title, "Play next", "Queue" (the track, or the album's
+ * tracks in album order: ui_actions_t.queue_add), "Favourite" or "Unfavourite". The
  * favourite choice is saved in user.db and toasted; changed (may be NULL) is called after a saved change, with the
  * sheet closed. */
 void rows_track_sheet(const lib_track_t *t, void (*changed)(void));
@@ -165,10 +165,11 @@ void rows_album_sheet(const lib_album_t *a, void (*changed)(void));
 void rows_playlist_track_sheet(const lib_track_t *t, void (*changed)(void), void (*remove)(void));
 /* A track in Folders: rows_track_sheet's rows and a red "Delete" (under them) for the file at abs_path. */
 void rows_file_sheet(const lib_track_t *t, const char *abs_path);
-/* The queue sheet (Play next, Add to queue, Add to playlist...) for every track the query lists. */
-void rows_tracks_sheet(const char *title, const lib_track_query_t *q);
+/* The queue sheet (Play next, Queue, Add to playlist...) for every track the query lists. covers: the picture's, as
+ * sheet_set_subject takes them. */
+void rows_tracks_sheet(const char *title, const char *const *covers, size_t n_covers, const lib_track_query_t *q);
 /* A sheet of paths with no favourite (a playlist, an artist, a folder, a file not scanned yet): "Play next",
- * "Add to queue" for the n paths (absolute; copied), and, when deletable, "Delete" for abs_path (Folders only; the
+ * "Queue" for the n paths (absolute; copied), and, when deletable, "Delete" for abs_path (Folders only; the
  * confirm sheet follows). n 0 without Delete: no sheet; with it, the queue rows are dim. */
 void rows_paths_sheet(const char *title, char *const *paths, size_t n, bool deletable, const char *abs_path);
 /* A folder's sheet in Folders: rows_paths_sheet's, but the paths are not known yet. The queue rows are dim unless

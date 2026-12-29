@@ -516,22 +516,21 @@ static void on_more_choice(void *ud, int choice) {
 	} else if (choice == M_RESET) {
 		reset_flat();
 	} else if (choice == M_DELETE) {
-		const char *const options[] = {tr("Delete"), tr("Cancel")};
 		char title[UI_EQ_NAME_MAX + 64];
 		/* TR: the title of the confirmation; %s is the name of an equalizer preset */
 		snprintf(title, sizeof title, tr("Delete %s?"), ed.name);
-		sheet_open(title, options, 2, on_delete_choice, NULL);
+		sheet_open_confirm(title, tr("Delete"), true, on_delete_choice, NULL);
 	}
 }
 
 static void on_more(lv_event_t *e) {
+	(void)e;
 	if (!ed.known || is_typing()) return;
-	sheet_pop_from(lv_event_get_current_target_obj(e));
-	const char *options[M_COUNT] = {tr("Rename"), tr("Duplicate")};
+	sheet_row_t rows[M_COUNT] = {{.kind = SHEET_ROW_ACTION, .text = tr("Rename")}, {.kind = SHEET_ROW_ACTION, .text = tr("Duplicate")}};
 	size_t n = M_RESET;
-	if (ed.graphic) options[n++] = tr("Reset to flat");
-	options[n++] = tr("Delete");
-	sheet_open(ed.name, options, n, on_more_choice, NULL);
+	if (ed.graphic) rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("Reset to flat")};
+	rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .red = true};
+	sheet_open_rows(ed.name, rows, n, on_more_choice, NULL);
 }
 
 /* ---- the page ------------------------------------------------------------------------ */

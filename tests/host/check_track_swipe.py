@@ -153,7 +153,7 @@ def check_hold(rig):
         out = rig.run(FULL.format(rig.lib), *PAGES["Tracks"], "depth", "finger 250 400", "wait 900", "dump", *drag,
                       "wait 150", "finger up", "wait 500", "queue", "dump", "depth")
         held, moved = out.split("dump: end")[:2]
-        assert "Add to queue" in held and "Add to queue" not in moved, out[-3000:]
+        assert "Queue" in held and "Queue" not in moved, out[-3000:]
         assert queue(out) == [39, 38] and len(set(depths(out))) == 1, f"{to}: {queue(out)} {depths(out)}"
     return "a finger that held a track and moves on closes its sheet and queues nothing"
 

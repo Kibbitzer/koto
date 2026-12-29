@@ -136,7 +136,7 @@ static void pr_open(void) {
 	char title[NAME_CAP + 96], body[192];
 	snprintf(title, sizeof title, tr("Copy '%s'"), pr.name);
 	pr_body(body, sizeof body);
-	sheet_row_t row = {.kind = SHEET_ROW_ACTION, .text = tr("Cancel")};
+	sheet_row_t row = {.kind = SHEET_ROW_BUTTON, .text = tr("Cancel")};
 	sheet_set_body(body);
 	sheet_set_in_place();
 	pr.reopening = true; /* the sheet it replaces says -1 */
@@ -177,8 +177,8 @@ static void cp_open(void) {
 		/* TR: %2$s is a size such as "12.3 MB", %3$s the destination folder. */
 		snprintf(body, sizeof body, trn("%1$zu file, %2$s to %3$s", "%1$zu files, %2$s to %3$s", (long)cp.files), cp.files, size, where);
 	}
-	sheet_row_t rows[] = {{.kind = SHEET_ROW_ACTION, .text = tr("Copy"), .dim = !cp.counted || !fits},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")}};
+	sheet_row_t rows[] = {{.kind = SHEET_ROW_BUTTON, .text = tr("Copy"), .dim = !cp.counted || !fits},
+		{.kind = SHEET_ROW_BUTTON, .text = tr("Cancel")}};
 	sheet_set_body(body);
 	cp.reopening = true; /* the sheet it replaces says -1 */
 	sheet_open_rows(title, rows, 2, cp_chosen, NULL);
@@ -312,7 +312,7 @@ static void on_dest(const char *dest_in) {
 
 /* ---- the hold sheet -------------------------------------------------------- */
 
-enum { ROW_RENAME, ROW_MOVE, ROW_COPY, ROW_DELETE, ROW_CANCEL };
+enum { ROW_RENAME, ROW_MOVE, ROW_COPY, ROW_DELETE };
 
 static void sheet_chosen(void *ud, int choice) {
 	(void)ud;
@@ -361,7 +361,6 @@ void files_open_sheet(const char *abs, bool dir, int64_t size, int64_t mtime) {
 		[ROW_MOVE] = {.kind = SHEET_ROW_ACTION, .text = tr("Move to\xe2\x80\xa6"), .dim = fixed},
 		[ROW_COPY] = {.kind = SHEET_ROW_ACTION, .text = tr("Copy to\xe2\x80\xa6"), .dim = own},
 		[ROW_DELETE] = {.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .dim = own || plays, .red = true},
-		[ROW_CANCEL] = {.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
 	};
 	sheet_set_body(body);
 	sheet_open_rows(sub.name, rows, sizeof rows / sizeof *rows, sheet_chosen, NULL);

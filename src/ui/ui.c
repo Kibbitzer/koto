@@ -1573,6 +1573,7 @@ void ui_night_changed(void) {
 }
 
 void ui_screen(bool on) {
+	if (!on) sheet_drop_leaving(); /* one closed in the dark is gone at the wake */
 	if (!on) recapview_close();
 	nowplaying_screen(on);
 	spinner_screen(on);

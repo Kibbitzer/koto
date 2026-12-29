@@ -1189,7 +1189,7 @@ static void on_delete_chosen(void *ud, int choice) {
 	if (nav_current() == &s.scr) nav_back();
 }
 
-enum { MORE_NEXT, MORE_QUEUE, MORE_RENAME, MORE_DELETE, MORE_CANCEL, MORE_N };
+enum { MORE_NEXT, MORE_QUEUE, MORE_RENAME, MORE_DELETE, MORE_N };
 
 static void on_more_chosen(void *ud, int choice) {
 	(void)ud;
@@ -1200,8 +1200,8 @@ static void on_more_chosen(void *ud, int choice) {
 	} else if (choice == MORE_DELETE) {
 		char title[160];
 		snprintf(title, sizeof title, tr("Delete %s?"), s.name);
-		sheet_row_t rows[] = {{.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .red = true}, {.kind = SHEET_ROW_ACTION, .text = tr("Cancel")}};
-		sheet_open_rows(title, rows, 2, on_delete_chosen, NULL);
+		sheet_set_body(tr("The songs stay on the card."));
+		sheet_open_confirm(title, tr("Delete"), true, on_delete_chosen, NULL);
 	}
 }
 
@@ -1209,12 +1209,15 @@ static void on_more(lv_event_t *e) {
 	(void)e;
 	cancel_request();
 	sheet_row_t rows[MORE_N] = {
-		[MORE_NEXT] = {.kind = SHEET_ROW_ACTION, .text = tr("Play next")},
-		[MORE_QUEUE] = {.kind = SHEET_ROW_ACTION, .text = tr("Add to queue")},
-		[MORE_RENAME] = {.kind = SHEET_ROW_ACTION, .text = tr("Rename\xe2\x80\xa6")},
-		[MORE_DELETE] = {.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .red = true},
-		[MORE_CANCEL] = {.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
+		[MORE_NEXT] = {.kind = SHEET_ROW_TILE, .text = tr("Play next"), .icon = ICON_QUEUE},
+		[MORE_QUEUE] = {.kind = SHEET_ROW_TILE, .text = trc("swipe", "Queue"), .icon = ICON_PLUS},
+		[MORE_RENAME] = {.kind = SHEET_ROW_ACTION, .text = tr("Rename\xe2\x80\xa6"), .icon = ICON_PENCIL_SIMPLE},
+		[MORE_DELETE] = {.kind = SHEET_ROW_ACTION, .text = tr("Delete"), .icon = ICON_TRASH, .red = true},
 	};
+	const char *covers[MOSAIC_COVERS];
+	size_t nc = LV_MIN(s.n_covers, (size_t)MOSAIC_COVERS);
+	for (size_t i = 0; i < nc; i++) covers[i] = s.covers[i].cover;
+	sheet_set_subject(NULL, covers, nc);
 	sheet_open_rows(s.name, rows, MORE_N, on_more_chosen, NULL);
 }
 

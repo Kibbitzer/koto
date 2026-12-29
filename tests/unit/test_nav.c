@@ -1367,6 +1367,207 @@ static void test_sheet_body_and_text(void) {
 	idle();
 }
 
+/* An item's menu: its artist under the title, the tiles beside each other over the card of rows, all of them rows of the
+ * list with their own index. A dim tile does nothing. */
+static void test_sheet_tiles(void) {
+	setup();
+	if (!sheet_root()) sheet_create();
+	static const sheet_row_t rows[] = {
+		{.kind = SHEET_ROW_TILE, .text = "Play next", .icon = ICON_QUEUE},
+		{.kind = SHEET_ROW_TILE, .text = "Queue", .icon = ICON_PLUS, .dim = true},
+		{.kind = SHEET_ROW_TILE, .text = "Unfavourite", .icon = ICON_HEART, .checked = true},
+		{.kind = SHEET_ROW_ACTION, .text = "Go to album", .icon = ICON_VINYL_RECORD},
+	};
+	sheet_calls = 0;
+	sheet_set_subject("Artist", NULL, 0);
+	sheet_open_rows("Song", rows, 4, on_sheet, NULL);
+	idle();
+	CHECK(find_label(sheet_panel(), "Song") != NULL && find_label(sheet_panel(), "Artist") != NULL);
+	lv_area_t a[4];
+	for (uint32_t i = 0; i < 4; i++) lv_obj_get_coords(sheet_row(i), &a[i]);
+	CHECK(a[0].y1 == a[1].y1 && a[1].y1 == a[2].y1 && a[0].y2 == a[2].y2);
+	CHECK(a[0].x1 == a[3].x1 && a[0].x2 < a[1].x1 && a[1].x2 < a[2].x1 && a[2].x2 <= a[3].x2);
+	CHECK(a[3].y1 > a[0].y2);
+	CHECK(find_label(sheet_row(2), ICON_HEART) != NULL && find_label(sheet_row(3), ICON_VINYL_RECORD) != NULL);
+	tap(sheet_row(1));
+	CHECK(sheet_calls == 0 && sheet_is_open());
+	tap(sheet_row(2));
+	CHECK(sheet_calls == 1 && sheet_choice == 2 && !sheet_is_open());
+	/* The subject was for that sheet only. */
+	sheet_open_rows("Song", rows, 4, on_sheet, NULL);
+	idle();
+	CHECK(find_label(sheet_panel(), "Artist") == NULL);
+	sheet_close();
+	idle();
+}
+
+/* A question: what it asks about at the right (0), Cancel beside it at the left (1); a long answer goes over Cancel. */
+static void test_sheet_confirm(void) {
+	setup();
+	if (!sheet_root()) sheet_create();
+	sheet_calls = 0;
+	sheet_set_body("The songs stay on the card.");
+	sheet_open_confirm("Delete Mix?", "Delete", true, on_sheet, NULL);
+	idle();
+	lv_area_t yes, no;
+	lv_obj_get_coords(sheet_row(0), &yes);
+	lv_obj_get_coords(sheet_row(1), &no);
+	CHECK(find_label(sheet_row(0), "Delete") != NULL && find_label(sheet_row(1), "Cancel") != NULL);
+	CHECK(find_label(sheet_panel(), "The songs stay on the card.") != NULL);
+	CHECK(yes.y1 == no.y1 && no.x2 < yes.x1 && no.x1 == KIT_MARGIN && yes.x2 == 480 - KIT_MARGIN - 1);
+	tap(sheet_row(1));
+	CHECK(sheet_calls == 1 && sheet_choice == 1 && !sheet_is_open());
+	sheet_open_confirm("T", "A long answer that half a sheet has no room for", false, on_sheet, NULL);
+	idle();
+	lv_obj_get_coords(sheet_row(0), &yes);
+	lv_obj_get_coords(sheet_row(1), &no);
+	CHECK(yes.y2 < no.y1 && yes.x1 == no.x1 && yes.x2 == no.x2);
+	tap(sheet_row(0));
+	CHECK(sheet_calls == 2 && sheet_choice == 0 && !sheet_is_open());
+	idle();
+}
+
+/* Chips: four fit a line, six make two lines of three; one is checked without a rebuild. */
+static void test_sheet_chips(void) {
+	setup();
+	if (!sheet_root()) sheet_create();
+	sheet_row_t rows[6];
+	for (size_t i = 0; i < 6; i++) rows[i] = (sheet_row_t){.kind = SHEET_ROW_CHIP, .text = "15 min", .checked = i == 0};
+	lv_area_t first, last, second;
+	sheet_calls = 0;
+	sheet_open_rows("Speed", rows, 4, on_sheet, NULL);
+	idle();
+	lv_obj_get_coords(sheet_row(0), &first);
+	lv_obj_get_coords(sheet_row(3), &last);
+	CHECK(first.y1 == last.y1 && last.x2 < 480);
+	sheet_set_keep_open();
+	sheet_open_rows("Sleep timer", rows, 6, on_sheet, NULL);
+	idle();
+	lv_obj_get_coords(sheet_row(0), &first);
+	lv_obj_get_coords(sheet_row(2), &last);
+	lv_obj_get_coords(sheet_row(3), &second);
+	CHECK(first.y1 == last.y1 && second.y1 > first.y2 && second.x1 == first.x1);
+	sheet_calls = 0;
+	tap(sheet_row(4));
+	CHECK(sheet_calls == 1 && sheet_choice == 4 && sheet_is_open());
+	sheet_set_checked(0, false);
+	sheet_set_checked(4, true);
+	CHECK(!lv_obj_has_state(sheet_row(0), LV_STATE_CHECKED) && lv_obj_has_state(sheet_row(4), LV_STATE_CHECKED));
+	sheet_close();
+	idle();
+}
+
+/* The top layer's children: one more while a closed sheet's panel is on its way down. */
+static uint32_t top_children(void) {
+	return lv_obj_get_child_count(lv_layer_top());
+}
+
+/* A closed sheet slides down by itself: closed for everyone at once, its rows deaf, and gone at the end. Another sheet
+ * takes its place at once, and so does a page. */
+static void test_sheet_leaves(void) {
+	setup();
+	if (!sheet_root()) sheet_create();
+	static const char *const opts[] = {"A", "B", "C"};
+	idle();
+	const uint32_t rest = top_children();
+	sheet_calls = 0;
+	sheet_open("T", opts, 3, on_sheet, NULL);
+	idle();
+	lv_obj_t *p = sheet_panel();
+	lv_area_t row, a;
+	lv_obj_get_coords(sheet_row(1), &row);
+	int32_t place = lv_obj_get_y(p);
+	CHECK(row.x1 == 16 && row.x2 == 480 - 16 - 1); /* the card's inset */
+	lv_obj_get_coords(sheet_row(2), &a);
+	CHECK(a.y2 == 800 - 24 - 1); /* and what is under it */
+	sheet_close();
+	CHECK(!sheet_is_open() && sheet_calls == 1 && sheet_choice == -1);
+	CHECK(top_children() == rest + 1 && lv_obj_get_parent(p) == lv_layer_top());
+	CHECK(sheet_opaque_top() == place + KIT_R_SHEET);
+	int32_t before = place;
+	for (int i = 0; i < 6; i++) {
+		frame(false, 0, 0);
+		CHECK(lv_obj_get_y(p) >= before);
+		before = lv_obj_get_y(p);
+	}
+	CHECK(before > place && before < 800);
+	CHECK(!lv_obj_has_flag(lv_obj_get_parent(find_label(p, "B")), LV_OBJ_FLAG_CLICKABLE));
+	idle();
+	CHECK(top_children() == rest && sheet_opaque_top() == -1 && sheet_calls == 1);
+
+	/* Closed with a finger on a row (Back): its lift chooses nothing. */
+	sheet_open("T", opts, 3, on_sheet, NULL);
+	idle();
+	for (int i = 0; i < 3; i++) frame(true, 240, row.y1 + 30);
+	sheet_close();
+	CHECK(sheet_calls == 2);
+	idle();
+	CHECK(sheet_calls == 2 && top_children() == rest);
+
+	/* Another sheet, then a page, take over at once. */
+	sheet_open("T", opts, 3, on_sheet, NULL);
+	idle();
+	sheet_open("U", opts, 3, on_sheet, NULL);
+	CHECK(sheet_is_open() && sheet_calls == 3 && find_label(sheet_panel(), "U") != NULL);
+	idle();
+	CHECK(top_children() == rest && lv_obj_get_y(sheet_panel()) == place);
+	sheet_close();
+	CHECK(sheet_opaque_top() >= 0);
+	nav_go(SCR_ALBUMS, 0); /* after the close, not from its fn */
+	CHECK(sheet_opaque_top() == -1);
+	idle();
+	CHECK(top_children() == rest);
+	nav_home();
+	idle();
+}
+
+/* A swipe down that lets go early goes back to its place over some frames, not in one; one past the threshold
+ * leaves from where the finger let go. */
+static void test_sheet_swipe(void) {
+	setup();
+	if (!sheet_root()) sheet_create();
+	static const char *const opts[] = {"A", "B", "C", "D", "E"};
+	sheet_calls = 0;
+	sheet_open("T", opts, 5, on_sheet, NULL);
+	idle();
+	lv_obj_t *p = sheet_panel();
+	int32_t place = lv_obj_get_y(p), y = place + 30;
+	for (int i = 0; i <= 10; i++) frame(true, 240, y + 10 * i);
+	for (int i = 0; i < 8; i++) frame(true, 240, y + 100); /* held still: no flick */
+	int32_t held = lv_obj_get_y(p);
+	CHECK(held > place + 60);
+	frame(false, 240, y + 100);
+	frame(false, 240, y + 100);
+	CHECK(sheet_is_open() && lv_obj_get_y(p) > place && lv_obj_get_y(p) <= held);
+	idle();
+	CHECK(sheet_is_open() && sheet_calls == 0 && lv_obj_get_y(p) == place);
+	/* Taken again on its way back up, it follows from where it is. */
+	for (int i = 0; i <= 10; i++) frame(true, 240, y + 10 * i);
+	for (int i = 0; i < 8; i++) frame(true, 240, y + 100);
+	frame(false, 240, y + 100);
+	frame(false, 240, y + 100);
+	int32_t back = lv_obj_get_y(p), up = back;
+	CHECK(back > place + 30);
+	for (int i = 0; i <= 5; i++) {
+		int32_t was = lv_obj_get_y(p);
+		frame(true, 240, y + 60 + 10 * i);
+		int32_t now = lv_obj_get_y(p);
+		CHECK(was - now < 40); /* a step of the way back, not a jump to its place */
+		up = LV_MIN(up, now);
+	}
+	CHECK(up > place && lv_obj_get_y(p) > up);
+	for (int i = 0; i < 8; i++) frame(true, 240, y + 110);
+	frame(false, 240, y + 110);
+	idle();
+	CHECK(sheet_is_open() && lv_obj_get_y(p) == place);
+	for (int i = 0; i <= 25; i++) frame(true, 240, y + 10 * i);
+	held = lv_obj_get_y(p);
+	frame(false, 240, y + 250);
+	CHECK(!sheet_is_open() && sheet_calls == 1 && sheet_choice == -1 && lv_obj_get_y(p) >= held && lv_obj_get_y(p) < 800);
+	idle();
+	CHECK(sheet_opaque_top() == -1);
+}
+
 static int hero_begins, hero_ends;
 static int32_t hero_scroll_val;
 static lv_obj_t *hero_art_obj, *hero_child_obj;
@@ -1771,6 +1972,11 @@ void run_nav_tests(void) {
 	RUN(test_sheet_stepper_row);
 	RUN(test_sheet_scrolls);
 	RUN(test_sheet_body_and_text);
+	RUN(test_sheet_tiles);
+	RUN(test_sheet_confirm);
+	RUN(test_sheet_chips);
+	RUN(test_sheet_leaves);
+	RUN(test_sheet_swipe);
 	RUN(test_usb_sheet);
 	RUN(test_nav_up_hook_before_pop);
 	RUN(test_nav_forward_swipe_and_home);

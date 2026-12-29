@@ -933,6 +933,7 @@ static void show(bool preview) {
 	if (!ls.up && ls.touching) nav_cancel_touch();
 	ui_toast_undo_drop(NULL); /* a button over the lock: a pocket could press it */
 	if (sheet_is_open()) sheet_close(); /* its fn hears -1, as for a tap outside */
+	sheet_drop_leaving(); /* the lock's first frame is without it */
 	cpanel_close_now();
 	bool was_up = ls.up;
 	lv_anim_delete(&ls, set_y);

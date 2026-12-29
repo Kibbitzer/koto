@@ -47,8 +47,6 @@ static void reset_chosen(void *ud, int choice) {
 
 static void on_reset(lv_event_t *e) {
 	(void)e;
-	sheet_row_t rows[] = {{.kind = SHEET_ROW_ACTION, .text = tr("Reset"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")}};
 	char body[384];
 	if (stats.period == LT_ALL)
 		sheet_set_body(tr("This clears all listening time, including individual book totals, and all play counts, music history and recaps. This cannot be undone."));
@@ -58,7 +56,7 @@ static void on_reset(lv_event_t *e) {
 			tr(periods[stats.period]), stats.dates);
 		sheet_set_body(body);
 	}
-	sheet_open_rows(tr("Reset listening stats?"), rows, 2, reset_chosen, NULL);
+	sheet_open_confirm(tr("Reset listening stats?"), tr("Reset"), true, reset_chosen, NULL);
 }
 
 static void period_chosen(void *ud, int choice) {

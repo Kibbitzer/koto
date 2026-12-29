@@ -82,10 +82,10 @@ static void open_sheet(void) {
 		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_VALUE, .text = tr("Save to"), .value = label};
 		rows[n++] =
 			(sheet_row_t){.kind = SHEET_ROW_VALUE, .text = tr("If a file exists"), .value = tr(EXISTING[s.offer.existing])};
-		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("Accept")};
-		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("Decline")};
+		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_BUTTON, .text = tr("Accept")};
+		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_BUTTON, .text = tr("Decline")};
 	} else {
-		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("OK")};
+		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_BUTTON, .text = tr("OK")};
 	}
 	sheet_set_body(s.offer.body);
 	sheet_open_rows(s.offer.title, rows, n, chosen, NULL);

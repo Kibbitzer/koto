@@ -278,8 +278,8 @@ static void on_codec(lv_event_t *e) {
 	rows[0] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr("Automatic"), .checked = !s.dev.codec_pref[0]};
 	for (int i = 0; i < n; i++) {
 		snprintf(sheet_codecs[i], sizeof sheet_codecs[i], "%s", s.dev.codecs[i]);
-		rows[i + 1] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = sheet_codecs[i],
-									.checked = strcmp(s.dev.codec_pref, sheet_codecs[i]) == 0};
+		bool on = strcmp(s.dev.codec_pref, sheet_codecs[i]) == 0;
+		rows[i + 1] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = sheet_codecs[i], .checked = on};
 	}
 	sheet_set_body(tr("A change stops the sound for a moment, and is kept for this device."));
 	sheet_open_rows(tr("Codec"), rows, (size_t)n + 1, codec_chosen, NULL);
@@ -304,12 +304,8 @@ static void forget_chosen(void *ud, int choice) {
 
 static void on_forget(lv_event_t *e) {
 	(void)e;
-	const sheet_row_t rows[] = {
-		{.kind = SHEET_ROW_ACTION, .text = tr("Forget This Device"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
-	};
 	sheet_set_body(tr("You will need to pair it again to use it with the R1."));
-	sheet_open_rows(shown_name(), rows, 2, forget_chosen, NULL);
+	sheet_open_confirm(shown_name(), tr("Forget This Device"), true, forget_chosen, NULL);
 }
 
 static void page_show(intptr_t arg, int32_t scroll_y) {

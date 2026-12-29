@@ -238,10 +238,13 @@ static void queue_chosen(void *ud, int choice) {
 	if (choice >= 0 && a && a->sp_queue_list) a->sp_queue_list(queue_key, choice == 0);
 }
 
-static void queue_sheet(const char *key, const char *title) {
-	const char *options[] = {tr("Play next"), tr("Add to queue")};
+/* sub and cover: the item's; no sub: NULL or "". */
+static void queue_sheet(const char *key, const char *title, const char *sub, const char *cover) {
+	const sheet_row_t rows[] = {{.kind = SHEET_ROW_TILE, .text = tr("Play next"), .icon = ICON_QUEUE},
+		{.kind = SHEET_ROW_TILE, .text = trc("swipe", "Queue"), .icon = ICON_PLUS}};
 	snprintf(queue_key, sizeof queue_key, "%s", key);
-	sheet_open(title, options, 2, queue_chosen, NULL);
+	sheet_set_subject(sub, &cover, 1);
+	sheet_open_rows(title, rows, 2, queue_chosen, NULL);
 }
 
 static void list_open(const char *key, const char *cover, const char *title, lv_obj_t *from);
@@ -257,7 +260,7 @@ static void item_action(lv_event_t *e, sp_service_t svc, const char *list_key, c
 	if (strcmp(list_key, "recent") == 0 && !readable_title(name)) name = recent_kind(&it[index]);
 	snprintf(title, sizeof title, "%s", name);
 	if (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED) {
-		if (strcmp(list_key, "artists") && strncmp(it[index].id, "artist:", 7)) queue_sheet(key, title);
+		if (strcmp(list_key, "artists") && strncmp(it[index].id, "artist:", 7)) queue_sheet(key, title, it[index].sub, it[index].cover);
 	} else {
 		bool album = !strcmp(prefix, "album:") || !strncmp(it[index].id, "album:", 6);
 		list_open(key, cover, title, album ? lv_obj_get_child(lv_event_get_current_target(e), 0) : NULL); /* a row's art, or a cell's */
@@ -643,7 +646,7 @@ static void tl_on_shuffle(lv_event_t *e) {
 
 static void tl_on_more(lv_event_t *e) {
 	tlist_t *t = lv_event_get_user_data(e);
-	queue_sheet(t->key, t->title);
+	queue_sheet(t->key, t->title, t->album ? t->artist_name : NULL, t->art.cover);
 }
 
 static void tl_on_save(lv_event_t *e) {
@@ -750,7 +753,7 @@ static void tl_hold(lv_event_t *e) {
 	i += t->skip;
 	if (read_list(t->key, &it, &n) != UI_SP_READY || i >= n) return;
 	if (t->artist && (it[i].id[0] == '@' || strchr(it[i].id, ':'))) {
-		if (!strncmp(it[i].id, "album:", 6)) queue_sheet(svc_key(t->v.svc, it[i].id), it[i].title);
+		if (!strncmp(it[i].id, "album:", 6)) queue_sheet(svc_key(t->v.svc, it[i].id), it[i].title, it[i].sub, it[i].cover);
 		return;
 	}
 	const char *key;
@@ -769,6 +772,9 @@ static void tl_hold(lv_event_t *e) {
 	}
 	snprintf(held.id, sizeof held.id, "%s", it[i].id);
 	snprintf(held.title, sizeof held.title, "%s", it[i].title);
+	char sub[sizeof it->sub], cover[sizeof it->cover]; /* copied: what follows may ask the service, which can free the items */
+	snprintf(sub, sizeof sub, "%s", it[i].sub);
+	snprintf(cover, sizeof cover, "%s", it[i].cover);
 	const ui_actions_t *a = ui_actions();
 	char path[96];
 	held_path(path, sizeof path);
@@ -778,9 +784,10 @@ static void tl_hold(lv_event_t *e) {
 	const char *labels[HOLD_COUNT] = {[HOLD_ADD] = tr("Add to playlist")};
 	if (playable) {
 		labels[HOLD_NEXT] = tr("Play next");
-		labels[HOLD_QUEUE] = tr("Add to queue");
+		labels[HOLD_QUEUE] = trc("swipe", "Queue");
 	}
-	if (like != UI_SP_LIKE_NONE)
+	if (like != UI_SP_LIKE_NONE && playable) labels[HOLD_LIKE] = held.liked ? tr("Unlike") : tr("Like"); /* a tile's: short */
+	else if (like != UI_SP_LIKE_NONE)
 		labels[HOLD_LIKE] = held.svc == SVC_TIDAL ? (held.liked ? tr("Remove from Tracks") : tr("Add to Tracks")) :
 		                    held.liked ? tr("Remove from Liked Songs") : tr("Add to Liked Songs");
 	if (held.svc == SVC_SPOTIFY) labels[HOLD_RADIO] = tr("Go to song radio");
@@ -791,18 +798,22 @@ static void tl_hold(lv_event_t *e) {
 	if (held.album_key[0] && strcmp(held.album_key, t->key)) labels[HOLD_ALBUM] = tr("Go to album");
 	if (held.artist_key[0] && strcmp(held.artist_key, t->key)) labels[HOLD_ARTIST] = tr("Go to artist");
 
-	static const hold_row_t playlist_order[] = {HOLD_NEXT, HOLD_QUEUE, HOLD_ADD, HOLD_LIKE, HOLD_RADIO, HOLD_REMOVE};
-	static const hold_row_t other_order[] = {HOLD_LIKE, HOLD_ADD, HOLD_RADIO, HOLD_NEXT, HOLD_QUEUE, HOLD_ALBUM, HOLD_ARTIST};
-	const hold_row_t *order = playlist ? playlist_order : other_order;
-	size_t count = playlist ? sizeof playlist_order / sizeof *playlist_order : sizeof other_order / sizeof *other_order;
+	/* The tiles first; the like alone, of a song that cannot be queued, is a row. */
+	static const hold_row_t order[] = {HOLD_NEXT, HOLD_QUEUE, HOLD_LIKE, HOLD_ADD, HOLD_RADIO, HOLD_ALBUM, HOLD_ARTIST, HOLD_REMOVE};
+	static const char *const icons[HOLD_COUNT] = {[HOLD_NEXT] = ICON_QUEUE, [HOLD_QUEUE] = ICON_PLUS, [HOLD_LIKE] = ICON_HEART,
+		[HOLD_ADD] = ICON_PLAYLIST, [HOLD_RADIO] = ICON_RADIO, [HOLD_ALBUM] = ICON_VINYL_RECORD, [HOLD_ARTIST] = ICON_MICROPHONE_STAGE,
+		[HOLD_REMOVE] = ICON_MINUS};
 	sheet_row_t rows[HOLD_COUNT];
 	held.n = 0;
-	for (size_t j = 0; j < count; j++) {
+	for (size_t j = 0; j < sizeof order / sizeof *order; j++) {
 		hold_row_t action = order[j];
 		if (!labels[action]) continue;
 		held.rows[held.n] = action;
-		rows[held.n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = labels[action], .red = action == HOLD_REMOVE};
+		bool tile = playable && (action == HOLD_NEXT || action == HOLD_QUEUE || action == HOLD_LIKE);
+		rows[held.n++] = (sheet_row_t){.kind = tile ? SHEET_ROW_TILE : SHEET_ROW_ACTION, .text = labels[action], .icon = icons[action],
+			.checked = tile && action == HOLD_LIKE && held.liked, .red = action == HOLD_REMOVE};
 	}
+	sheet_set_subject(sub, (const char *const[]){cover}, 1);
 	sheet_open_rows(held.title, rows, held.n, tl_hold_chosen, NULL);
 }
 

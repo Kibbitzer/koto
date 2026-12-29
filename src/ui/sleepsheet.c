@@ -60,7 +60,7 @@ void sleepsheet_open(bool dark) {
 	sheet_row_t rows[N_SLEEPS];
 	for (size_t i = 0; i < N_SLEEPS; i++) {
 		const char *name = sleep_names[i] ? tr_item(sleep_names[i]) : !chapter ? tr("End of queue") : episode ? tr("End of episode") : tr("End of chapter");
-		rows[i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = name, .checked = i == tick};
+		rows[i] = (sheet_row_t){.kind = SHEET_ROW_CHIP, .text = name, .checked = i == tick};
 	}
 	if (dark) sheet_set_dark();
 	if (body[0]) sheet_set_body(body);

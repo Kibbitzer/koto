@@ -179,15 +179,11 @@ static void on_clear(lv_event_t *e) {
 	read_state();
 	const ui_actions_t *a = ui_actions();
 	if (s.st.waiting == 0 || s.st.sending || !a || !a->lastfm_clear) return;
-	const sheet_row_t rows[] = {
-		{.kind = SHEET_ROW_ACTION, .text = tr("Discard"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
-	};
 	char body[192];
 	snprintf(body, sizeof body, trn("Discard the %zu scrobble that hasn't been sent?",
 		"Discard the %zu scrobbles that haven't been sent?", (long)s.st.waiting), s.st.waiting);
 	sheet_set_body(body);
-	sheet_open_rows("Last.fm", rows, 2, clear_chosen, NULL);
+	sheet_open_confirm("Last.fm", tr("Discard"), true, clear_chosen, NULL);
 }
 
 /* Only a count: it does not ask. */
@@ -215,15 +211,11 @@ static void on_sign_out(lv_event_t *e) {
 		a->lastfm_sign_out();
 		return;
 	}
-	const sheet_row_t rows[] = {
-		{.kind = SHEET_ROW_ACTION, .text = tr("Sign out"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
-	};
 	char body[192];
 	snprintf(body, sizeof body, trn("%zu scrobble hasn't been sent. Sign out and discard it?",
 		"%zu scrobbles haven't been sent. Sign out and discard them?", (long)s.st.waiting), s.st.waiting);
 	sheet_set_body(body);
-	sheet_open_rows("Last.fm", rows, 2, out_chosen, NULL);
+	sheet_open_confirm("Last.fm", tr("Sign out"), true, out_chosen, NULL);
 }
 
 static void page_show(intptr_t arg, int32_t scroll_y) {

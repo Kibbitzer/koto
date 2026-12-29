@@ -158,11 +158,11 @@ static void on_hold(lv_event_t *e) {
 	if (episode()) snprintf(title, sizeof title, "%s", time_text);
 	/* TR: %2$s is a time such as 4:05 (not a chapter title). */
 	else snprintf(title, sizeof title, tr("Ch. %1$zu \xC2\xB7 %2$s"), b.chapter + 1, time_text);
-	const char *const options[] = {tr("Delete bookmark")};
+	const sheet_row_t row = {.kind = SHEET_ROW_ACTION, .text = tr("Delete bookmark"), .red = true};
 	bl->hold_i = i;
 	const char *key = ui_playing_book();
 	snprintf(bl->hold_key, sizeof bl->hold_key, "%s", key ? key : "");
-	sheet_open(title, options, 1, on_delete, bl);
+	sheet_open_rows(title, &row, 1, on_delete, bl);
 }
 
 static lv_obj_t *make_row(void *ud, lv_obj_t *parent) {

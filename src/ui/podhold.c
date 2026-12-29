@@ -10,6 +10,7 @@
 #include "src/library/library.h"
 #include "src/library/userdata.h"
 #include "src/ui/fmt.h"
+#include "src/ui/fonts/icons.h"
 #include "src/ui/sheet.h"
 #include "src/ui/ui.h"
 
@@ -91,9 +92,9 @@ void podhold_episode(int64_t id, void (*changed)(int64_t id)) {
 	if (e.file[0]) { /* downloaded: into the show queue playing, which may be another show's (dim: none plays) */
 		bool pod = ui_playing_path()[0] && strncmp(ui_playing_book(), "pod:", 4) == 0;
 		ep.does[n] = EP_NEXT;
-		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("Play next"), .dim = !pod};
+		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_TILE, .text = tr("Play next"), .icon = ICON_QUEUE, .dim = !pod};
 		ep.does[n] = EP_ADD;
-		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("Add to queue"), .dim = !pod};
+		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_TILE, .text = trc("swipe", "Queue"), .icon = ICON_PLUS, .dim = !pod};
 	}
 	ep.does[n] = EP_NONE;
 	rows[n++] = (sheet_row_t){.kind = SHEET_ROW_VALUE, .text = tr("Listened"), .value = listened, .dim = true,
@@ -104,6 +105,8 @@ void podhold_episode(int64_t id, void (*changed)(int64_t id)) {
 		ep.does[n] = EP_DELETE;
 		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("Delete download"), .red = true};
 	}
+	ud_show_t show;
+	if (userdata_show_get(ud, e.show, &show)) sheet_set_subject(show.title, (const char *const[]){show.cover_key}, 1);
 	sheet_open_rows(e.title, rows, n, on_episode, NULL);
 }
 

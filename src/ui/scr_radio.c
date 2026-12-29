@@ -171,11 +171,7 @@ static void on_long(lv_obj_t *row) {
 	size_t i = vlist_index_of(row);
 	if (s.editing || i >= s.n) return;
 	snprintf(s.sheet_uuid, sizeof s.sheet_uuid, "%s", s.st[i].uuid);
-	const sheet_row_t rows[] = {
-		{.kind = SHEET_ROW_ACTION, .text = tr("Remove from Radio"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
-	};
-	sheet_open_rows(s.st[i].name, rows, 2, on_remove_chosen, NULL);
+	sheet_open_confirm(s.st[i].name, tr("Remove from Radio"), true, on_remove_chosen, NULL);
 }
 
 static void on_handle_press(lv_event_t *e);

@@ -98,13 +98,9 @@ static void forget_chosen(void *ud, int choice) {
 }
 
 static void open_forget(const char *ssid) {
-	const sheet_row_t rows[] = {
-		{.kind = SHEET_ROW_ACTION, .text = tr("Forget network")},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
-	};
 	char shown[UI_SSID_SHOWN_MAX];
 	snprintf(s.subject, sizeof s.subject, "%s", ssid);
-	sheet_open_rows(shown_ssid(ssid, shown), rows, 2, forget_chosen, NULL);
+	sheet_open_confirm(shown_ssid(ssid, shown), tr("Forget network"), true, forget_chosen, NULL);
 }
 
 /* ---- the page -------------------------------------------------------------- */

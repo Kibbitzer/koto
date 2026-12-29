@@ -677,9 +677,8 @@ static void on_reset_choice(void *ud, int choice) {
 
 static void on_reset(lv_event_t *e) {
 	(void)e;
-	const char *const options[] = {tr("Restore"), tr("Cancel")};
 	/* TR: asks before every side button does again what it did at first */
-	sheet_open(tr("Restore koto's defaults?"), options, 2, on_reset_choice, NULL);
+	sheet_open_confirm(tr("Restore koto's defaults?"), tr("Restore"), false, on_reset_choice, NULL);
 }
 
 /* ---- the headphone remote -------------------------------------------------- */

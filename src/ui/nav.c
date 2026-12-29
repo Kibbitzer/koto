@@ -201,6 +201,7 @@ static void mini_follow(const nav_screen_t *a, const nav_screen_t *b) {
  * page it left up and moving until the slide's end (slide_finish), when that page's hide runs. */
 static void show_top(int direction) {
 	drag_stop();
+	sheet_drop_leaving(); /* a sheet closed just now does not go down over the page that comes */
 	nav_entry_t *top = navstack_top(&nav.stack);
 	const nav_screen_t *left = nav.shown != top->screen ? screen_of(nav.shown) : NULL;
 	const nav_screen_t *s = screen_of(top->screen);

@@ -34,12 +34,8 @@ static void on_choice(void *ud, int choice) {
 		mark(true);
 		return;
 	}
-	const sheet_row_t rows[] = {
-		{.kind = SHEET_ROW_ACTION, .text = tr("Start again"), .red = true},
-		{.kind = SHEET_ROW_ACTION, .text = tr("Cancel")},
-	};
 	sheet_set_body(tr("Your place in this book will be lost."));
-	sheet_open_rows(tr("Start again?"), rows, 2, on_start_again, NULL);
+	sheet_open_confirm(tr("Start again?"), tr("Start again"), true, on_start_again, NULL);
 }
 
 void bookhold_open(const lib_book_t *b) {
@@ -66,5 +62,7 @@ void bookhold_open(const lib_book_t *b) {
 		h.mark[n] = 0;
 		rows[n++] = (sheet_row_t){.kind = SHEET_ROW_ACTION, .text = tr("Start again")};
 	}
+	char author[128];
+	sheet_set_subject(fmt_shown_name(b->author, author, sizeof author), (const char *const[]){b->cover}, 1);
 	sheet_open_rows(b->title, rows, n, on_choice, NULL);
 }

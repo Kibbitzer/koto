@@ -7,16 +7,21 @@
 #include "lvgl.h"
 #include "lvgl_private.h" /* lv_cover_check_info_t */
 #include "src/core/utf8.h"
+#include "src/library/library.h"
 #include "src/ui/cplogic.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/gesture.h"
 #include "src/ui/keyboard.h"
 #include "src/ui/kit.h"
+#include "src/ui/mosaic.h"
+#include "src/ui/nav.h"
 #include "src/ui/nighttint.h"
 #include "src/ui/overscroll.h"
+#include "src/ui/rows.h"
 #include "src/ui/style.h"
 #include "src/ui/theme.h"
+#include "src/ui/thumbs.h"
 #include "src/ui/touch.h"
 #include "src/ui/ui.h"
 
@@ -42,6 +47,26 @@
 #define STEPPER_PILL_W 136 /* a stepper row's minus and plus: pills like the value sheet's */
 #define STEPPER_PILL_H 80
 #define STEPPER_H (STEPPER_PILL_H + 2 * 12)
+#define CARD_X 16        /* a sheet's rows stand in cards, inset as Settings' are; a pop-up is a card itself */
+#define CARD_R KIT_R_BUTTON
+#define SHEET_FOOT 24    /* from the last row or control to the screen's bottom edge */
+#define GROUP_GAP 12     /* between a card and a group of tiles, buttons or chips */
+#define ITEM_GAP 10      /* between the group's own */
+#define ITEM_PAD 12      /* beside a text in one */
+#define ITEM_H 72        /* a button, a chip */
+#define TILE_TOP 14      /* over a tile's icon */
+#define TILE_ICON_H 32
+#define TILE_TEXT_GAP 6
+#define TILE_FOOT 12
+#define ROW_ICON_W 28    /* an action row's icon */
+#define RED_OPA 64       /* a red button: the red over the sheet, under its red text */
+#define RED_PRESSED_OPA 115
+#define SUBJECT_ART 64   /* an item's picture, at a thumbnails' own size */
+#define SUBJECT_TOP 26
+#define SUBJECT_FOOT 16
+#define LEAVE_MS 160     /* a closed sheet's whole way down; less from part of the way */
+#define LEAVE_MIN_MS 60
+#define RETURN_MS 140    /* a swipe let go too early: back to its place */
 #define PANEL_MAX_H (SCREEN_H - KIT_STATUS_H - 24) /* a sheet with rows: taller content scrolls its rows */
 /* A pop-up (sheet_pop_from): a card that grows out of its button. */
 #define POP_W_MIN 260
@@ -73,7 +98,8 @@
 #define VAL_STEP_GAP 12  /* from the drag area to the pills */
 #define VAL_STEP_H 80
 #define VAL_PILL_GAP 12  /* between the pills */
-#define VAL_ROW_H (VAL_STEP_GAP + VAL_STEP_H + 8) /* the pills' row */
+#define VAL_STEP_FOOT 8  /* under the pills, in their row */
+#define VAL_ROW_H (VAL_STEP_GAP + VAL_STEP_H + VAL_STEP_FOOT) /* the pills' row */
 #define FIELD_H 72       /* typed entry's field, centred in the drag area */
 #define SLIDER_R 20
 #define SLIDE_SLOP 8   /* a drag is the slider's once the finger is this far across (cpanel.c) */
@@ -96,12 +122,21 @@ static struct {
 	lv_obj_t *scrim, *panel, *list;
 	lv_obj_t *cover; /* on the screen, draws nothing: the panel's word there (on_cover) */
 	bool slide_wait; /* the panel slides in after the frame that shows the scrim */
+	lv_obj_t *leaving; /* a closed sheet's panel on its way down: seen only, no part of the sheet any more */
+	bool leave_wait;   /* it sets off after the frame that takes the scrim away */
+	int32_t leave_h;   /* its content's height */
+	bool leave_swiped; /* it goes on from a finger */
+	bool returning;    /* the panel's animation is a cancelled swipe's: a press may take it up again */
 	lv_obj_t *body; /* the body paragraph, or NULL */
 	lv_obj_t *row_text[SHEET_MAX_ROWS]; /* each row's text label (a stepper's value), or NULL */
 	lv_obj_t *row_tick[SHEET_MAX_ROWS]; /* each check row's tick, shown when checked; NULL otherwise */
 	role_t row_role[SHEET_MAX_ROWS];    /* each check row's text role while unchecked (checked: the accent) */
 	lv_obj_t *row_dot[SHEET_MAX_ROWS];  /* each check row's colour dot, or NULL; row_dot_rgb its colour untinted */
 	uint32_t row_dot_rgb[SHEET_MAX_ROWS];
+	lv_obj_t *row_chip[SHEET_MAX_ROWS]; /* each chip, or NULL */
+	char pend_sub[160], pend_covers[MOSAIC_COVERS][17]; /* sheet_set_subject, for the next open */
+	size_t pend_n_covers;
+	bool pend_subject;
 	bool keep_open, pend_keep; /* check rows report their tap and the sheet stays (sheet_set_keep_open) */
 	bool in_place, pend_in_place; /* this open shows at its place at once, no slide (sheet_set_in_place) */
 	bool text;      /* a text sheet: a tap anywhere closes it */
@@ -188,6 +223,7 @@ uint32_t sheet_choices(void) {
 }
 
 int32_t sheet_opaque_top(void) {
+	if (sh.leaving) return sh.leaving->coords.y1 + KIT_R_SHEET;
 	if (!sheet_is_open() || sh.pop || !sh.panel || lv_obj_has_flag(sh.panel, LV_OBJ_FLAG_HIDDEN)) return -1;
 	return sh.panel->coords.y1 + KIT_R_SHEET;
 }
@@ -227,7 +263,7 @@ static void retire(void) {
 	}
 	if (!sh.panel) return;
 	lv_anim_delete(sh.panel, NULL);
-	sh.slide_wait = false;
+	sh.slide_wait = sh.returning = false;
 	stop_repeat();
 	val.on = val.pressing = val.sliding = false;
 	cus.on = false;
@@ -235,12 +271,94 @@ static void retire(void) {
 	val.steps = val.field = val.unit_l = val.hint = NULL;
 	val.kb = NULL; /* goes with the panel */
 	val.typing = false;
-	lv_obj_add_flag(sh.panel, LV_OBJ_FLAG_HIDDEN);
-	lv_obj_delete_async(sh.panel);
+	if (sh.panel != sh.leaving) {
+		lv_obj_add_flag(sh.panel, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_delete_async(sh.panel);
+	}
 	sh.panel = sh.content = sh.list = sh.body = NULL;
 	memset(sh.row_text, 0, sizeof sh.row_text);
 	memset(sh.row_tick, 0, sizeof sh.row_tick);
 	memset(sh.row_dot, 0, sizeof sh.row_dot);
+	memset(sh.row_chip, 0, sizeof sh.row_chip);
+}
+
+/* ---- a closed sheet slides away -------------------------------------------- */
+
+static void slide_y(void *panel, int32_t y) {
+	lv_obj_set_y(panel, y);
+}
+
+/* The leaving panel goes now: it is down, or something else is coming. */
+void sheet_drop_leaving(void) {
+	if (!sh.leaving) return;
+	lv_anim_delete(sh.leaving, NULL);
+	lv_obj_add_flag(sh.leaving, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_delete_async(sh.leaving);
+	sh.leaving = NULL;
+	sh.leave_wait = false;
+	cover_show(false);
+}
+
+static void leave_done(lv_anim_t *a) {
+	(void)a;
+	sheet_drop_leaving();
+}
+
+static lv_obj_tree_walk_res_t make_inert(lv_obj_t *o, void *ud) {
+	(void)ud;
+	lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+	return LV_OBJ_TREE_WALK_NEXT;
+}
+
+/* Takes the panel out of the sheet, which is closed from here on, to slide down from where it is. Touches pass
+ * through it to the page. A finger still down in it (Back pressed meanwhile) is heard no more: every handler asks
+ * for sh.panel first. False: there is nothing to see go. */
+static bool leave_begin(void) {
+	if (SHEET_SLIDE_MS <= 0 || !sh.panel || sh.pop || sh.slide_wait) return false;
+	sheet_drop_leaving();
+	lv_anim_delete(sh.panel, NULL);
+	sh.leaving = sh.panel;
+	sh.leave_swiped = lv_obj_get_y(sh.panel) > sh.place;
+	sh.leave_h = SCREEN_H - sh.place;
+	lv_obj_tree_walk(sh.leaving, make_inert, NULL);
+	lv_obj_set_parent(sh.leaving, lv_layer_top());
+	lv_obj_move_to_index(sh.leaving, lv_obj_get_index(sh.scrim)); /* where the sheet was: a toast stays over it */
+	sh.leave_wait = true;
+	return true;
+}
+
+static void leave_start(void) {
+	int32_t y = lv_obj_get_y(sh.leaving), ms = LEAVE_MS * (SCREEN_H - y) / LV_MAX(sh.leave_h, 1);
+	if (y >= SCREEN_H) {
+		sheet_drop_leaving();
+		return;
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, sh.leaving);
+	lv_anim_set_exec_cb(&a, slide_y);
+	lv_anim_set_values(&a, y, SCREEN_H);
+	lv_anim_set_duration(&a, (uint32_t)LV_CLAMP(LEAVE_MIN_MS, ms, LEAVE_MS));
+	lv_anim_set_path_cb(&a, sh.leave_swiped ? lv_anim_path_linear : lv_anim_path_ease_in); /* a finger's speed is kept up */
+	lv_anim_set_completed_cb(&a, leave_done);
+	lv_anim_start(&a);
+}
+
+/* A swipe let go too early: the panel goes back up to its place. */
+static void return_start(void) {
+	if (SHEET_SLIDE_MS <= 0) {
+		lv_obj_set_y(sh.panel, sh.place);
+		return;
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, sh.panel);
+	lv_anim_set_exec_cb(&a, slide_y);
+	lv_anim_set_values(&a, lv_obj_get_y(sh.panel), sh.place);
+	lv_anim_set_duration(&a, RETURN_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	sh.returning = true;
+	lv_anim_start(&a);
 }
 
 static void ghost_start(const lv_area_t *at);
@@ -257,7 +375,7 @@ static void finish(int choice) {
 	sh.fn = NULL;
 	sh.ud = NULL;
 	if (sh.scrim) lv_obj_add_flag(sh.scrim, LV_OBJ_FLAG_HIDDEN);
-	cover_show(false);
+	if (!leave_begin()) cover_show(false); /* it still hides the page under the one leaving */
 	retire();
 	if (pop) ghost_start(&at); /* fn runs now, not after it: the choice takes effect at once */
 	bool was_chain = sh.chain_pop;
@@ -267,6 +385,7 @@ static void finish(int choice) {
 	}
 	if (choice >= 0) sh.choices++;
 	if (fn) fn(ud, choice);
+	if (nav_is_moving()) sheet_drop_leaving(); /* a page slides in: one thing moves at a time */
 	sh.chain_pop = was_chain;
 }
 
@@ -281,6 +400,7 @@ static void on_outside(lv_event_t *e) {
 
 static void on_panel(lv_event_t *e) {
 	(void)e;
+	if (!sh.panel) return;
 	if (sh.text) {
 		finish(-1);
 		return;
@@ -293,8 +413,9 @@ static void on_panel(lv_event_t *e) {
 }
 
 static void on_option(lv_event_t *e) {
+	if (!sh.panel) return; /* it is leaving */
 	int choice = (int)(intptr_t)lv_event_get_user_data(e);
-	if (sh.keep_open && choice >= 0 && choice < SHEET_MAX_ROWS && sh.row_tick[choice]) {
+	if (sh.keep_open && choice >= 0 && choice < SHEET_MAX_ROWS && (sh.row_tick[choice] || sh.row_chip[choice])) {
 		if (sh.fn) sh.fn(sh.ud, choice); /* a check row of a sheet that stays: fn re-ticks with sheet_set_checked */
 		return;
 	}
@@ -310,9 +431,13 @@ static void set_bg(lv_obj_t *o, role_t r) {
 	else style_bg(o, r);
 }
 
+static void set_bg_in(lv_obj_t *o, role_t r, lv_state_t state) {
+	if (sh.dark) style_apply_dark(o, PROP_BG, r, state);
+	else style_apply(o, PROP_BG, r, state);
+}
+
 static void set_pressed(lv_obj_t *o, role_t r) {
-	if (sh.dark) style_apply_dark(o, PROP_BG, r, LV_STATE_PRESSED);
-	else style_apply(o, PROP_BG, r, LV_STATE_PRESSED);
+	set_bg_in(o, r, LV_STATE_PRESSED);
 }
 
 static void set_border(lv_obj_t *o, role_t r) {
@@ -377,12 +502,71 @@ static lv_obj_t *plain(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_
 	return o;
 }
 
-/* A row that takes a press: pressed colour while down, calls cb on a click. */
-static lv_obj_t *pressable_row(lv_obj_t *parent, int32_t y, lv_event_cb_t cb, void *ud) {
-	lv_obj_t *r = plain(parent, 0, y, sh.w, SHEET_ROW_H);
+/* A row's width: the pop-up's, or its card's. */
+static int32_t row_w(void) {
+	return sh.pop ? sh.w : SCREEN_W - 2 * CARD_X;
+}
+
+static bool in_card(const sheet_row_t *r) {
+	return r->kind == SHEET_ROW_ACTION || r->kind == SHEET_ROW_CHECK || r->kind == SHEET_ROW_VALUE;
+}
+
+static bool in_group(const sheet_row_t *r) {
+	return r->kind == SHEET_ROW_TILE || r->kind == SHEET_ROW_BUTTON || r->kind == SHEET_ROW_CHIP;
+}
+
+/* A card's first or last row: its background, at rest or pressed, with the card's corners at that end. As kit.c's
+ * on_row_draw: the square one is clipped away and a round one, running on past the row at its other end, is drawn cut
+ * to the row. No clip_corner, which takes a layer. Everything it needs is in the event: a leaving sheet still draws. */
+#define END_TOP 1
+#define END_BOTTOM 2
+static void on_end_draw(lv_event_t *e) {
+	static lv_area_t clip; /* from the background's begin to its end: nothing else is drawn between them */
+	int ends = (int)(intptr_t)lv_event_get_user_data(e);
+	lv_obj_t *row = lv_event_get_target_obj(e);
+	lv_area_t ra;
+	lv_obj_get_coords(row, &ra);
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code == LV_EVENT_COVER_CHECK) {
+		lv_cover_check_info_t *info = lv_event_get_param(e);
+		if (info->res == LV_COVER_RES_COVER && (((ends & END_TOP) && info->area->y1 < ra.y1 + CARD_R) ||
+				((ends & END_BOTTOM) && info->area->y2 > ra.y2 - CARD_R)))
+			info->res = LV_COVER_RES_NOT_COVER;
+		return;
+	}
+	lv_layer_t *layer = lv_event_get_layer(e);
+	if (code == LV_EVENT_DRAW_MAIN_BEGIN) {
+		clip = layer->_clip_area;
+		layer->_clip_area.x2 = layer->_clip_area.x1 - 1; /* empty */
+		return;
+	}
+	if (lv_area_intersect(&layer->_clip_area, &clip, &ra)) {
+		lv_draw_rect_dsc_t d;
+		lv_draw_rect_dsc_init(&d);
+		d.base.layer = layer;
+		lv_obj_init_draw_rect_dsc(row, LV_PART_MAIN, &d);
+		d.radius = CARD_R;
+		if (!(ends & END_TOP)) ra.y1 -= 2 * CARD_R;
+		if (!(ends & END_BOTTOM)) ra.y2 += 2 * CARD_R;
+		lv_draw_rect(layer, &d, &ra);
+	}
+	layer->_clip_area = clip;
+}
+
+/* A row that takes a press: pressed colour while down, calls cb on a click. ends: END_* of its card. */
+static lv_obj_t *pressable_row(lv_obj_t *parent, int32_t y, int ends, lv_event_cb_t cb, void *ud) {
+	lv_obj_t *r = plain(parent, sh.pop ? 0 : CARD_X, y, row_w(), SHEET_ROW_H);
 	lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-	set_pressed(r, pressed_role());
-	if (sh.pop) lv_obj_set_style_radius(r, KIT_R_SHEET, 0); /* the press follows the card's corners */
+	if (sh.pop) {
+		set_pressed(r, pressed_role());
+		lv_obj_set_style_radius(r, KIT_R_SHEET, 0); /* the press follows the card's corners */
+	} else {
+		set_bg(r, ROLE_POP_CARD);
+		set_pressed(r, ROLE_POP_CARD_PRESSED);
+		static const lv_event_code_t codes[] = {LV_EVENT_DRAW_MAIN_BEGIN, LV_EVENT_DRAW_MAIN_END, LV_EVENT_COVER_CHECK};
+		for (size_t i = 0; ends && i < sizeof codes / sizeof codes[0]; i++)
+			lv_obj_add_event_cb(r, on_end_draw, codes[i], (void *)(intptr_t)ends);
+	}
 	lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, ud);
 	return r;
 }
@@ -396,6 +580,7 @@ static void stepper_tick(lv_timer_t *t) {
 
 /* The press steps once and arms the repeat; the release, or the press lost, stops it. */
 static void on_step(lv_event_t *e) {
+	if (!sh.panel) return;
 	lv_event_code_t code = lv_event_get_code(e);
 	if (code == LV_EVENT_PRESSED) {
 		stop_repeat();
@@ -418,19 +603,131 @@ static void step_target(lv_obj_t *row, const char *glyph, int32_t x, int choice)
 	lv_obj_center(icon(t, &icons_r28, glyph, ROLE_TEXT));
 }
 
-/* The line under a row, inset 24 from the left. */
-static void hairline(lv_obj_t *row, int32_t row_h) {
-	if (sh.pop) return;
-	over_bg(kit_hairline(row, KIT_MARGIN, row_h - 1, sh.w - KIT_MARGIN, ROLE_SEP_CARD), ROLE_SEP_CARD);
+/* An icon at 28 px, or at 24 where the larger font does not have it. */
+static const lv_font_t *icon_font(const char *glyph) {
+	lv_font_glyph_dsc_t d;
+	uint32_t at = 0, cp = lv_text_encoded_next(glyph, &at);
+	return lv_font_get_glyph_dsc(&icons_r28, &d, cp, 0) && !d.is_placeholder ? &icons_r28 : &icons_r24;
 }
 
-/* One entry of rows, at y in the list. A hairline closes it when the next entry is a row too. */
+/* A text centred in a group's item over a band, on two lines at most; its height. */
+static int32_t item_text_h(const lv_font_t *font, const char *text, int32_t w) {
+	lv_point_t size;
+	lv_text_get_size(&size, text, font, 0, 0, w, LV_TEXT_FLAG_NONE);
+	int32_t lh = lv_font_get_line_height(font);
+	return size.y > lh ? 2 * lh : lh;
+}
+
+static lv_obj_t *item_text(lv_obj_t *item, const lv_font_t *font, role_t role, int32_t y, int32_t band, int32_t w, const char *text) {
+	int32_t h = item_text_h(font, text, w);
+	lv_obj_t *l = lv_label_create(item);
+	set_text(l, font, role);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_size(l, w, h);
+	lv_obj_set_pos(l, ITEM_PAD, y + (band - h) / 2);
+	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+	lv_label_set_text(l, text);
+	return l;
+}
+
+/* The buttons' font: the kit's, or the smaller one if the texts then fit their halves; NULL if none does. */
+static const lv_font_t *half_font(const sheet_row_t *rows, size_t cnt, int32_t w) {
+	const lv_font_t *fonts[] = {type_button, type_label};
+	for (size_t f = 0; f < 2; f++) {
+		bool fits = true;
+		for (size_t i = 0; i < cnt; i++) fits = fits && glyph_w(fonts[f], rows[i].text) + 2 <= w;
+		if (fits) return fonts[f];
+	}
+	return NULL;
+}
+
+/* rows[from..to), all of one of the group kinds, side by side from y in the list. Each is a child of the list, as every
+ * row is. Returns their height, with the gap to what follows. */
+static int32_t build_group(lv_obj_t *list, int32_t y, const sheet_row_t *rows, size_t from, size_t to, size_t n) {
+	const sheet_row_kind_t kind = rows[from].kind;
+	const int32_t cnt = (int32_t)(to - from), top = y;
+	const int32_t mx = kind == SHEET_ROW_TILE && !sh.pop ? CARD_X : KIT_MARGIN, all = sh.w - 2 * mx;
+	int32_t cols = kind == SHEET_ROW_CHIP && cnt > 4 ? 3 : kind == SHEET_ROW_TILE && cnt > 3 ? 3 : cnt, h = ITEM_H;
+	const lv_font_t *font = type_np_secondary;
+	if (from > 0 && in_card(&rows[from - 1])) y += GROUP_GAP;
+	if (kind == SHEET_ROW_BUTTON) {
+		if (cols > 2) cols = 2;
+		font = half_font(rows + from, (size_t)cnt, (all - (cols - 1) * ITEM_GAP) / cols - 2 * ITEM_PAD);
+		if (!font) {
+			cols = 1;
+			font = type_button;
+		}
+	} else if (kind == SHEET_ROW_CHIP) {
+		font = type_secondary;
+	}
+	const int32_t w = (all - (cols - 1) * ITEM_GAP) / cols, tw = w - 2 * ITEM_PAD;
+	int32_t text_h = 0;
+	if (kind == SHEET_ROW_TILE) { /* all as tall as the one with the most lines */
+		for (size_t i = from; i < to; i++) text_h = LV_MAX(text_h, item_text_h(font, rows[i].text, tw));
+		h = TILE_TOP + TILE_ICON_H + TILE_TEXT_GAP + text_h + TILE_FOOT;
+	}
+	for (int32_t k = 0; k < cnt; k++) {
+		const size_t i = from + (size_t)k;
+		const sheet_row_t *r = &rows[i];
+		int32_t col = k % cols;
+		if (kind == SHEET_ROW_BUTTON && cols == 2) col = 1 - col; /* the answer at the right, the way out at the left */
+		lv_obj_t *o = plain(list, mx + col * (w + ITEM_GAP), y + k / cols * (h + ITEM_GAP), w, h);
+		lv_obj_set_style_radius(o, KIT_R_BUTTON, 0);
+		set_bg(o, ROLE_POP_CARD);
+		set_pressed(o, ROLE_POP_CARD_PRESSED);
+		if (!r->dim) lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+		lv_obj_add_event_cb(o, on_option, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+		role_t role = r->dim ? ROLE_TEXT_FAINT : ROLE_TEXT;
+		if (kind == SHEET_ROW_TILE) {
+			sh.row_text[i] = item_text(o, font, r->dim ? ROLE_TEXT_FAINT : ROLE_TEXT, TILE_TOP + TILE_ICON_H + TILE_TEXT_GAP,
+				item_text_h(font, r->text, tw), tw, r->text);
+			if (r->icon) {
+				lv_obj_t *g = r->checked ? icon(o, &icons_f24, r->icon, ROLE_HEART) : icon(o, icon_font(r->icon), r->icon, role);
+				lv_obj_align(g, LV_ALIGN_TOP_MID, 0, TILE_TOP + (TILE_ICON_H - lv_font_get_line_height(lv_obj_get_style_text_font(g, 0))) / 2);
+			}
+		} else if (kind == SHEET_ROW_CHIP) {
+			set_bg_in(o, ROLE_ACCENT_FILL, LV_STATE_CHECKED);
+			set_bg_in(o, ROLE_ACCENT_PRESSED, (lv_state_t)(LV_STATE_CHECKED | LV_STATE_PRESSED));
+			lv_obj_set_state(o, LV_STATE_CHECKED, r->checked);
+			sh.row_chip[i] = o;
+			sh.row_role[i] = role;
+			sh.row_text[i] = item_text(o, font, r->checked ? ROLE_ON_ACCENT : role, 0, h, tw, r->text);
+		} else {
+			if (r->red && !r->dim) {
+				role = ROLE_REMOVE_TEXT;
+				set_bg(o, ROLE_REMOVE);
+				set_pressed(o, ROLE_REMOVE);
+				lv_obj_set_style_bg_opa(o, RED_OPA, 0);
+				lv_obj_set_style_bg_opa(o, RED_PRESSED_OPA, LV_STATE_PRESSED);
+			} else if (k == 0 && cnt > 1 && !r->dim) {
+				role = ROLE_ON_ACCENT;
+				set_bg(o, ROLE_ACCENT_FILL);
+				set_pressed(o, ROLE_ACCENT_PRESSED);
+			}
+			sh.row_text[i] = item_text(o, font, role, 0, h, tw, r->text);
+		}
+	}
+	y += (cnt + cols - 1) / cols * (h + ITEM_GAP) - ITEM_GAP;
+	if (to < n) y += GROUP_GAP;
+	else if (sh.pop) y += KIT_MARGIN - POP_PAD;
+	return y - top;
+}
+
+/* The line under a row in a card, from its text to 24 px from the other end. */
+static void hairline(lv_obj_t *row, int32_t row_h, int32_t x) {
+	if (sh.pop) return;
+	over_bg(kit_hairline(row, x, row_h - 1, row_w() - x - KIT_MARGIN, ROLE_POP_CARD_PRESSED), ROLE_POP_CARD_PRESSED);
+}
+
+/* One entry of rows, at y in the list. Rows one after another share a card, a hairline between them; a section label
+ * and a stepper stand on the sheet itself. */
 static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, size_t i, size_t n) {
 	const sheet_row_t *r = &rows[i];
 	if (r->kind == SHEET_ROW_LABEL) {
 		lv_obj_t *row = plain(list, 0, y, sh.w, LABEL_ROW_H);
 		/* Close to the rows it names. */
-		over_text(kit_section_label(row, r->text ? r->text : "", KIT_MARGIN,
+		over_text(kit_section_label(row, r->text ? r->text : "", KIT_MARGIN + (sh.pop ? 0 : CARD_X),
 			LABEL_ROW_H - lv_font_get_line_height(type_caption) - 6), ROLE_TEXT_DIM);
 		return LABEL_ROW_H;
 	}
@@ -443,17 +740,23 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 		lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_CENTER, 0);
 		step_target(row, ICON_PLUS, sh.w - KIT_MARGIN - STEPPER_PILL_W, SHEET_STEP_UP);
 		sh.row_text[i] = v;
-		if (i + 1 < n && rows[i + 1].kind != SHEET_ROW_LABEL) hairline(row, STEPPER_H);
 		return STEPPER_H;
 	}
-	lv_obj_t *row = pressable_row(list, y, on_option, (void *)(intptr_t)i);
+	const int32_t rw = row_w(), text_w = rw - 2 * KIT_MARGIN;
+	bool last = i + 1 == n || !in_card(&rows[i + 1]);
+	int ends = (i == 0 || !in_card(&rows[i - 1]) ? END_TOP : 0) | (last ? END_BOTTOM : 0);
+	lv_obj_t *row = pressable_row(list, y, ends, on_option, (void *)(intptr_t)i);
 	int32_t reserved = 0; /* at the right of the text: the icon or the value */
 	int32_t text_x = KIT_MARGIN;
 	int32_t row_h = SHEET_ROW_H;
 	int32_t text_band = SHEET_ROW_H;
+	if (r->kind == SHEET_ROW_ACTION && r->icon) {
+		text_x += ROW_ICON_W + SLOT_GAP;
+		reserved = ROW_ICON_W + SLOT_GAP;
+	}
 	if (r->kind == SHEET_ROW_CHECK) {
 		reserved = TICK_D + SLOT_GAP;
-		lv_obj_t *t = plain(row, sh.w - KIT_MARGIN - TICK_D, (SHEET_ROW_H - TICK_D) / 2, TICK_D, TICK_D);
+		lv_obj_t *t = plain(row, rw - KIT_MARGIN - TICK_D, (SHEET_ROW_H - TICK_D) / 2, TICK_D, TICK_D);
 		lv_obj_set_style_radius(t, LV_RADIUS_CIRCLE, 0);
 		set_bg(t, ROLE_ACCENT_FILL);
 		lv_obj_center(icon(t, &icons_r24, ICON_CHECK, ROLE_ON_ACCENT));
@@ -476,7 +779,7 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 		bool stacked = r->stack && vw > VALUE_MAX_W;
 		int32_t extra = 0; /* a stacked value too wide for one line wraps onto a second */
 		if (stacked) {
-			int32_t avail = ROW_TEXT_W - (r->no_caret ? 0 : glyph_w(&icons_r24, ICON_CARET_RIGHT) + SLOT_GAP);
+			int32_t avail = text_w - (r->no_caret ? 0 : glyph_w(&icons_r24, ICON_CARET_RIGHT) + SLOT_GAP);
 			if (vw > avail) extra = lv_font_get_line_height(type_secondary);
 			row_h = STACK_ROW_H + extra;
 			text_band = SHEET_ROW_H - 8;
@@ -490,28 +793,34 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 		}
 		if (stacked) {
 			lv_obj_t *v = line(row, type_secondary, ROLE_TEXT_DIM, KIT_MARGIN, SHEET_ROW_H - 24,
-				STACK_ROW_H - (SHEET_ROW_H - 24) - 8, ROW_TEXT_W - reserved, r->value);
+				STACK_ROW_H - (SHEET_ROW_H - 24) - 8, text_w - reserved, r->value);
 			if (extra) {
 				lv_label_set_long_mode(v, LV_LABEL_LONG_MODE_WRAP);
 				lv_obj_set_height(v, LV_SIZE_CONTENT);
 			}
 		} else if (has) {
 			if (vw > VALUE_MAX_W) vw = VALUE_MAX_W;
-			int32_t x = sh.w - KIT_MARGIN - cw - gap - vw;
+			int32_t x = rw - KIT_MARGIN - cw - gap - vw;
 			line(row, type_secondary, ROLE_TEXT_DIM, x, 0, SHEET_ROW_H, vw, r->value);
-			reserved = sh.w - x + SLOT_GAP - KIT_MARGIN;
+			reserved = rw - x + SLOT_GAP - KIT_MARGIN;
 		}
 	}
 	/* An action too long for the line ("Unsubscribe and delete downloads") wraps onto a second, the row taller. */
-	bool wrap = r->kind == SHEET_ROW_ACTION && r->text && glyph_w(type_body, r->text) > ROW_TEXT_W - reserved;
+	bool wrap = r->kind == SHEET_ROW_ACTION && r->text && glyph_w(type_body, r->text) > text_w - reserved;
 	if (wrap) {
 		row_h = text_band = SHEET_ROW_H + lv_font_get_line_height(type_body);
 		lv_obj_set_height(row, row_h);
 	}
+	if (r->kind == SHEET_ROW_ACTION && r->icon) {
+		lv_obj_t *g = icon(row, icon_font(r->icon), r->icon, r->dim ? ROLE_TEXT_FAINT : r->red ? ROLE_REMOVE_TEXT : ROLE_TEXT_DIM);
+		lv_obj_set_width(g, ROW_ICON_W); /* a column, the glyphs centred in it */
+		lv_obj_set_style_text_align(g, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_align(g, LV_ALIGN_LEFT_MID, KIT_MARGIN, 0);
+	}
 	role_t text_role = r->dim ? ROLE_TEXT_DIM : r->red ? ROLE_REMOVE_TEXT : ROLE_TEXT;
 	sh.row_role[i] = text_role;
 	if (r->kind == SHEET_ROW_CHECK && r->checked) text_role = ROLE_ACCENT; /* the choice in force reads at a glance */
-	sh.row_text[i] = line(row, type_body, text_role, text_x, 0, text_band, ROW_TEXT_W - reserved, r->text);
+	sh.row_text[i] = line(row, type_body, text_role, text_x, 0, text_band, text_w - reserved, r->text);
 	if (wrap) {
 		lv_label_set_long_mode(sh.row_text[i], LV_LABEL_LONG_MODE_WRAP);
 		lv_obj_set_height(sh.row_text[i], LV_SIZE_CONTENT);
@@ -520,7 +829,7 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 	if (r->dim || (r->kind == SHEET_ROW_VALUE && r->no_caret)) { /* inert: no press, no feedback */
 		lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
 	}
-	if (i + 1 < n && rows[i + 1].kind != SHEET_ROW_LABEL) hairline(row, row_h);
+	if (!last) hairline(row, row_h, text_x);
 	return row_h;
 }
 
@@ -623,6 +932,7 @@ static void repeat_tick(lv_timer_t *t) {
 /* The minus or plus: the press steps once and arms the repeat; the release, or the press lost (a
  * move off it, the swipe down taking the touch), stops it. */
 static void on_value_step(lv_event_t *e) {
+	if (!sh.panel) return;
 	lv_event_code_t code = lv_event_get_code(e);
 	if (code == LV_EVENT_PRESSED) {
 		stop_repeat();
@@ -647,6 +957,7 @@ static void typing(bool on);
  * swipe down no part of a touch that starts here); a press released near where it began, without
  * a slide, sets the value there. */
 static void on_track(lv_event_t *e) {
+	if (!val.track) return;
 	lv_event_code_t code = lv_event_get_code(e);
 	lv_indev_t *pointer = lv_indev_active();
 	lv_point_t p = {0};
@@ -703,6 +1014,7 @@ static lv_obj_t *value_num(lv_obj_t *parent) {
 
 static void on_reset(lv_event_t *e) {
 	(void)e;
+	if (!val.track) return;
 	typing(false);
 	set_value(val.reset_to);
 	settled();
@@ -764,6 +1076,7 @@ static void field_sync(void) {
 static void typing(bool on) {
 	if (!val.field || on == val.typing) return;
 	val.typing = on;
+	lv_anim_delete(sh.panel, slide_y); /* its place changes */
 	lv_obj_set_flag(val.track, LV_OBJ_FLAG_HIDDEN, on);
 	lv_obj_set_flag(val.steps, LV_OBJ_FLAG_HIDDEN, on);
 	lv_obj_set_flag(val.field, LV_OBJ_FLAG_HIDDEN, !on);
@@ -797,6 +1110,7 @@ static void typing(bool on) {
 /* Done: the typed number becomes the value and the slider comes back, or the hint says why not. */
 static void on_typed(void *ud) {
 	(void)ud;
+	if (!val.field) return;
 	int v;
 	switch (sheet_typed_value(lv_textarea_get_text(val.field), val.keypad, val.lo, val.hi, &v)) {
 	case SHEET_TYPED_OK:
@@ -815,7 +1129,7 @@ static void on_typed(void *ud) {
 
 static void on_field(lv_event_t *e) {
 	(void)e;
-	field_sync();
+	if (val.hint) field_sync();
 }
 
 /* The field, its unit and the hint, hidden. */
@@ -896,10 +1210,6 @@ static int32_t build_value(lv_obj_t *p, int32_t y) {
 	return SLIDER_GAP + SLIDER_H + VAL_ROW_H;
 }
 
-static void slide_y(void *panel, int32_t y) {
-	lv_obj_set_y(panel, y);
-}
-
 static int32_t lerp(int32_t a, int32_t b, int32_t v) {
 	return a + (b - a) * v / 1024;
 }
@@ -952,6 +1262,10 @@ static void slide_start(void) {
  * panel: on the clock, that frame would throw the panel up by 150 px. */
 static void on_refr_ready(lv_event_t *e) {
 	(void)e;
+	if (sh.leave_wait) {
+		sh.leave_wait = false;
+		leave_start();
+	}
 	if (!sh.slide_wait) return;
 	sh.slide_wait = false;
 	if (sh.panel) slide_start();
@@ -977,6 +1291,7 @@ static void slide_in(void) {
 static struct {
 	pulldown_t pd;
 	bool touching, mine, pulling;
+	int32_t from; /* how far under its place the panel was when the finger took it, on its way back up */
 } pull;
 
 bool sheet_touch(bool pressed, int32_t x, int32_t y, uint32_t now) {
@@ -987,7 +1302,7 @@ bool sheet_touch(bool pressed, int32_t x, int32_t y, uint32_t now) {
 	}
 	if (pressed && !pull.touching) { /* a fresh press: the sheet's if it is on the panel, once it is in place */
 		pull.mine = sh.pop ? x >= sh.to.x1 && x <= sh.to.x2 && y >= sh.to.y1 && y <= sh.to.y2 /* no swipe: its rows only */
-			: y >= sh.place && !lv_anim_get(sh.panel, NULL) && !sh.slide_wait;
+			: y >= sh.place && (sh.returning || !lv_anim_get(sh.panel, NULL)) && !sh.slide_wait;
 		bool scrolled = sh.list && lv_obj_get_scroll_y(sh.list) > 0 && y >= sh.place + lv_obj_get_y(sh.list);
 		bool on_slider = val.on && x >= SLIDER_X && x < SLIDER_X + SLIDER_W && y >= sh.place + val.track_y &&
 			y < sh.place + val.track_y + SLIDER_H; /* the slider's, the whole touch */
@@ -1007,20 +1322,22 @@ bool sheet_touch(bool pressed, int32_t x, int32_t y, uint32_t now) {
 			lv_indev_wait_release(p);
 		}
 		pull.pulling = true;
+		lv_anim_delete(sh.panel, slide_y);
 		touch_set_gesture_active(true);
-		lv_obj_set_y(sh.panel, sh.place + dy);
+		pull.from = lv_obj_get_y(sh.panel) - sh.place;
+		lv_obj_set_y(sh.panel, sh.place + pull.from + dy);
 		break;
 	}
 	case SWIPE_MOVE:
-		if (pull.pulling) lv_obj_set_y(sh.panel, sh.place + dy);
+		if (pull.pulling) lv_obj_set_y(sh.panel, sh.place + LV_MAX(pull.from + dy, 0));
 		break;
 	case SWIPE_COMMIT:
 		pull.pulling = false;
 		sheet_close();
 		break;
 	case SWIPE_CANCEL:
+		if (pull.pulling) return_start();
 		pull.pulling = false;
-		lv_obj_set_y(sh.panel, sh.place);
 		break;
 	default:
 		break;
@@ -1030,7 +1347,9 @@ bool sheet_touch(bool pressed, int32_t x, int32_t y, uint32_t now) {
 
 static int32_t row_need(const sheet_row_t *r) {
 	if (!r->text || r->kind == SHEET_ROW_LABEL) return 0;
+	if (r->kind == SHEET_ROW_BUTTON) return 2 * KIT_MARGIN + ITEM_GAP + 2 * (glyph_w(type_button, r->text) + 2 + 2 * ITEM_PAD); /* halves */
 	int32_t need = 2 * KIT_MARGIN + glyph_w(type_body, r->text) + 2;
+	if (r->icon) need += ROW_ICON_W + SLOT_GAP;
 	if (r->kind == SHEET_ROW_CHECK) need += TICK_D + SLOT_GAP + (r->dot ? DOT_D + SLOT_GAP : 0);
 	if (r->kind == SHEET_ROW_VALUE) {
 		if (!r->no_caret) need += glyph_w(&icons_r24, ICON_CARET_RIGHT) + SLOT_GAP;
@@ -1079,6 +1398,37 @@ static int32_t pop_shape(const lv_area_t *vis, const char *title, const sheet_ro
 	return top;
 }
 
+/* sheet_set_subject's head: the picture, and the title (tl, made already) beside it over the line under it, or alone,
+ * centred on it. Returns its height, from the panel's top. */
+static int32_t build_subject(lv_obj_t *p, lv_obj_t *tl) {
+	const int32_t th = lv_font_get_line_height(type_headline), lh = lv_font_get_line_height(type_secondary);
+	bool art = sh.pend_n_covers > 0, sub = sh.pend_sub[0];
+	int32_t x = KIT_MARGIN + (art ? SUBJECT_ART + SLOT_GAP : 0), text_h = th + (sub ? lh : 0);
+	int32_t h = art ? SUBJECT_ART : text_h, w = SCREEN_W - x - KIT_MARGIN, y = SUBJECT_TOP + (h - text_h) / 2;
+	if (art) {
+		/* Nothing binds a sheet's picture again when a load finishes, and the page under it may show another size: what is
+		 * not in the cache is read now (2 ms each on the R1). */
+		static uint16_t px[SUBJECT_ART * SUBJECT_ART];
+		for (size_t i = 0; i < sh.pend_n_covers; i++) thumbs_load_now(sh.pend_covers[i], SUBJECT_ART, px);
+		lib_album_t covers[MOSAIC_COVERS];
+		memset(covers, 0, sizeof covers);
+		for (size_t i = 0; i < sh.pend_n_covers; i++) snprintf(covers[i].cover, sizeof covers[i].cover, "%s", sh.pend_covers[i]);
+		lv_obj_t *a = sh.pend_n_covers > 1 ? mosaic_create_sized(p, SUBJECT_ART) : rows_art_create(p, SUBJECT_ART);
+		lv_obj_set_pos(a, KIT_MARGIN, SUBJECT_TOP);
+		if (sh.pend_n_covers > 1) {
+			mosaic_set_bg_rgb(a, style_rgb(ROLE_POP));
+			mosaic_bind(a, covers, sh.pend_n_covers);
+		} else {
+			rows_art_set_bg(a, ROLE_POP);
+			rows_art_bind(a, &covers[0]);
+		}
+	}
+	lv_obj_set_pos(tl, x, y);
+	lv_obj_set_width(tl, w);
+	if (sub) line(p, type_secondary, ROLE_TEXT_DIM, x, y + th, lh, w, sh.pend_sub);
+	return SUBJECT_TOP + h + SUBJECT_FOOT;
+}
+
 /* The one way a sheet opens. text is a text sheet's body (NULL for a sheet with rows); a sheet
  * with rows takes the pending body. The pending values are for this open only. */
 static void present(const char *title, const char *text, const sheet_row_t *rows, size_t n, sheet_fn fn, void *ud) {
@@ -1090,6 +1440,7 @@ static void present(const char *title, const char *text, const sheet_row_t *rows
 	sh.pend_pop = false;
 	sheet_close(); /* the one it replaces hears of it */
 	retire();      /* ... and goes, with its slide, if it was only closing */
+	sheet_drop_leaving();
 	if (sh.ghost) {
 		lv_anim_delete(sh.ghost, NULL);
 		lv_obj_delete(sh.ghost);
@@ -1148,14 +1499,16 @@ static void present(const char *title, const char *text, const sheet_row_t *rows
 	set_bg(g, ROLE_TEXT_FAINT);
 	if (sh.pop) lv_obj_add_flag(g, LV_OBJ_FLAG_HIDDEN);
 	char caps[96];
+	int32_t subject_y = 0;
 	pop_caps(title, caps, sizeof caps);
 	lv_obj_t *tl = sh.pop ? line(p, type_caption, ROLE_TEXT_DIM, KIT_MARGIN, 0, POP_BAND, title_w, caps)
 		: line(p, type_headline, ROLE_TEXT, KIT_MARGIN, TITLE_Y, TITLE_BAND_H, title_w, title);
 
-	int32_t y = HEAD_H; /* below the title band: the body, then the rows */
-	if (sh.pop) {
-		y = POP_BAND;
-	}
+	bool subject = sh.pend_subject && !sh.pop && !table;
+	if (subject) subject_y = build_subject(p, tl);
+	sh.pend_subject = false;
+
+	int32_t y = subject ? subject_y : sh.pop ? POP_BAND : HEAD_H; /* below the title band: the body, then the rows */
 	if (table) { /* the whole title (Info names the track): wrapped, the band growing by its extra lines */
 		lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_WRAP);
 		lv_obj_set_height(tl, LV_SIZE_CONTENT);
@@ -1174,7 +1527,7 @@ static void present(const char *title, const char *text, const sheet_row_t *rows
 		sh.body = b;
 		y += (int32_t)lv_obj_get_height(b) + (text ? KIT_MARGIN : BODY_GAP);
 	}
-	if (val.on) y += build_value(p, y) + KIT_MARGIN / 2;
+	if (val.on) y += build_value(p, y) + SHEET_FOOT - VAL_STEP_FOOT;
 	if (table) y += build_table(p, y) + KIT_MARGIN;
 	if (cus.on) {
 		cus.y = y;
@@ -1184,20 +1537,31 @@ static void present(const char *title, const char *text, const sheet_row_t *rows
 	/* The rows are the panel's last child, in the order given. */
 	lv_obj_t *list = sh.list = plain(p, 0, y, sh.w, 0);
 	int32_t ry = 0;
-	for (size_t i = 0; i < n; i++) ry += build_row(list, ry, rows, i, n);
+	for (size_t i = 0; i < n;) {
+		size_t to = i + 1;
+		if (!in_group(&rows[i])) {
+			ry += build_row(list, ry, rows, i, n);
+		} else {
+			while (to < n && rows[to].kind == rows[i].kind) to++;
+			ry += build_group(list, ry, rows, i, to, n);
+		}
+		i = to;
+	}
 	int32_t max_y = sh.pop ? SCREEN_H - POP_EDGE - POP_PAD - top : PANEL_MAX_H;
-	if (n > 0 && y + ry > max_y) {
+	int32_t foot = sh.pop || n == 0 ? 0 : SHEET_FOOT;
+	if (n > 0 && y + ry + foot > max_y) {
 		/* Too tall to show whole: the grabber, the title and the body stay, the rows scroll under
 		 * them (a drag on a row scrolls; the list takes a press between the rows' targets too). */
 		int32_t lh = max_y - y < SHEET_ROW_H ? SHEET_ROW_H : max_y - y;
 		lv_obj_set_height(list, lh);
+		lv_obj_set_style_pad_bottom(list, foot, 0); /* scrolled to its end, the last row stands clear of the edge */
 		lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | OVERSCROLL_FLAG_NO_TOP_PULL); /* the swipe down's */
 		lv_obj_set_scroll_dir(list, LV_DIR_VER);
 		lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
 		y += lh;
 	} else {
 		lv_obj_set_height(list, ry);
-		y += ry;
+		y += ry + foot;
 	}
 
 	if (sh.pop) {
@@ -1364,7 +1728,13 @@ void sheet_set_in_place(void) {
 }
 
 void sheet_set_checked(size_t row, bool on) {
-	if (!sheet_is_open() || row >= SHEET_MAX_ROWS || !sh.row_tick[row]) return;
+	if (!sheet_is_open() || row >= SHEET_MAX_ROWS) return;
+	if (sh.row_chip[row]) {
+		lv_obj_set_state(sh.row_chip[row], LV_STATE_CHECKED, on);
+		set_text(sh.row_text[row], NULL, on ? ROLE_ON_ACCENT : sh.row_role[row]);
+		return;
+	}
+	if (!sh.row_tick[row]) return;
 	if (on) lv_obj_remove_flag(sh.row_tick[row], LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_add_flag(sh.row_tick[row], LV_OBJ_FLAG_HIDDEN);
 	if (sh.row_text[row]) set_text(sh.row_text[row], NULL, on ? ROLE_ACCENT : sh.row_role[row]);
@@ -1378,6 +1748,18 @@ void sheet_set_row_text(size_t row, const char *text) {
 void sheet_update_body(const char *body) {
 	if (!sheet_is_open() || !sh.body) return;
 	lv_label_set_text(sh.body, body ? body : "");
+}
+
+void sheet_open_confirm(const char *title, const char *action, bool red, sheet_fn fn, void *ud) {
+	const sheet_row_t rows[] = {{.kind = SHEET_ROW_BUTTON, .text = action, .red = red}, {.kind = SHEET_ROW_BUTTON, .text = tr("Cancel")}};
+	sheet_open_rows(title, rows, 2, fn, ud);
+}
+
+void sheet_set_subject(const char *sub, const char *const *covers, size_t n) {
+	snprintf(sh.pend_sub, sizeof sh.pend_sub, "%s", sub ? sub : "");
+	sh.pend_n_covers = n > MOSAIC_COVERS ? MOSAIC_COVERS : n;
+	for (size_t i = 0; i < sh.pend_n_covers; i++) snprintf(sh.pend_covers[i], sizeof sh.pend_covers[i], "%s", covers[i] ? covers[i] : "");
+	sh.pend_subject = true;
 }
 
 void sheet_open(const char *title, const char *const *options, size_t n, sheet_fn fn, void *ud) {
@@ -1459,7 +1841,7 @@ void sheet_open_custom(const char *title, int32_t (*build)(lv_obj_t *panel, int3
 	if (!sh.scrim || !build) return;
 	cus.build = build;
 	cus.pend = true; /* before present(): it builds the content */
-	sheet_row_t row = {.kind = SHEET_ROW_ACTION, .text = done};
+	sheet_row_t row = {.kind = SHEET_ROW_BUTTON, .text = done};
 	present(title, NULL, &row, 1, fn, ud);
 	sh.pend_body[0] = '\0';
 }

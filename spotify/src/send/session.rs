@@ -52,6 +52,8 @@ pub struct Ctx {
     next_id: AtomicU32,
     inner: Mutex<Inner>,
     peers: Mutex<PeerLog>,
+    /// True once koto has gone. Each connection holds a receiver until its answers are written (`close`).
+    stop: watch::Sender<bool>,
 }
 
 struct Inner {
@@ -103,6 +105,7 @@ impl Ctx {
             next_id: AtomicU32::new(1),
             inner: Mutex::new(Inner { state: State::Idle, waiting: HashMap::new() }),
             peers: Mutex::new(PeerLog::default()),
+            stop: watch::channel(false).0,
         }
     }
 
@@ -138,22 +141,39 @@ impl Ctx {
         }
     }
 
-    /// koto has gone (the channel closed): a running session ends as cancelled. Waits up to `limit` for its
-    /// uploads to delete their parts (blocking); whether they did.
+    /// koto has gone (the channel closed): a running session ends as cancelled and an unanswered offer as
+    /// declined. Waits up to `limit` (blocking) for the uploads to delete their parts and for the requests being
+    /// served to have their answers written, a decline or the last file's 200 among them: the process exits next.
+    /// Whether the parts are gone.
     pub fn close(&self, limit: Duration) -> bool {
-        let s = match &self.lock().state {
-            State::Running(s) => s.clone(),
-            _ => return true,
-        };
-        s.end("cancelled");
         let deadline = Instant::now() + limit;
-        while !s.over() {
-            if Instant::now() >= deadline {
-                return false;
+        self.stop.send_replace(true);
+        let s = {
+            let mut g = self.lock();
+            for (_, tx) in g.waiting.drain() {
+                let _ = tx.send(None);
             }
-            std::thread::sleep(Duration::from_millis(20));
+            match &g.state {
+                State::Running(s) => Some(s.clone()),
+                _ => None,
+            }
+        };
+        if let Some(s) = &s {
+            s.end("cancelled");
         }
-        true
+        loop {
+            let over = s.as_ref().is_none_or(|s| s.over());
+            if (over && self.stop.receiver_count() == 0) || Instant::now() >= deadline {
+                return over;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// For a connection: turns true when it is to finish the request it is serving and close. `close` waits for
+    /// the receiver to be dropped.
+    pub fn stopping(&self) -> watch::Receiver<bool> {
+        self.stop.subscribe()
     }
 
     /// A peer was heard (it registered, or announced itself): koto hears of a new one or a new alias only, and
@@ -211,6 +231,9 @@ impl Ctx {
         let (tx, rx) = oneshot::channel();
         {
             let mut g = self.lock();
+            if *self.stop.borrow() {
+                return Err(StatusCode::FORBIDDEN); // koto has gone: nobody to ask
+            }
             if !g.free() {
                 return Err(StatusCode::CONFLICT);
             }
@@ -422,7 +445,8 @@ pub struct Session {
     names: Mutex<()>,
 }
 
-async fn wait_ended(rx: &mut watch::Receiver<bool>) {
+/// Until the flag is true.
+pub async fn wait_ended(rx: &mut watch::Receiver<bool>) {
     let _ = rx.wait_for(|e| *e).await;
 }
 

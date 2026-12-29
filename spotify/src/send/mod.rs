@@ -2,7 +2,7 @@
 //!   r1send --port <n> --ip <addr> --alias <name> --id-file <path> [--no-multicast]
 //! It serves LocalSend v2 uploads over plain HTTP and announces itself by multicast. HELLO is answered once the
 //! port is bound: OK "1", or ERR with the reason ("port 53317 in use") and the helper exits 1. It exits when the
-//! channel closes, once a running session's parts are deleted. `R1SEND_IDLE_MS` shortens the session's idle limit
+//! channel closes, once a running session's parts are deleted and the requests it was serving are answered. `R1SEND_IDLE_MS` shortens the session's idle limit
 //! (tests).
 mod discovery;
 mod dto;
@@ -23,8 +23,8 @@ use std::time::Duration;
 
 /// The session's idle limit without upload data.
 const IDLE: Duration = Duration::from_secs(60);
-/// How long a running session's uploads have to delete their parts once the channel closed (koto sends SIGTERM
-/// 2 s after it closed it).
+/// How long a running session's uploads have to delete their parts, and the answers under way to be written, once
+/// the channel closed (koto sends SIGTERM 2 s after it closed it).
 const CLOSE_WAIT: Duration = Duration::from_millis(1500);
 /// Retries of a bind to a port in use, 100 ms apart.
 const BIND_TRIES: u32 = 20;

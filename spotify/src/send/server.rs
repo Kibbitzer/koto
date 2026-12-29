@@ -2,6 +2,8 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::IpAddr;
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::send::dto::{PrepareUpload, Sender};
-use crate::send::session::Ctx;
+use crate::send::session::{wait_ended, Ctx};
 
 /// The largest JSON body.
 const JSON_MAX: usize = 1 << 20;
@@ -54,16 +56,29 @@ async fn serve_with(listener: tokio::net::TcpListener, ctx: Arc<Ctx>, head: Dura
         };
         let (ctx, turns) = (ctx.clone(), turns.clone());
         let peer = addr.ip().to_canonical();
+        let mut stop = ctx.stopping();
         tokio::spawn(async move {
+            let begun = Arc::new(AtomicBool::new(false)); // a request has come
+            let b = begun.clone();
             let svc = service_fn(move |req| {
+                b.store(true, Ordering::Relaxed);
                 let (ctx, turns) = (ctx.clone(), turns.clone());
                 async move { Ok::<_, Infallible>(route(&ctx, &turns, peer, req).await) }
             });
-            let _ = http1::Builder::new()
+            let mut conn = pin!(http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(head)
-                .serve_connection(TokioIo::new(stream), svc)
-                .await;
+                .serve_connection(TokioIo::new(stream), svc));
+            let stopped = tokio::select! {
+                _ = conn.as_mut() => false,
+                _ = wait_ended(&mut stop) => true,
+            };
+            // The helper is about to exit: the request being served is answered first (`Ctx::close` waits for
+            // `stop` to go); a connection without one closes at once.
+            if stopped && begun.load(Ordering::Relaxed) {
+                conn.as_mut().graceful_shutdown();
+                let _ = conn.await;
+            }
             drop(slot);
         });
     }
@@ -723,6 +738,75 @@ mod tests {
         // Nothing running: at once.
         let ctx = h.ctx.clone();
         assert!(tokio::task::spawn_blocking(move || ctx.close(Duration::ZERO)).await.unwrap());
+    }
+
+    /// What has reached the sender by now, without waiting: after `close` the helper exits, and nothing more comes.
+    fn arrived(s: &TcpStream) -> String {
+        use std::os::fd::AsRawFd;
+        let mut buf = [0u8; 4096];
+        // SAFETY: the socket is open, and buf holds buf.len() bytes.
+        let n = unsafe { libc::recv(s.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), libc::MSG_DONTWAIT) };
+        String::from_utf8_lossy(&buf[..n.max(0) as usize]).into_owned()
+    }
+
+    async fn close(h: &H) -> Duration {
+        let (ctx, t) = (h.ctx.clone(), std::time::Instant::now());
+        assert!(tokio::task::spawn_blocking(move || ctx.close(WAIT)).await.unwrap());
+        t.elapsed()
+    }
+
+    /// Posts prepare-upload for one file and leaves the answer unread.
+    async fn offer(h: &mut H) -> (TcpStream, u32) {
+        let body = prepare(&[("f1", "x.txt", 5, serde_json::json!({}))]);
+        let mut s = connect(h.addr, None).await;
+        let mut req = head("POST", &format!("{V2}/prepare-upload"), &format!("Content-Length: {}\r\n", body.len()));
+        req.extend(body.as_bytes());
+        s.write_all(&req).await.unwrap();
+        let id = h.next(LS_OFFER).await.id;
+        (s, id)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn close_writes_the_decline_first() {
+        // Decline, then the page left at once: the 403 is written before the helper exits.
+        for _ in 0..50 {
+            let mut h = start().await;
+            let (s, id) = offer(&mut h).await;
+            h.ctx.frame(Frame { ty: LS_ERR, id, payload: Vec::new() });
+            close(&h).await;
+            let got = arrived(&s);
+            assert!(got.starts_with("HTTP/1.1 403"), "{got:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn close_writes_the_last_200_first() {
+        // koto stops the helper on DONE, which goes out before the last upload's answer.
+        for _ in 0..50 {
+            let mut h = start().await;
+            let (sid, toks) = h.accept(prepare(&[("f1", "x.txt", 5, serde_json::json!({}))])).await;
+            let s = partial(&h, &sid, "f1", tok(&toks, "f1"), 5, 5).await;
+            h.next(LS_DONE).await;
+            close(&h).await;
+            let got = arrived(&s);
+            assert!(got.starts_with("HTTP/1.1 200"), "{got:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn close_does_not_wait_for_peers() {
+        // An offer nobody answered is declined; a connection without a request, and a kept-alive one after its
+        // answer, hold nothing up.
+        let mut h = start().await;
+        let _silent = connect(h.addr, None).await;
+        let mut kept = connect(h.addr, None).await;
+        kept.write_all(format!("GET {V2}/info HTTP/1.1\r\nHost: r1\r\n\r\n").as_bytes()).await.unwrap();
+        kept.readable().await.unwrap();
+        let (s, _) = offer(&mut h).await;
+        let took = close(&h).await;
+        assert!(took < WAIT, "{took:?}");
+        let got = arrived(&s);
+        assert!(got.starts_with("HTTP/1.1 403"), "{got:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

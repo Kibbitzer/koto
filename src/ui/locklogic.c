@@ -37,7 +37,7 @@ void lock_prefs_read(lock_prefs_t *out) {
 	out->layout = (lock_layout_t)parse(prefs_get("lock.layout", ""), layout_names, N(layout_names), LOCK_LAYOUT_COVER);
 	out->font = (lock_font_t)parse(prefs_get("lock.clock_style", ""), font_names, N(font_names), LOCK_FONT_BOLD);
 	out->date = (lock_date_t)parse(prefs_get("lock.date_fmt", "long"), date_names, N(date_names), LOCK_DATE_LONG);
-	out->colour = (lock_colour_t)parse(prefs_get("lock.colour", "tint"), colour_names, N(colour_names), LOCK_COLOUR_TINT);
+	out->colour = (lock_colour_t)parse(prefs_get("lock.colour", ""), colour_names, N(colour_names), LOCK_COLOUR_GRADIENT);
 	out->hue = number(prefs_get("lock.hue", ""), ACCENT_HUES - 1, LOCK_HUE_DEF);
 	out->blur = number(prefs_get("lock.full_blur", ""), 100, LOCK_BLUR_DEF);
 }

@@ -32,14 +32,14 @@ static void test_lock_prefs_defaults(void) {
 	lock_prefs_t p;
 	lock_prefs_read(&p);
 	CHECK(p.on && p.layout == LOCK_LAYOUT_COVER && p.font == LOCK_FONT_BOLD && p.date == LOCK_DATE_LONG &&
-	      p.colour == LOCK_COLOUR_TINT && p.hue == LOCK_HUE_DEF && p.blur == LOCK_BLUR_DEF);
+	      p.colour == LOCK_COLOUR_GRADIENT && p.hue == LOCK_HUE_DEF && p.blur == LOCK_BLUR_DEF);
 	/* junk reads as the default; only "0" is off */
 	CHECK(prefs_set("lock.on", "yes") && prefs_set("lock.clock_style", "") &&
 	      prefs_set("lock.layout", "Full") && prefs_set("lock.date_fmt", "x") && prefs_set("lock.colour", "red") && prefs_set("lock.hue", "360") &&
 	      prefs_set("lock.full_blur", "101"));
 	lock_prefs_read(&p);
 	CHECK(p.on && p.layout == LOCK_LAYOUT_COVER && p.font == LOCK_FONT_BOLD && p.date == LOCK_DATE_LONG &&
-	      p.colour == LOCK_COLOUR_TINT && p.hue == LOCK_HUE_DEF && p.blur == LOCK_BLUR_DEF);
+	      p.colour == LOCK_COLOUR_GRADIENT && p.hue == LOCK_HUE_DEF && p.blur == LOCK_BLUR_DEF);
 	/* what older versions saved and is no more */
 	const char *const gone[] = {"light", "regular", "mono"};
 	for (int i = 0; i < 3; i++) {

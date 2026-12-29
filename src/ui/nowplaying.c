@@ -22,6 +22,7 @@
 #include "src/ui/gesture.h"
 #include "src/ui/kit.h"
 #include "src/ui/lyricsview.h"
+#include "src/ui/lyricsearch.h"
 #include "src/ui/nav.h"
 #include "src/ui/nighttint.h"
 #include "src/ui/nplogic.h"
@@ -60,13 +61,13 @@
 #define ALT_COVER_W W
 #define ALT_COVER_H 480
 #define ALT_COVER_SCALE 308 /* 480 / 400 * 256, rounds up so it fully fills 480 */
-#define ALT_TITLE_Y (ALT_COVER_H + 8)
+#define ALT_TITLE_Y (ALT_COVER_H + 16) /* 16 px under the cover */
 #define ALT_ARTIST_Y (ALT_TITLE_Y + 36)
 #define ALT_BAR_Y 576
-#define ALT_UPNEXT_Y 624 /* next-track strip, no card background */
+#define ALT_TRANSPORT_Y 666 /* transport above the divider: play target y 624-708 */
+#define ALT_DIVIDER_Y 718   /* faint divider between transport and Up next */
+#define ALT_UPNEXT_Y 726    /* Up next below the divider: y 726-790, no card background */
 #define ALT_UPNEXT_H 64
-#define ALT_DIVIDER_Y 694 /* faint divider above the transport row */
-#define ALT_TRANSPORT_Y 746 /* play target spans y 704-788, inside H */
 #define GRAD_TOP 25 /* the gradient holds the cover's colour above this row, then fades to bg at the page's foot */
 /* The reflection's strip: as wide as the cover and its soft sides, from the gap under the cover. */
 #define REFL_X (COVER_X - BACKDROP_REFL_PAD)
@@ -88,11 +89,11 @@
 #define KNOB_HIT 128 /* the knob's touch width, centred on it: a press there grows the knob at once */
 #define SEEK_SLOP 8	 /* a press on the knob seeks once it has moved this far sideways (a tap never seeks) */
 #define SEEK_CANCEL 160 /* ... and is called off, for the rest of the press, once it has moved this far up or down */
-#define TRANSPORT_Y 644 /* the transport row's centre */
+#define TRANSPORT_Y 653 /* the transport row's centre: ~9 px (2/5 of Caption's 23 px line) under the progress times */
 #define SKIP_COMMIT 80 /* a track swipe let go of this far out skips: a thumb's from a side ends 75-150 px out, slowly (recorded on the R1) */
 #define UPNEXT_Y 718 /* the Up next bar: x 16-464, y 718-782 */
 #define UPNEXT_H 64
-#define BADGE_RIGHT 456 /* format badge right edge == heart right edge */
+#define BADGE_RIGHT 456 /* std format badge right edge */
 #define LINES_X 16 /* the title and artist lines' hold target: from the cover's foot to the artist line's, up to the heart's target */
 #define LINES_Y 464
 #define LINES_W 376
@@ -108,8 +109,8 @@
 #define BADGE_H 27      /* a Caption line, 1 px padding and the 1 px outline on each side (~5% smaller) */
 #define BADGE_PAD_H 7
 /* A swipe up that begins on the Up next bar raises the Queue sheet. Fed mirrored (y' = H - y),
- * as the mini player's pull-up is: a press at y' >= this (y < UPNEXT_Y) never begins one. */
-#define SHEET_PULL_DEAD (H - UPNEXT_Y + 1)
+ * as the mini player's pull-up is: a press at y' >= this (y on the bar) never begins one. */
+#define SHEET_PULL_DEAD (H - (np_alt_on() ? ALT_UPNEXT_Y : UPNEXT_Y) + 1)
 #define PULL_UP_ZONE (H - KIT_MINI_Y) /* a drag up from y >= 716, the mini player's bar: mirrored y' <= 84 */
 #define CORNER_RAMP KIT_STATUS_H /* the top corners round from 0 to KIT_R_MINI over the status bar's height */
 #define MINI_COVER_X 24          /* the mini player's 56 px cover in the bar's coordinates (minibar.c) */
@@ -283,7 +284,6 @@ static struct {
 	lv_obj_t *refl_img;		 /* the cover's reflection (np.reflection), over the background on this page only */
 	lv_image_dsc_t refl_dsc; /* refl_px */
 	uint16_t *refl_px;		 /* room for W x FLOOR_H (either strip) while the reflection is on, else NULL */
-	uint16_t *refl_alt_px;	 /* alt layout: 480x480 upscaled tinted cover for the floor reflection */
 	bool refl_ok;			 /* refl_px holds the current cover's reflection */
 	bool deferring; /* opening, not at rest yet: the reflection and the lyrics wait for slide_done */
 	bool refl_due;	/* the reflection waited (paint_reflection) */
@@ -295,13 +295,15 @@ static struct {
 	playicon_t play_icon;
 	lv_obj_t *shuffle_btn, *repeat_btn, *shuffle_label, *repeat_label;
 	lv_obj_t *upnext_bar, *upnext_hdr, *upnext_text, *upnext_icon;
-	lv_obj_t *alt_div; /* alt layout: faint divider above transport, no card background */
-	lv_obj_t *queue_btn, *queue_icon; /* alt layout: queue button over cover top-right */
+	lv_obj_t *alt_div; /* alt layout: faint divider between transport and Up next, no card background */
+	lv_obj_t *queue_btn, *queue_icon; /* alt layout: lyrics toggle over cover top-right, in the queue button's style */
 	lv_obj_t *live_label, *radio_icon; /* a station's: "Live", and the radio icon on the accent while it has no logo */
 
 	/* Lyrics, in place of the cover and the title's lines (lyricsview); the glyph on the cover says a track has them. */
 	lyricsview_t *lyrics;
-	lv_obj_t *lyr_btn, *lyr_off; /* on, over the cover; off, over the lyrics */
+	lv_obj_t *lyr_btn, *lyr_off; /* std: on, over the cover; off, over the lyrics */
+	lv_obj_t *lyr_search, *lyr_search_icon; /* heart's slot while lyrics show: opens lyric search */
+	lv_obj_t *down_sh[8], *top_sh[8];      /* alpha-shaped glyph shadows for down_icon / queue_icon over dark covers */
 	lv_obj_t *about; /* holds the title's and the artist's lines, their hold target and the heart: the lyrics hide it */
 	bool lyr_page;   /* the page is laid out for the lyrics: no cover, no lines, the song in the header */
 	bool alt;        /* np.alt_layout: alternate Now Playing layout */
@@ -589,6 +591,9 @@ static void pop_heart(void) {
 	lv_anim_start(&a);
 }
 
+static bool np_alt_on(void);
+static void place_badge_current(void);
+
 /* A dim outline for a track that is not a favourite, a red filled heart for one that is. */
 static void paint_heart(void) {
 	style_apply(np.fav_icon, PROP_TEXT, np.fav_on ? ROLE_HEART : ROLE_NP_DIM, 0);
@@ -597,6 +602,7 @@ static void paint_heart(void) {
 	np.heart_font_on = np.fav_on;
 	lv_obj_set_style_text_font(np.fav_icon, np.fav_on ? &icons_f32 : &icons_r32, 0);
 	lv_obj_center(np.fav_icon);
+	if (np.bound) place_badge_current(); /* alt badge tracks the heart glyph's ink edge */
 }
 
 /* A library track's favourite, or a Spotify song in or out of Liked Songs (sent; a failure puts the heart back:
@@ -877,6 +883,7 @@ static void lyrics_layout(bool on) {
 	np.lyr_page = on;
 	lv_obj_set_flag(np.about, LV_OBJ_FLAG_HIDDEN, on);
 	lv_obj_set_flag(np.cover_box, LV_OBJ_FLAG_HIDDEN, on || np.morphing);
+	if (np.lyr_search) lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !on);
 	paint_source();
 	title_roll(false);
 }
@@ -932,6 +939,8 @@ static void title_roll(bool restart) {
 
 /* The view while chosen and on screen (the layer shown, the screen lit, the cover not on its way to or from the mini
  * player); the button on the cover while the track has lyrics, and the one over them, which takes them off. */
+static void paint_alt_overlay(void);
+
 static void paint_lyrics(void) {
 	bool on = lyrics_on();
 	if (on) lyrics_feed(); /* the line right at once (a reopen, a wake) */
@@ -946,10 +955,22 @@ static void paint_lyrics(void) {
 		np.lyr_fade = false;
 		lyricsview_fade(np.lyrics, NULL);
 	}
-	lv_obj_set_flag(np.lyr_off, LV_OBJ_FLAG_HIDDEN, !(np.lyr_page && lyrics_button_pref()));
-	bool glyph = !on && !np.edit && lyrics_allowed() && lyrics_button_pref() && np.lyr_has && strcmp(np.lyr_path, np.path) == 0;
+	bool alt = np_alt_on();
+	lv_obj_set_flag(np.lyr_off, LV_OBJ_FLAG_HIDDEN, !(np.lyr_page && lyrics_button_pref() && !alt));
+	bool glyph = !on && !np.edit && lyrics_allowed() && lyrics_button_pref() && np.lyr_has &&
+	             strcmp(np.lyr_path, np.path) == 0 && !alt;
 	if (glyph) lv_obj_remove_flag(np.lyr_btn, LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_add_flag(np.lyr_btn, LV_OBJ_FLAG_HIDDEN);
+	if (np.queue_btn)
+		lv_obj_set_flag(np.queue_btn, LV_OBJ_FLAG_HIDDEN, !alt || !lyrics_allowed() || !lyrics_button_pref());
+	if (np.lyr_search) {
+		lv_obj_set_pos(np.lyr_search, alt ? lv_obj_get_x(np.heart) : 424 - 64 - 32,
+		               alt ? lv_obj_get_y(np.heart) : LYR_OFF_Y - 32);
+		lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !np.lyr_page);
+		if (np.lyr_page) lv_obj_move_foreground(np.lyr_search);
+	}
+	if (np.bound) place_badge_current(); /* alt badge hides while lyrics replace the lines */
+	paint_alt_overlay();
 	refl_visible(); /* not under the lyrics */
 }
 
@@ -1024,6 +1045,18 @@ static void lyrics_choose(bool on) {
 /* The lyrics buttons: the one on the cover, on; the one over the lyrics, off. */
 static void on_lyrics_button(lv_event_t *e) {
 	lyrics_choose(lv_event_get_current_target(e) == np.lyr_btn);
+}
+
+/* Alt top-right button: toggles the lyrics page on or off. */
+static void on_top_lyr(lv_event_t *e) {
+	(void)e;
+	lyrics_choose(!lyrics_on());
+}
+
+/* Alt/std heart slot while lyrics show: opens the lyrics search/download sheet. */
+static void on_lyr_search(lv_event_t *e) {
+	lv_event_stop_bubbling(e);
+	lyricsearch_open(np.lyrics);
 }
 
 static lv_obj_t *lyrics_button(lv_obj_t *parent, int32_t x, int32_t y) {
@@ -1126,19 +1159,53 @@ static bool cover_dark(void) {
 	return lum < 12800;
 }
 
+static const int8_t SH_DX[8] = {-2, 2, 0, 0, -2, 2, -2, 2};
+static const int8_t SH_DY[8] = {0, 0, -2, 2, -2, -2, 2, 2};
+
+/* Eight low-alpha offset copies of an icon glyph behind it: a halo shaped by the glyph's own alpha, not its box. */
+static void make_glyph_shadow(lv_obj_t *parent, const lv_font_t *font, const char *glyph, lv_obj_t **sh) {
+	for (int i = 0; i < 8; i++) {
+		sh[i] = icon(parent, font, glyph, ROLE_TEXT);
+		lv_obj_set_style_text_color(sh[i], lv_color_black(), 0);
+		lv_obj_set_style_text_opa(sh[i], LV_OPA_20, 0);
+		lv_obj_add_flag(sh[i], LV_OBJ_FLAG_HIDDEN);
+		lv_obj_move_to_index(sh[i], 0);
+	}
+}
+
+static void glyph_shadow(lv_obj_t **sh, lv_obj_t *ic, bool on) {
+	if (on) lv_obj_update_layout(ic);
+	const char *txt = on ? lv_label_get_text(ic) : NULL;
+	const lv_font_t *font = on ? lv_obj_get_style_text_font(ic, 0) : NULL;
+	for (int i = 0; i < 8; i++) {
+		if (!txt || !font) {
+			lv_obj_add_flag(sh[i], LV_OBJ_FLAG_HIDDEN);
+			continue;
+		}
+		lv_obj_set_style_text_font(sh[i], font, 0);
+		set_text(sh[i], txt);
+		lv_obj_set_pos(sh[i], lv_obj_get_x(ic) + SH_DX[i], lv_obj_get_y(ic) + SH_DY[i]);
+		lv_obj_remove_flag(sh[i], LV_OBJ_FLAG_HIDDEN);
+	}
+}
+
 static void paint_alt_overlay(void) {
 	if (!np.ready) return;
 	lv_obj_t *down = lv_obj_get_parent(np.down_icon);
 	bool alt = np.alt && !np.live && !ui_is_station(np.path);
+	/* Label box shadows draw a square around the line box: never use them on icons. */
+	lv_obj_set_style_shadow_width(np.down_icon, 0, 0);
+	lv_obj_set_style_shadow_opa(np.down_icon, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_shadow_width(np.queue_icon, 0, 0);
+	lv_obj_set_style_shadow_opa(np.queue_icon, LV_OPA_TRANSP, 0);
 	if (!alt) {
 		lv_obj_set_style_bg_opa(down, LV_OPA_TRANSP, 0);
 		lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
 		style_apply(np.down_icon, PROP_TEXT, ROLE_TEXT, 0);
 		style_apply(np.queue_icon, PROP_TEXT, ROLE_TEXT, 0);
-		lv_obj_set_style_shadow_width(np.down_icon, 0, 0);
-		lv_obj_set_style_shadow_opa(np.down_icon, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_shadow_width(np.queue_icon, 0, 0);
-		lv_obj_set_style_shadow_opa(np.queue_icon, LV_OPA_TRANSP, 0);
+		if (np.lyr_search_icon) style_apply(np.lyr_search_icon, PROP_TEXT, ROLE_NP_DIM, 0);
+		glyph_shadow(np.down_sh, np.down_icon, false);
+		glyph_shadow(np.top_sh, np.queue_icon, false);
 		return;
 	}
 	bool dark = cover_dark();
@@ -1147,36 +1214,25 @@ static void paint_alt_overlay(void) {
 	lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_text_color(np.down_icon, c, 0);
 	lv_obj_set_style_text_color(np.queue_icon, c, 0);
-	if (dark) {
-		lv_obj_set_style_shadow_color(np.down_icon, lv_color_black(), 0);
-		lv_obj_set_style_shadow_width(np.down_icon, 18, 0);
-		lv_obj_set_style_shadow_opa(np.down_icon, LV_OPA_40, 0);
-		lv_obj_set_style_shadow_offset_x(np.down_icon, 0, 0);
-		lv_obj_set_style_shadow_offset_y(np.down_icon, 1, 0);
-		lv_obj_set_style_shadow_color(np.queue_icon, lv_color_black(), 0);
-		lv_obj_set_style_shadow_width(np.queue_icon, 18, 0);
-		lv_obj_set_style_shadow_opa(np.queue_icon, LV_OPA_40, 0);
-		lv_obj_set_style_shadow_offset_x(np.queue_icon, 0, 0);
-		lv_obj_set_style_shadow_offset_y(np.queue_icon, 1, 0);
-	} else {
-		lv_obj_set_style_shadow_width(np.down_icon, 0, 0);
-		lv_obj_set_style_shadow_opa(np.down_icon, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_shadow_width(np.queue_icon, 0, 0);
-		lv_obj_set_style_shadow_opa(np.queue_icon, LV_OPA_TRANSP, 0);
-	}
+	if (np.lyr_search_icon) lv_obj_set_style_text_color(np.lyr_search_icon, c, 0);
+	glyph_shadow(np.down_sh, np.down_icon, dark);
+	glyph_shadow(np.top_sh, np.queue_icon, dark);
 }
 
 static void apply_layout(void) {
 	bool alt = np_alt_on();
-	bool alt_cover = alt && !np.morphing; /* morph animates standard 400x400 geometry */
+	bool alt_cover = alt; /* cover_box keeps its resting geometry even while the morph draws over it */
 	lv_obj_t *down = lv_obj_get_parent(np.down_icon);
 	int32_t bar_y = alt ? ALT_BAR_Y : BAR_Y;
 	int32_t seek_top = np_seek_top();
 	int32_t times_y = bar_y + 14;
-	int32_t transport_y = alt ? ALT_TRANSPORT_Y : TRANSPORT_Y;
+	/* Books/episodes share npbook's rings at TRANSPORT_Y. */
+	int32_t transport_y = alt && !np.book && !np.episode ? ALT_TRANSPORT_Y : TRANSPORT_Y;
 
 	/* The 400x400 cover buffer stays: in alt it is scaled into a full-bleed 480x480 box from (0,0). */
-	lv_obj_set_pos(np.cover_box, alt_cover ? ALT_COVER_X : COVER_X, alt_cover ? ALT_COVER_Y : COVER_Y);
+	if (!coverslide_busy())
+		lv_obj_set_pos(np.cover_box, alt_cover ? ALT_COVER_X : COVER_X, alt_cover ? ALT_COVER_Y : COVER_Y);
+	else lv_obj_set_y(np.cover_box, alt_cover ? ALT_COVER_Y : COVER_Y);
 	lv_obj_set_size(np.cover_box, alt_cover ? ALT_COVER_W : COVER, alt_cover ? ALT_COVER_H : COVER);
 	lv_obj_set_style_radius(np.cover_box, alt_cover ? 0 : KIT_R_COVER_L, 0);
 	lv_obj_set_style_clip_corner(np.cover_box, !alt_cover, 0);
@@ -1194,7 +1250,7 @@ static void apply_layout(void) {
 	lv_obj_set_flag(np.from_label, LV_OBJ_FLAG_HIDDEN, alt);
 	lv_obj_set_flag(np.src_label, LV_OBJ_FLAG_HIDDEN, alt);
 	lv_obj_set_flag(np.from_target, LV_OBJ_FLAG_HIDDEN, alt);
-	lv_obj_set_flag(np.queue_btn, LV_OBJ_FLAG_HIDDEN, !alt);
+	lv_obj_set_flag(np.queue_btn, LV_OBJ_FLAG_HIDDEN, !alt || !lyrics_allowed() || !lyrics_button_pref());
 	lv_obj_set_pos(np.upnext_bar, 16, alt ? ALT_UPNEXT_Y : UPNEXT_Y);
 	lv_obj_set_size(np.upnext_bar, W - 32, UPNEXT_H);
 	lv_obj_set_style_bg_opa(np.upnext_bar, alt ? LV_OPA_TRANSP : 23, 0);
@@ -1251,6 +1307,9 @@ static void apply_layout(void) {
 	lv_obj_set_pos(np.play, 240 - 42, transport_y - 42);
 	lv_obj_set_pos(np.next, 332 - 36, transport_y - 36);
 	lv_obj_set_pos(np.repeat_btn, 424 - 36, transport_y - 36);
+	lv_obj_set_pos(np.lyr_search, alt ? lv_obj_get_x(np.heart) : 424 - 64 - 32, alt ? lv_obj_get_y(np.heart) : LYR_OFF_Y - 32);
+	lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !np.lyr_page);
+	coverslide_set_layout(alt_cover ? ALT_COVER_X : COVER_X, alt_cover ? ALT_COVER_W : COVER, alt_cover ? 0 : KIT_R_COVER_L);
 	pulldown_reset(&np.pd, seek_top, seek_top + (SEEK_BOTTOM - SEEK_TOP));
 	paint_alt_overlay();
 }
@@ -1261,6 +1320,7 @@ void nowplaying_layout_changed(void) {
 	apply_layout();
 	if (np.bound) place_badge_current(); /* reposition badge/text for mode */
 	paint_controls();
+	paint_lyrics();
 	/* repaint background/reflection for new cover y */
 	np.repaint_due = !layer_shown();
 	if (layer_shown()) repaint();
@@ -1322,6 +1382,7 @@ void nowplaying_create(lv_obj_t *parent) {
 	lv_obj_add_flag(down, LV_OBJ_FLAG_ADV_HITTEST);
 	lv_obj_add_event_cb(down, on_close_hit, LV_EVENT_HIT_TEST, NULL);
 	np.down_icon = icon(down, &icons_r32, ICON_CARET_DOWN, ROLE_TEXT);
+	make_glyph_shadow(down, &icons_r32, ICON_CARET_DOWN, np.down_sh);
 	lv_obj_align(np.down_icon, LV_ALIGN_CENTER, 32 - CLOSE_W / 2, 32 - CLOSE_H / 2); /* centred at (32, 32) */
 	lv_obj_t *pf = np.from_label = label_mid(np.page, type_np_caption, ROLE_NP_DIM, 18);
 	lv_obj_set_style_text_letter_space(pf, 1, 0);
@@ -1438,6 +1499,12 @@ void nowplaying_create(lv_obj_t *parent) {
 	style_bg(np.lyr_off, ROLE_CTL_FILL); /* on */
 	lv_obj_center(icon(np.lyr_off, &icons_f24, ICON_SUBTITLES, ROLE_ON_CTL));
 	lv_obj_set_ext_click_area(np.lyr_off, 12);
+	/* While lyrics show, the heart's slot holds a search icon with the heart's style (opens lyric search). */
+	np.lyr_search = target(np.page, 424, 513, 64, 64, on_lyr_search);
+	kit_press_fade(np.lyr_search);
+	np.lyr_search_icon = icon(np.lyr_search, &icons_r32, ICON_MAGNIFYING_GLASS, ROLE_NP_DIM);
+	lv_obj_center(np.lyr_search_icon);
+	lv_obj_add_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN);
 
 	np.elapsed = label_at(np.page, type_np_caption, ROLE_NP_DIM, BAR_X, 578, 120);
 	np.total = label_at(np.page, type_np_caption, ROLE_NP_DIM, BAR_X + BAR_W - 100, 578, 100);
@@ -1520,10 +1587,11 @@ void nowplaying_create(lv_obj_t *parent) {
 	lv_obj_set_style_bg_opa(np.alt_div, 31, 0);
 	lv_obj_add_flag(np.alt_div, LV_OBJ_FLAG_HIDDEN);
 
-	/* Alt layout: queue button over cover top-right (minimize is top-left). */
-	np.queue_btn = target(np.page, COVER_X + COVER - 72, 0, 72, 72, on_queue);
-	np.queue_icon = icon(np.queue_btn, &icons_r28, ICON_QUEUE, ROLE_TEXT);
+	/* Alt layout: lyrics toggle over cover top-right in the queue button's style (minimize is top-left). */
+	np.queue_btn = target(np.page, COVER_X + COVER - 72, 0, 72, 72, on_top_lyr);
+	np.queue_icon = icon(np.queue_btn, &icons_r28, ICON_SUBTITLES, ROLE_TEXT);
 	lv_obj_center(np.queue_icon);
+	make_glyph_shadow(np.queue_btn, &icons_r28, ICON_SUBTITLES, np.top_sh);
 	kit_press_fade(np.queue_btn);
 	lv_obj_add_flag(np.queue_btn, LV_OBJ_FLAG_HIDDEN);
 
@@ -1586,9 +1654,34 @@ static void show_logo(lv_obj_t *l, logo_t logo, int32_t x, int32_t y) {
 static char badge_text_kept[48];
 static logo_t badge_logo_kept;
 
+static uint32_t first_cp(const char *s) {
+	if (!s || !s[0]) return 0;
+	const uint8_t *p = (const uint8_t *)s;
+	if (p[0] < 0x80) return p[0];
+	if ((p[0] & 0xe0) == 0xc0 && p[1]) return ((uint32_t)(p[0] & 0x1f) << 6) | (p[1] & 0x3f);
+	if ((p[0] & 0xf0) == 0xe0 && p[1] && p[2])
+		return ((uint32_t)(p[0] & 0x0f) << 12) | ((uint32_t)(p[1] & 0x3f) << 6) | (p[2] & 0x3f);
+	if ((p[0] & 0xf8) == 0xf0 && p[1] && p[2] && p[3])
+		return ((uint32_t)(p[0] & 0x07) << 18) | ((uint32_t)(p[1] & 0x3f) << 12) | ((uint32_t)(p[2] & 0x3f) << 6) | (p[3] & 0x3f);
+	return 0;
+}
+
+/* The heart glyph's right ink edge relative to the page (the label's advance box has padding past the glyph). */
+static int32_t heart_ink_right(void) {
+	lv_obj_update_layout(np.fav_icon);
+	lv_area_t ia, pa;
+	lv_obj_get_coords(np.fav_icon, &ia);
+	lv_obj_get_coords(np.page, &pa);
+	const lv_font_t *f = lv_obj_get_style_text_font(np.fav_icon, 0);
+	lv_font_glyph_dsc_t gd;
+	uint32_t cp = first_cp(lv_label_get_text(np.fav_icon));
+	if (f && cp && lv_font_get_glyph_dsc(f, &gd, cp, 0)) return (ia.x1 - pa.x1) + gd.ofs_x + gd.box_w;
+	return ia.x2 + 1 - pa.x1;
+}
+
 /* The badge shows `text` after `logo` (a streamed song's service, or NULL), hidden when both are empty, right-aligned
- * at x 456 (centred on y 32 in std, on the artist row in alt); its tap target is at least 64 x 64 around it, never
- * past x 464. */
+ * at x 456 in std and under the heart glyph's right ink edge in alt (centred on y 32 in std, on the artist row in
+ * alt); its tap target is at least 64 x 64 around it. In alt it hides while the lyrics replace the lines. */
 static void place_badge(const char *text, logo_t logo) {
 	snprintf(badge_text_kept, sizeof badge_text_kept, "%s", text);
 	badge_logo_kept = logo;
@@ -1611,8 +1704,8 @@ static void place_badge(const char *text, logo_t logo) {
 	if (w > BADGE_MAX_W) w = BADGE_MAX_W; /* the label clips */
 	lv_obj_set_style_pad_left(np.format, BADGE_PAD_H + lead, 0);
 	set_text(np.format, text);
-	int32_t right = BADGE_RIGHT;
 	bool alt = np_alt_on();
+	int32_t right = alt ? heart_ink_right() : BADGE_RIGHT;
 	int32_t cy = alt ? ALT_ARTIST_Y + lv_font_get_line_height(type_np_body) / 2 : 32;
 	show_logo(np.format_logo, logo, right - w + 1 + BADGE_PAD_H, cy);
 	lv_obj_set_size(np.format, w, BADGE_H);
@@ -1622,6 +1715,11 @@ static void place_badge(const char *text, logo_t logo) {
 	lv_obj_set_pos(np.format_target, right + 8 - tw, cy - 32);
 	lv_obj_remove_flag(np.format, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(np.format_target, LV_OBJ_FLAG_HIDDEN);
+	if (alt && np.lyr_page) {
+		lv_obj_add_flag(np.format, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_add_flag(np.format_target, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_add_flag(np.format_logo, LV_OBJ_FLAG_HIDDEN);
+	}
 	place_source(alt ? 0 : right - w);
 }
 
@@ -1713,31 +1811,31 @@ static bool np_alt_on(void) {
 	return np.alt && !np.live && !ui_is_station(np.path);
 }
 
-/* During the mini-player morph the cover animates to the standard 400x400 geometry (morph_px is COVER-sized). */
+/* The cover's resting rect for the current layout; the mini-player morph animates to and from it. */
 static int32_t np_cover_x(void) {
-	return np_alt_on() && !np.morphing ? ALT_COVER_X : COVER_X;
+	return np_alt_on() ? ALT_COVER_X : COVER_X;
 }
 
 static int32_t np_cover_y(void) {
-	return np_alt_on() && !np.morphing ? ALT_COVER_Y : COVER_Y;
+	return np_alt_on() ? ALT_COVER_Y : COVER_Y;
 }
 
 static int32_t np_cover_w(void) {
-	return np_alt_on() && !np.morphing ? ALT_COVER_W : COVER;
+	return np_alt_on() ? ALT_COVER_W : COVER;
 }
 
 static int32_t np_cover_h(void) {
-	return np_alt_on() && !np.morphing ? ALT_COVER_H : COVER;
+	return np_alt_on() ? ALT_COVER_H : COVER;
 }
 
 static int32_t np_seek_top(void) {
 	return np_alt_on() ? ALT_BAR_Y - 32 : SEEK_TOP;
 }
 
-/* Reflection under cover. Alt: full-width floor strip aligned to cover bottom. Never for radio/live. */
+/* Reflection under cover: std layout only (off in alt, where a strip under the full-bleed cover reads as a shadow).
+ * Never for radio/live. */
 static bool reflection_wanted(const np_look_t *look) {
-	bool alt = np.alt && !np.live && !ui_is_station(np.path);
-	return (look->reflection || alt) && np.cover_ok;
+	return look->reflection && !np_alt_on() && np.cover_ok;
 }
 
 /* Applies np.corner_radius to the split background: when r > 0 and grad_ok, grad_cap_clip clips a 2*r rounded
@@ -1842,37 +1940,19 @@ static void paint_reflection(void) {
 	}
 	int floor_y = np_cover_y() + np_cover_h();
 	int refl_y = floor_y + BACKDROP_REFL_GAP;
-	int max_h = H; /* enough for any cover geometry */
-	bool alt = np_alt_on();
-	if (want && !np.refl_px) np.refl_px = malloc((size_t)W * (size_t)max_h * 2);
-	if (want && alt && !np.refl_alt_px) np.refl_alt_px = malloc((size_t)ALT_COVER_W * ALT_COVER_H * 2);
-	if (!want || !np.refl_px || (alt && !np.refl_alt_px)) {
+	if (want && !np.refl_px) np.refl_px = malloc((size_t)W * FLOOR_H * 2);
+	if (!want || !np.refl_px) {
 		free(np.refl_px);
 		np.refl_px = NULL;
-		if (np.refl_alt_px) {
-			backdrop_refl_end(&np.refl_keep);
-			free(np.refl_alt_px);
-			np.refl_alt_px = NULL;
-		}
+		backdrop_refl_end(&np.refl_keep);
 		refl_visible();
 		return;
 	}
-	if (!alt && np.refl_alt_px) {
-		backdrop_refl_end(&np.refl_keep);
-		free(np.refl_alt_px);
-		np.refl_alt_px = NULL;
-	}
 	static bool logged[2];
 	uint32_t t0 = lv_tick_get();
-	bool floor = look.floor || alt; /* alt: full-width strip aligned to cover bottom */
+	bool floor = look.floor;
 	const uint16_t *src = np.cover_show;
 	int src_size = COVER, src_radius = KIT_R_COVER_L;
-	if (alt) {
-		scale_bilinear(np.cover_show, COVER, np.refl_alt_px, ALT_COVER_W);
-		src = np.refl_alt_px;
-		src_size = ALT_COVER_W;
-		src_radius = 0;
-	}
 	const int sx = floor ? 0 : (np_cover_x() - BACKDROP_REFL_PAD);
 	const int sy = floor ? floor_y : refl_y;
 	const int sw = floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD);
@@ -2320,7 +2400,6 @@ static struct {
 	bool refl_ok;      /* np.refl_px holds the new reflection */
 	uint16_t *bg;      /* staging 480x800 background, swapped into np.grad_px on commit */
 	uint16_t *cover_tinted; /* non-NULL only when nighttint is active during reflection build */
-	uint16_t *alt_cover; /* alt layout: 480x480 upscaled cover for the floor reflection build */
 	appearance_t app;
 	int warmth;
 	np_look_t look;
@@ -2351,7 +2430,6 @@ static void settle_reset(void) {
 	backdrop_refl_end(&st.refl);
 	free(st.bg);
 	free(st.cover_tinted);
-	free(st.alt_cover);
 	memset(&st, 0, sizeof st);
 }
 
@@ -2560,26 +2638,12 @@ static bool settle_step(bool moving) {
 				cover_src = st.cover_tinted;
 			}
 		}
-		bool alt = np_alt_on();
-		bool floor = st.look.floor || alt;
+		bool floor = st.look.floor;
 		const uint16_t *src = cover_src;
 		int src_size = COVER, src_radius = KIT_R_COVER_L;
-		if (alt) {
-			if (!st.alt_cover) st.alt_cover = malloc((size_t)ALT_COVER_W * ALT_COVER_H * 2);
-			if (!st.alt_cover) {
-				st.phase = ST_READY;
-				return true;
-			}
-			bool tinted = st.warmth > 0 && st.cover_tinted;
-			scale_bilinear(cover_src, COVER, st.alt_cover, ALT_COVER_W);
-			if (st.warmth > 0 && !tinted) nighttint_buf(st.alt_cover, ALT_COVER_W, ALT_COVER_H, ALT_COVER_W);
-			src = st.alt_cover;
-			src_size = ALT_COVER_W;
-			src_radius = 0;
-		}
-		const int sx = floor ? 0 : (np_cover_x() - BACKDROP_REFL_PAD);
-		const int sy = np_cover_y() + np_cover_h() + (floor ? 0 : BACKDROP_REFL_GAP);
-		const int sw = floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD), sh = H - sy;
+		const int sx = floor ? 0 : (COVER_X - BACKDROP_REFL_PAD);
+		const int sy = floor ? COVER_Y + COVER : REFL_Y;
+		const int sw = floor ? W : REFL_W, sh = H - sy;
 		st.refl_x = sx;
 		st.refl_y = sy;
 		st.refl_w = sw;
@@ -2735,11 +2799,12 @@ static void near_look(void) {
 
 /* The swipe locked. Over the lyrics there is no cover to go with it. */
 static void cover_begin(int dir) {
-	if (np.skip_still || lyrics_on() || np_alt_on()) {
+	if (np.skip_still || lyrics_on()) {
 		cover_finish();
 		return;
 	}
 	settle_cancel();
+	coverslide_set_layout(np_cover_x(), np_cover_w(), np_alt_on() ? 0 : KIT_R_COVER_L);
 	int on = dir < 0;
 	if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;
 }
@@ -3027,7 +3092,6 @@ static void apply_header_opa(void) {
 		lv_obj_set_style_opa(np.edit_head, hdr_opa, 0);
 		hdr_opa = LV_OPA_TRANSP;
 	}
-	lv_obj_set_style_opa(np.down_icon, hdr_opa, 0);
 	lv_obj_set_style_opa(lv_obj_get_parent(np.down_icon), hdr_opa, 0);
 	lv_obj_set_style_opa(np.queue_btn, hdr_opa, 0);
 	lv_obj_set_style_opa(np.from_label, hdr_opa, 0);
@@ -3052,6 +3116,7 @@ static void apply_body_opa(void) {
 	lv_obj_set_style_opa(np.fill, opa, 0);
 	lv_obj_set_style_opa(np.knob, opa, 0);
 	lv_obj_set_style_opa(np.fav_icon, opa, 0);
+	if (np.lyr_search_icon) lv_obj_set_style_opa(np.lyr_search_icon, opa, 0);
 	lv_obj_set_style_opa(np.elapsed, opa, 0);
 	lv_obj_set_style_opa(np.total, opa, 0);
 	lv_obj_set_style_opa(np.queue_pos, opa, 0);
@@ -3219,27 +3284,27 @@ static void radius_to(lv_obj_t *o, int32_t r) {
 /* Fast opaque zoom draw for NP_MORPH_ZOOM: no mipmaps, only visible rows scaled from already-tinted cover_show
  * (its 12 px corners scale to <= 12 px and are overwritten by pxscale_round_565_over), so LVGL uses its raw
  * memcpy blit with zero corner masking, zero night-tint pass, and zero offscreen alpha layer. */
-static void morph_draw_zoom(int32_t size, int32_t cx, int32_t cy, int32_t vis_h) {
+static void morph_draw_zoom(int32_t size, int32_t cr, int32_t cx, int32_t cy, int32_t vis_h) {
 	if (size < 1) size = 1;
-	if (size > COVER) size = COVER;
+	if (size > W) size = W;
 	if (vis_h > size) vis_h = size;
 	if (vis_h <= 0) {
 		lv_obj_add_flag(np.morph_box, LV_OBJ_FLAG_HIDDEN);
 		return;
 	}
-	int32_t draw_h = vis_h > size - KIT_R_COVER_L ? size : vis_h;
+	int32_t draw_h = vis_h > size - cr ? size : vis_h;
 	lv_obj_set_pos(np.morph_box, cx, cy);
 	lv_obj_set_size(np.morph_box, size, size);
-	radius_to(np.morph_box, KIT_R_COVER_L);
+	radius_to(np.morph_box, cr);
 	opa_to(np.morph_box, LV_OPA_COVER);
 	lv_obj_remove_flag(np.morph_box, LV_OBJ_FLAG_HIDDEN);
 	if (np.cover_ok && np.cover_show) {
-		if (!np.morph_px) np.morph_px = malloc((size_t)COVER * COVER * sizeof *np.morph_px);
+		if (!np.morph_px) np.morph_px = malloc((size_t)W * W * sizeof *np.morph_px);
 		if (np.morph_px) {
 			if (size != np.morph_size || draw_h != np.morph_h || cx != np.morph_cx || cy != np.morph_cy) {
 				scale_nearest_rows(np.cover_show, COVER, np.morph_px, size, draw_h);
 				morph_bg_t bg = {cx, cy, nighttint_px(style_rgb(ROLE_BG))};
-				pxscale_round_565_over(np.morph_px, size, KIT_R_COVER_L, behind_morph, &bg);
+				pxscale_round_565_over(np.morph_px, size, cr, behind_morph, &bg);
 				init_dsc(&np.morph_dsc, np.morph_px, size, draw_h);
 				lv_image_cache_drop(&np.morph_dsc);
 				lv_image_set_src(np.morph_img, &np.morph_dsc);
@@ -3264,7 +3329,7 @@ static void morph_draw_zoom(int32_t size, int32_t cx, int32_t cy, int32_t vis_h)
 
 static void morph_build_mips(void) {
 	if (!np.cover_ok || !np.cover_px) return;
-	if (!np.morph_px) np.morph_px = malloc((size_t)COVER * COVER * sizeof *np.morph_px);
+	if (!np.morph_px) np.morph_px = malloc((size_t)W * W * sizeof *np.morph_px);
 	if (!np.mip200) np.mip200 = malloc((size_t)(COVER / 2) * (COVER / 2) * sizeof *np.mip200);
 	if (!np.mip100) np.mip100 = malloc((size_t)(COVER / 4) * (COVER / 4) * sizeof *np.mip100);
 	if (np.morph_mips_ok || !np.morph_px || !np.mip200 || !np.mip100) return;
@@ -3279,7 +3344,7 @@ static void morph_build_mips(void) {
 
 static void morph_draw(int32_t size, int32_t cr, int32_t cx, int32_t cy, int32_t vis_h, bool preround) {
 	if (size < 1) size = 1;
-	if (size > COVER) size = COVER;
+	if (size > W) size = W;
 	if (vis_h > size) vis_h = size;
 	if (vis_h <= 0) {
 		lv_obj_add_flag(np.morph_box, LV_OBJ_FLAG_HIDDEN);
@@ -3442,15 +3507,17 @@ static void set_y(void *var, int32_t v) {
 			}
 			int32_t p = d <= ZOOM_START ? 0 : (d - ZOOM_START) * 1000 / MORPH_DIST;
 			int32_t q = p * (2000 - p) / 1000;
-			int32_t size = 336 + (COVER - 336) * q / 1000;
-			int32_t cx = (COVER_X + COVER / 2) - size / 2;
-			int32_t cy = (COVER_Y + COVER / 2) - size / 2;
+			int32_t ts = np_cover_w(), tx = np_cover_x(), ty = np_cover_y();
+			int32_t z0 = ts * 84 / 100;
+			int32_t size = z0 + (ts - z0) * q / 1000;
+			int32_t cx = (tx + ts / 2) - size / 2;
+			int32_t cy = (ty + ts / 2) - size / 2;
 			lv_opa_t text_opa = (lv_opa_t)(255 - ramp_opa(d, 0, 80));
 			set_header_opa(ramp_opa(d, 70, 180));
 			minibar_ride(np.layer, v < KIT_MINI_Y ? v : KIT_MINI_Y, text_opa, 0, true);
 			mini_bg_fade(d, r, 68, 82);
 			morph_show(true);
-			morph_draw_zoom(size, cx, cy, H - (v + cy));
+			morph_draw_zoom(size, np_alt_on() ? 0 : KIT_R_COVER_L, cx, cy, H - (v + cy));
 			return;
 		}
 		if (mode == NP_MORPH_FULL) {
@@ -3465,11 +3532,13 @@ static void set_y(void *var, int32_t v) {
 			}
 			int32_t p = d <= 0 ? 0 : d * 1000 / KIT_MINI_Y;
 			int32_t q = p * (2000 - p) / 1000;
-			int32_t size = MINI_COVER + (COVER - MINI_COVER) * p / 1000;
-			int32_t center_x = (MINI_COVER_X + MINI_COVER / 2) + ((COVER_X + COVER / 2) - (MINI_COVER_X + MINI_COVER / 2)) * q / 1000;
+			int32_t ts = np_cover_w(), tx = np_cover_x(), ty = np_cover_y();
+			int32_t tr = np_alt_on() ? 0 : KIT_R_COVER_L;
+			int32_t size = MINI_COVER + (ts - MINI_COVER) * p / 1000;
+			int32_t center_x = (MINI_COVER_X + MINI_COVER / 2) + ((tx + ts / 2) - (MINI_COVER_X + MINI_COVER / 2)) * q / 1000;
 			int32_t cx = center_x - size / 2;
-			int32_t cy = MINI_COVER_Y + (np_cover_y() - MINI_COVER_Y) * p / 1000;
-			int32_t cr = KIT_R_COVER_S + (KIT_R_COVER_L - KIT_R_COVER_S) * p / 1000;
+			int32_t cy = MINI_COVER_Y + (ty - MINI_COVER_Y) * p / 1000;
+			int32_t cr = KIT_R_COVER_S + (tr - KIT_R_COVER_S) * p / 1000;
 			lv_opa_t text_opa = (lv_opa_t)(255 - ramp_opa(d, 0, 100));
 			int32_t text_dx = (cx + size) - (MINI_COVER_X + MINI_COVER);
 			if (text_dx < 0) text_dx = 0;
@@ -3501,13 +3570,15 @@ static void set_y(void *var, int32_t v) {
 		lv_opa_t hdr_opa = ramp_opa(d, HDR_FADE_START, HDR_FADE_END);
 		/* Single cover unfolding over the bottom MORPH_DIST px: quadratic ease-out into horizontal centre,
 		 * top settling to COVER_Y before the header fades in. */
-		int32_t size = MINI_COVER + (COVER - MINI_COVER) * p / 1000;
+		int32_t ts = np_cover_w(), tx = np_cover_x(), ty = np_cover_y();
+		int32_t tr = np_alt_on() ? 0 : KIT_R_COVER_L;
+		int32_t size = MINI_COVER + (ts - MINI_COVER) * p / 1000;
 		int32_t q = p * (2000 - p) / 1000; /* quadratic ease-out 0..1000 */
-		int32_t center_x = (MINI_COVER_X + MINI_COVER / 2) + ((COVER_X + COVER / 2) - (MINI_COVER_X + MINI_COVER / 2)) * q / 1000;
+		int32_t center_x = (MINI_COVER_X + MINI_COVER / 2) + ((tx + ts / 2) - (MINI_COVER_X + MINI_COVER / 2)) * q / 1000;
 		int32_t cx = center_x - size / 2;
-		int32_t cy = d <= 0 ? MINI_COVER_Y : d >= COVER_Y_SETTLE ? np_cover_y()
-		                                                         : MINI_COVER_Y + (np_cover_y() - MINI_COVER_Y) * d / COVER_Y_SETTLE;
-		int32_t cr = KIT_R_COVER_S + (KIT_R_COVER_L - KIT_R_COVER_S) * p / 1000;
+		int32_t cy = d <= 0 ? MINI_COVER_Y : d >= COVER_Y_SETTLE ? ty
+		                                                         : MINI_COVER_Y + (ty - MINI_COVER_Y) * d / COVER_Y_SETTLE;
+		int32_t cr = KIT_R_COVER_S + (tr - KIT_R_COVER_S) * p / 1000;
 		int32_t text_dx = (cx + size) - (MINI_COVER_X + MINI_COVER);
 		if (text_dx < 0) text_dx = 0;
 		set_header_opa(hdr_opa);
@@ -4029,7 +4100,7 @@ static bool touch_override(bool pressed, int32_t x, int32_t y, uint32_t now) {
 		np.skip.commit_dx = SKIP_COMMIT;
 		if (np.skipping) cover_finish();
 		np.skipping = false;
-		if (skip_ok && !np.skip_still && !np_alt_on()) near_look();
+		if (skip_ok && !np.skip_still) near_look();
 	}
 	np.touching = pressed;
 	if (np.swallow) { /* the pull-down closed a sheet: the rest of this touch is nobody's */

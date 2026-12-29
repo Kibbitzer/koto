@@ -36,9 +36,9 @@ const lv_font_t *type_np_secondary = &inter_regular_20;
 const lv_font_t *type_np_caption = &inter_medium_17;
 const lv_font_t *type_button = &inter_semibold_26; /* chained below */
 const lv_font_t *type_label = &inter_regular_24;   /* chained below */
-const lv_font_t *type_hub = &inter_regular_30;    /* fixed English names: no chain */
-const lv_font_t *type_status = &inter_regular_24; /* digits and Latin only: no chain */
-const lv_font_t *type_strip = &inter_medium_17;   /* ASCII letters only: no chain */
+const lv_font_t *type_hub = &inter_regular_30;
+const lv_font_t *type_status = &inter_regular_24;
+const lv_font_t *type_strip = &inter_medium_17;
 
 /* Each font that takes a chain: the public pointer, the generated (const)
  * font it copies, and the chain's pixel size. */
@@ -159,22 +159,19 @@ bool theme_bold_text(void) {
 	return bold_on;
 }
 
+static void fill_copies(void) {
+	for (int i = 0; i < N_FONTS; i++) {
+		const lv_font_t *chain = copies[i].fallback; /* kept: base or bold_alt has none of its own */
+		copies[i] = *(bold_on && bold_alt[i] ? bold_alt[i] : chained[i].src);
+		copies[i].fallback = chain;
+	}
+}
+
 void theme_set_bold(bool on) {
 	bold_on = on;
 	/* Public type_* pointers point at copies[], so changing its contents swaps the font
 	 * every existing label already uses; each slot keeps its own fallback chain (same size). */
-	const lv_font_t *fallback[N_FONTS];
-	for (int i = 0; i < N_FONTS; i++) {
-		fallback[i] = copies[i].fallback;
-		if (!bold_alt[i]) continue;
-		copies[i] = *chained[i].src;
-		copies[i].fallback = NULL;
-	}
-	if (on) for (int i = 0; i < N_FONTS; i++) {
-		if (!bold_alt[i]) continue;
-		copies[i] = *bold_alt[i];
-		copies[i].fallback = fallback[i];
-	}
+	fill_copies();
 	style_set_warmth(); /* repaint all screens/layers and tell them to refresh baked text */
 }
 
@@ -228,6 +225,7 @@ void theme_init(const char *ttf_paths) {
 		copies[i].fallback = NULL;
 		*chained[i].out = &copies[i];
 	}
+	if (bold_on) fill_copies(); /* a second theme_init keeps the active weight (and the chains built below) */
 	unmap_fonts();
 
 	if (!ttf_paths || !*ttf_paths)

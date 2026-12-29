@@ -6,7 +6,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static long now_ms(void) {
+static long wall_ms(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
@@ -78,12 +78,12 @@ static void *push_after_50ms(void *arg) {
 static void test_pop_wait_wakes_on_push_from_other_thread(void) {
 	msgq_t *q = msgq_create(sizeof(int), 4);
 	pthread_t t;
+	long start = wall_ms(); /* before the thread: its 50 ms may begin before this one goes on */
 	pthread_create(&t, NULL, push_after_50ms, q);
-	long start = now_ms();
 	int v = 0;
 	CHECK(msgq_pop_wait(q, &v, -1));
 	CHECK(v == 42);
-	CHECK(now_ms() - start >= 40);
+	CHECK(wall_ms() - start >= 40);
 	pthread_join(t, NULL);
 	msgq_destroy(q);
 }
@@ -91,10 +91,10 @@ static void test_pop_wait_wakes_on_push_from_other_thread(void) {
 static void test_pop_wait_times_out(void) {
 	msgq_t *q = msgq_create(sizeof(int), 4);
 	int v = 0;
-	long start = now_ms();
+	long wall = wall_ms();
+	int64_t start = test_now_ms();
 	CHECK(!msgq_pop_wait(q, &v, 30));
-	long elapsed = now_ms() - start;
-	CHECK(elapsed >= 25 && elapsed <= 200);
+	CHECK(wall_ms() - wall >= 25 && test_now_ms() - start <= 200);
 	msgq_destroy(q);
 }
 

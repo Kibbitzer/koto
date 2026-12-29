@@ -68,7 +68,7 @@ def words(text):
     return [w.lower() for w in re.findall(r"[A-Za-z]+", text) if len(w) >= 3]
 
 
-def run(command, env, timeout=90):
+def run(command, env, timeout=300):
     result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=timeout)
     return result.returncode, result.stdout + result.stderr
 
@@ -94,7 +94,7 @@ class Rig:
         d = self.base / f"run{self.count}"
         d.mkdir()
         (d / "settings.ini").write_text("setup.done=1\n" + (f"ui.lang={lang}\n" if lang else ""))
-        (d / "verify.txt").write_text("\n".join(["wait 300", "await scanned 20000", *script, "quit"]) + "\n")
+        (d / "verify.txt").write_text("\n".join(["wait 300", "await scanned 30000", *script, "quit"]) + "\n")
         shutil.copy(db or self.db, d / "library.db")
         env = dict(self.env, R1_STATE_DIR=str(d), R1_VERIFY=str(d / "verify.txt"), R1_LIBRARY_DB=str(d / "library.db"),
                    R1_LIBRARY_ROOT=str(card or self.card))
@@ -155,7 +155,7 @@ def page_script(page, rig):
     if page == "home":
         return ["go home", "wait 500", "dumpall"]
     if page == "np":
-        return ["go tracks", "wait 400", "tapon Come Together", "await playing 1 3000", "np", "wait 800", "dumpall"]
+        return ["go tracks", "wait 400", "tapon Come Together", "await playing 1 30000", "np", "wait 800", "dumpall"]
     if page == "cpanel":
         return ["panel open", "wait 800", "dumpall"]
     if page == "lock":

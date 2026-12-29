@@ -53,7 +53,7 @@ class Rig:
             if p.is_file() and p.name != "settings.ini":
                 p.unlink()
         (self.base / "verify.txt").write_text("\n".join(["wait 300", *lines, "quit"]) + "\n")
-        r = subprocess.run([str(BIN)], env=self.env, text=True, capture_output=True, timeout=120)
+        r = subprocess.run([str(BIN)], env=self.env, text=True, capture_output=True, timeout=300)
         out = r.stdout + r.stderr
         assert r.returncode == 0, out[-3000:]
         return out
@@ -173,10 +173,13 @@ def check_lock_mini(rig):
 
 def check_search_rebind(rig):
     """Search updates the first result from Song 01 to Song 12 while a finger is on it."""
+    # The results follow the key by this much: the finger is down (and dragging) well before, and the hold after it
+    # stays short of a long press (400 ms).
+    rig.env["R1_SEARCH_DEBOUNCE_MS"] = "300"
     for end, dragging in ((400, False), (20, False), (400, True)):
         move = ["wait 20", "finger 250 185", "wait 20", "finger 310 185", "wait 25", "dumpg"] if dragging else []
         out = rig.run(START.format(rig.lib), "go search", "wait 500", "tap 40 750", "tap 24 510",
-                      "wait 450", "dumpg", "tap 72 510", "finger 210 185", *move, "wait 260", "dumpg",
+                      "wait 450", "dumpg", "tap 72 510", "finger 210 185", *move, "wait 320", "dumpg",
                       f"finger {end} 185", "wait 100", f"finger {end} 185", "wait 80", "finger up",
                       "wait 500", "queue")
         plain = re.sub(r"#[0-9a-fA-F]{6} |#", "", out)

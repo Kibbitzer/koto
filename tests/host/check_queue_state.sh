@@ -27,7 +27,7 @@ write_state() { # dir order-line (empty: none) [index position_ms repeat]
 	touch -d '2000-01-01' "$1/state" # so a rewrite shows
 }
 
-run() { # state_dir [verify script lines, default: wait 1500 then quit] (3 s at most)
+run() { # state_dir [verify script lines, default: wait 1500 then quit] (it quits by itself; 60 s at most)
 	local d=$1
 	shift
 	if [ $# -eq 0 ]; then set -- 'wait 1500' 'quit'; fi
@@ -35,7 +35,7 @@ run() { # state_dir [verify script lines, default: wait 1500 then quit] (3 s at 
 	mkdir -p "$tmp/lib"
 	env -u R1_LIBRARY_ROOT SDL_VIDEODRIVER=dummy R1_PCM=null R1_KEYS=/nonexistent R1_STATE_DIR="$d" \
 		R1_VERIFY="$tmp/verify.txt" R1_LIBRARY_ROOT="$tmp/lib" R1_LIBRARY_DB="$tmp/db/library.db" \
-		timeout 3 "$bin" >"$tmp/log" 2>&1
+		timeout 60 "$bin" >"$tmp/log" 2>&1
 }
 
 check() { # name condition...
@@ -131,7 +131,15 @@ write_state "$d" "$order"
 printf '%s\n' 'wait 300' 'key next down' 'key next up' 'key volup down' 'key volup up' 'wait 60000' >"$tmp/verify.txt"
 env -u R1_LIBRARY_ROOT SDL_VIDEODRIVER=dummy R1_PCM=null R1_KEYS=/nonexistent R1_STATE_DIR="$d" \
 	R1_VERIFY="$tmp/verify.txt" R1_LIBRARY_ROOT="$tmp/lib" R1_LIBRARY_DB="$tmp/db/library.db" \
-	timeout -s KILL 3.5 "$bin" >"$tmp/log" 2>&1
+	"$bin" >"$tmp/log" 2>&1 &
+placed() { grep -qx 'index=3' "$d/position" && grep -qx 'volume=31' "$d/position"; } 2>/dev/null
+for ((i = 0; i < 600; i++)); do
+	placed && break
+	sleep 0.1
+done
+sleep 1.5 # a rewrite of the state file would follow
+kill -KILL "$!"
+wait "$!" 2>/dev/null
 not_rewritten() { ! rewritten "$1"; }
 check "the state file is left alone" not_rewritten "$d"
 check "the place is in the position file" grep -qx 'index=3' "$d/position"

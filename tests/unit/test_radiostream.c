@@ -15,12 +15,6 @@
 
 #define FIX "build/fixtures/"
 
-static int64_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void put(int fd, const void *p, size_t n) {
 	const uint8_t *b = p;
 	while (n) {
@@ -39,9 +33,9 @@ static FILE *open_path(const char *path, bool *lost) {
 
 static void test_nothing_attached(void) {
 	bool lost;
-	int64_t t0 = now_ms();
+	int64_t t0 = test_now_ms();
 	CHECK(open_path("radio:a", &lost) == NULL && lost);
-	CHECK(now_ms() - t0 < 100); /* at once, never waiting */
+	CHECK(test_now_ms() - t0 < 100); /* at once, never waiting */
 }
 
 static void test_open_once_and_kind(void) {
@@ -121,9 +115,9 @@ static void test_kind_waits_for_ogg_head(void) {
 	pthread_t w;
 	pthread_create(&w, NULL, opus_writer, &fds[1]);
 	if (f) {
-		int64_t t0 = now_ms();
+		int64_t t0 = test_now_ms();
 		CHECK(radiostream_source()->kind(f) == MEDIA_OPUS);
-		CHECK(now_ms() - t0 < 2000);
+		CHECK(test_now_ms() - t0 < 2000);
 		pthread_join(w, NULL);
 		char got[sizeof opus_page];
 		CHECK(fread(got, 1, sizeof got, f) == sizeof got && memcmp(got, opus_page, sizeof got) == 0);
@@ -146,10 +140,10 @@ typedef struct {
 static void *reader(void *p) {
 	reader_t *r = p;
 	char buf[64];
-	int64_t t0 = now_ms();
+	int64_t t0 = test_now_ms();
 	r->got = fread(buf, 1, sizeof buf, r->f);
 	r->error = ferror(r->f) != 0;
-	r->ms = now_ms() - t0;
+	r->ms = test_now_ms() - t0;
 	return NULL;
 }
 
@@ -166,9 +160,9 @@ static void test_attach_never_waits(void) {
 	CHECK(pipe(fds) == 0); /* blocking, unlike radiostream_pipe's */
 	pthread_t th;
 	pthread_create(&th, NULL, late_writer, &fds[1]); /* a regression waits 1 s here, not for ever */
-	int64_t t0 = now_ms();
+	int64_t t0 = test_now_ms();
 	radiostream_attach(fds[0], "radio:w", "mp3", 25);
-	CHECK(now_ms() - t0 < 500);
+	CHECK(test_now_ms() - t0 < 500);
 	radiostream_detach();
 	pthread_join(th, NULL);
 	close(fds[0]);

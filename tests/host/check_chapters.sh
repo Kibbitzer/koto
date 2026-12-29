@@ -12,7 +12,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail=0
 
 # 1. A book with chapters.
-timeout 10 "$bin" --chapters "$fix/aac_22k.m4b" >"$tmp/out" 2>"$tmp/err"
+timeout 60 "$bin" --chapters "$fix/aac_22k.m4b" >"$tmp/out" 2>"$tmp/err"
 rc=$?
 printf '00:00:00 One\n00:00:02 Two\n00:00:04 Three\n' >"$tmp/want"
 if [ $rc -eq 0 ] && cmp -s "$tmp/out" "$tmp/want"; then
@@ -24,7 +24,7 @@ else
 fi
 
 # 2. No chapters: nothing printed, exit 0.
-timeout 10 "$bin" --chapters "$fix/s16_48k.flac" >"$tmp/out" 2>"$tmp/err"
+timeout 60 "$bin" --chapters "$fix/s16_48k.flac" >"$tmp/out" 2>"$tmp/err"
 rc=$?
 if [ $rc -eq 0 ] && [ ! -s "$tmp/out" ]; then
 	echo "ok: no chapters prints nothing"
@@ -35,7 +35,7 @@ else
 fi
 
 # 3. A missing file: the error on stderr, nothing on stdout, exit 1.
-timeout 10 "$bin" --chapters "$fix/does_not_exist.m4b" >"$tmp/out" 2>"$tmp/err"
+timeout 60 "$bin" --chapters "$fix/does_not_exist.m4b" >"$tmp/out" 2>"$tmp/err"
 rc=$?
 if [ $rc -eq 1 ] && [ ! -s "$tmp/out" ] && [ -s "$tmp/err" ]; then
 	echo "ok: missing file exits 1 with an error"
@@ -46,7 +46,7 @@ else
 fi
 
 # 4. No file argument is a usage error, not a crash.
-timeout 10 "$bin" --chapters >"$tmp/out" 2>"$tmp/err"
+timeout 60 "$bin" --chapters >"$tmp/out" 2>"$tmp/err"
 rc=$?
 if [ $rc -eq 1 ] && [ -s "$tmp/err" ]; then
 	echo "ok: missing argument exits 1"

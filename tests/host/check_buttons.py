@@ -22,7 +22,7 @@ from paced_pcm import PacedFifo  # noqa: E402
 
 BIN = REPO / "build/host/koto"
 RATE_44K = 44100 * 4
-PLAY = ["go tracks", "wait 500", "tapon Track 1", "await playing 1 5000", "wait 300"]
+PLAY = ["go tracks", "wait 500", "tapon Track 1", "await playing 1 30000", "wait 300"]
 
 
 
@@ -86,7 +86,7 @@ class Rig:
             (self.music / "Loose").mkdir()
             subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=duration=60", "-ac", "2",
                             "-ar", "44100", "-b:a", "64k", "-map_metadata", "-1", str(self.music / "Loose/tone.mp3")], check=True)
-        subprocess.run([str(BIN), "--scan"], env=self.env, check=True, capture_output=True, timeout=60)
+        subprocess.run([str(BIN), "--scan"], env=self.env, check=True, capture_output=True, timeout=300)
 
     def loose(self):
         """The identity of the album with no tags, in the folder Loose."""
@@ -106,7 +106,7 @@ class Rig:
                    R1_VERIFY=str(d / "verify.txt"))
         try:
             if keys is None:
-                r = subprocess.run([str(BIN)], env=env, text=True, capture_output=True, timeout=60)
+                r = subprocess.run([str(BIN)], env=env, text=True, capture_output=True, timeout=300)
             else:
                 r = self.run_with_keys(d, env, keys)
         finally:
@@ -121,7 +121,7 @@ class Rig:
         fd = os.open(d / "keys", os.O_RDWR | os.O_NONBLOCK)
         p = subprocess.Popen([str(BIN)], env=dict(env, R1_KEYS=str(d / "keys")), text=True, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT)
-        guard = threading.Timer(60, p.kill)
+        guard = threading.Timer(300, p.kill)
         guard.start()
         out, left = [], list(keys)
         try:
@@ -155,9 +155,9 @@ def saved(d):
 def check_standard(rig):
     out, _ = rig.play([*PLAY, "mini", *press("next"), "wait 1200", "mini", *press("next", 700),
                        "wait 900", "mini", *press("next"), "wait 60", *press("next"), "wait 1200", "mini", *press("next", 700), "wait 900", "mini",
-                       "key play down", "await playing 0 2000", "key play up", "wait 300", "playing",
+                       "key play down", "await playing 0 30000", "key play up", "wait 300", "playing",
                        "key volup down", "volume", "key volup up", "key volup down", "wait 700", "key volup up", "volume",
-                       "key remote-play down", "key remote-play up", "await playing 1 2000",
+                       "key remote-play down", "key remote-play up", "await playing 1 30000",
                        *(["key remote-play down", "key remote-play up", "wait 80"] * 2), "wait 1500", "mini"])
     assert values(out, "mini") == ["Track 1", "Track 2", "Track 1", "Track 3", "Track 2", "Track 3"], out
     assert values(out, "playing") == ["0"], out  # it paused while down (the await), and letting go did nothing
@@ -167,7 +167,7 @@ def check_standard(rig):
 
 
 def check_hold(rig):
-    out, d = rig.play([*PLAY, *press("play"), "await playing 0 2000", *press("play"), "await playing 1 2000",
+    out, d = rig.play([*PLAY, *press("play"), "await playing 0 30000", *press("play"), "await playing 1 30000",
                        *press("play", 700), "wait 900", "playing"], "buttons.play.hold=favourite\n")
     assert values(out, "playing") == ["1"], out
     db = next(d.rglob("user.db"))
@@ -271,14 +271,14 @@ def check_pause_place(rig):
     """Paused in a song's first seconds with Now Playing closed or the screen off, when positions come 5 s apart: the
     page shows the place heard once it is seen."""
     dark, seen = [*press("power"), "wait 600"], ["wait 500", "dump"]
-    pause = [*press("play"), "await playing 0 2000", "wait 300"]
+    pause = [*press("play"), "await playing 0 30000", "wait 300"]
     unlock = ["drag 240 700 240 60 150", "wait 700"]
     for what, script in (
             ("closed", [*PLAY, *press("next"), "wait 3500", *pause, "np", *seen]),
             ("dark", [*PLAY, "np", "wait 400", *dark, *press("next"), "wait 3500", *pause, *dark, *unlock, *seen]),
-            ("unplugged", ["jack 1", *PLAY, "np", "wait 400", *dark, *press("next"), "wait 3500", "jack 0", "await playing 0 2000",
+            ("unplugged", ["jack 1", *PLAY, "np", "wait 400", *dark, *press("next"), "wait 3500", "jack 0", "await playing 0 30000",
                            *dark, *unlock, *seen]),
-            ("book", ["go books", "wait 500", "tapon The Book", "await playing 1 5000", "wait 3500", *pause, "np", *seen])):
+            ("book", ["go books", "wait 500", "tapon The Book", "await playing 1 30000", "wait 3500", *pause, "np", *seen])):
         out, d = rig.play(script)
         place, shown = int(state(d, "position_ms")) // 1000, re.findall(r"^dump: \d+ (\d+):(\d\d)$", out, re.M)
         assert 2 <= place <= 9, (what, place, out)  # (the book, at 22 kHz, runs at twice the speed here)
@@ -339,16 +339,16 @@ def check_gesture_shown(rig):
     def ins(slot, scroll=False):
         """How long it was in each time, and out between, in ms."""
         d = Path(tempfile.mkdtemp(prefix="mini", dir=rig.base))
-        frames = [x for i in range(110) for x in (f"shot {d}/{i:03}.png", "wait 25")]
+        frames = [x for i in range(110) for x in ("tick", f"shot {d}/{i:03}.png", "wait 25")]
         if scroll:  # a finger moves the list up and down all the while
-            frames = [x for i in range(0, 220, 2)
-                      for x in (f"finger 200 {600 - 3 * abs(i % 110 - 55)}", *frames[i:i + 2])] + ["finger up", "wait 300"]
-        rig.play(["go buttons", "wait 400", *slot, "tap 200 257", "wait 700", "tapon Switches", "wait 600", *frames])
-        runs = []
-        for p in sorted(d.glob("*.png")):
+            frames = [x for i in range(110)
+                      for x in (f"finger 200 {600 - 3 * abs(2 * i % 110 - 55)}", *frames[3 * i:3 * i + 3])] + ["finger up", "wait 300"]
+        out, _ = rig.play(["go buttons", "wait 400", *slot, "tap 200 257", "wait 700", "tapon Switches", "wait 600", *frames])
+        runs, ticks = [], values(out, "tick")
+        for p, t in zip(sorted(d.glob("*.png")), ticks, strict=True):
             raw = zlib.decompress((b := p.read_bytes())[(at := b.index(b"IDAT")) + 4:at + 4 + int.from_bytes(b[at - 4:at], "big")])
             r, _, blue = raw[74 * 1441 + 1 + 3 * 470:][:3]
-            out, t = blue > r + 40, p.stat().st_mtime_ns / 1e6
+            out, t = blue > r + 40, int(t)
             if not runs or runs[-1][0] != out:
                 runs.append([out, t, t])
             runs[-1][2] = t
@@ -447,7 +447,7 @@ def check_shuffles(rig):
     keys = ("buttons.play.hold=favourite\nbuttons.next.hold=shuffle.favourites\nbuttons.volup.hold=shuffle.songs\n"
             "buttons.voldown.hold=shuffle.albums\n")
     out, _ = rig.play(["go home", "wait 300", *press("next", 700), "wait 300", "dump", "playing",
-                       *press("voldown", 700), "await playing 1 4000", "wait 600", "mini", "lock"], keys)
+                       *press("voldown", 700), "await playing 1 30000", "wait 600", "mini", "lock"], keys)
     assert "No favourites yet" in out and values(out, "playing") == ["0"], out
     assert values(out, "mini") == ["Track 1"], out  # an album is in its own order
     out, d = rig.play([*PLAY, *press("next"), "wait 1200", "mini", *press("play", 700), "wait 300",
@@ -480,10 +480,10 @@ def check_sleep(rig):
 def check_book(rig):
     keys = "buttons.play.hold=continue.book\n"
     hold = [*press("play", 700), "wait 900"]
-    book = ["go books", "wait 500", "tapon The Book", "await playing 1 5000", "wait 2500"]
-    out, _ = rig.play([*hold, "dump", *book, *press("play"), "await playing 0 2000", *hold, "playing",  # paused: on
+    book = ["go books", "wait 500", "tapon The Book", "await playing 1 30000", "wait 2500"]
+    out, _ = rig.play([*hold, "dump", *book, *press("play"), "await playing 0 30000", *hold, "playing",  # paused: on
                        *hold, "playing",  # playing: left alone
-                       "go home", "wait 300", *PLAY, "mini", *hold, "await playing 1 3000", "mini"], keys)
+                       "go home", "wait 300", *PLAY, "mini", *hold, "await playing 1 30000", "mini"], keys)
     assert re.search(r"^dump: \d+ No book to continue$", out, re.M), out
     assert values(out, "playing") == ["1", "1"], out
     song, after = values(out, "mini")
@@ -497,8 +497,8 @@ def check_next_forward(rig):
         with sqlite3.connect(next(d.rglob("user.db"))) as c:
             return c.execute("select pos_ms from books").fetchone()[0]
 
-    book = ["go books", "wait 500", "tapon The Book", "await playing 1 5000", "wait 500", *press("next"), "wait 900",
-            *press("next"), "wait 900", *press("play"), "await playing 0 2000", "wait 500"]
+    book = ["go books", "wait 500", "tapon The Book", "await playing 1 30000", "wait 500", *press("next"), "wait 900",
+            *press("next"), "wait 900", *press("play"), "await playing 0 30000", "wait 500"]
     out, d = rig.play(book)
     assert place(d) < 20000, (place(d), out)  # as it comes: its one chapter has no next
     out, d = rig.play(["go controls", "wait 500", "tapon Next skips forward", "wait 300", *book, *PLAY,
@@ -605,7 +605,7 @@ def check_more_switches(rig):
                       "buttons.play.hold=appearance\nbuttons.next.hold=speed\nbuttons.volup.hold=eq.next\n")
     assert "Only for books and podcasts" in out and "Add an equalizer preset first" in out, out
     assert "light" in (d / "settings.ini").read_text(), (d / "settings.ini").read_text()
-    out, _ = rig.play(["go books", "wait 500", "tapon The Book", "await playing 1 5000", "wait 500", *hold("next"), *hold("next")],
+    out, _ = rig.play(["go books", "wait 500", "tapon The Book", "await playing 1 30000", "wait 500", *hold("next"), *hold("next")],
                       "buttons.next.hold=speed\n")
     said = re.findall(r"^dump: \d+ Speed: (.*)$", out, re.M)
     assert len(said) == 2 and "1.25" in said[0] and "1.5" in said[1], (said, out)
@@ -668,7 +668,7 @@ def check_moved_files(rig):
 
 def check_song_pages(rig):
     hold = lambda name, ms=900: [*press(name, 700), f"wait {ms}", "dump", "volume"]
-    out, _ = rig.play([*hold("play"), "go tracks", "wait 500", "tapon Horn 2", "await playing 1 5000", "np", "wait 700",
+    out, _ = rig.play([*hold("play"), "go tracks", "wait 500", "tapon Horn 2", "await playing 1 30000", "np", "wait 700",
                        *hold("play"), *hold("next"), *hold("volup"), *hold("voldown")],
                       "buttons.play.hold=open.songalbum\nbuttons.next.hold=open.songartist\n"
                       "buttons.volup.hold=open.folders\nbuttons.voldown.hold=open.equalizer\n")

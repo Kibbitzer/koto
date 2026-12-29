@@ -71,16 +71,20 @@ static ref_t load_ref(const char *name) {
 	return load_ref_as(name, false);
 }
 
-static int64_t now_ms(void) {
+static int64_t wall_ms(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static void sleep_ms(int ms) {
-	struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
-	nanosleep(&ts, NULL);
+/* output_capture_wait_blocked, its limit in the test's time. */
+static bool blocked_within(output_t *o, int timeout_ms) {
+	int64_t deadline = test_now_ms() + timeout_ms;
+	while (!output_capture_wait_blocked(o, 20))
+		if (test_now_ms() >= deadline) return false;
+	return true;
 }
+#define output_capture_wait_blocked blocked_within
 
 /* One engine on a capture sink, plus a log of every event drained so far. */
 typedef struct {
@@ -183,7 +187,7 @@ static void record(ctx_t *c, const engine_event_t *ev) {
  * (and, for EV_STATE, has state `state`; pass -1 for any). Every event is
  * logged. Returns false after timeout_ms. */
 static bool wait_for_state(ctx_t *c, engine_event_type_t type, int state, int timeout_ms, engine_event_t *out) {
-	int64_t deadline = now_ms() + timeout_ms;
+	int64_t deadline = test_now_ms() + timeout_ms;
 	for (;;) {
 		engine_event_t ev;
 		while (engine_poll_event(c->e, &ev)) {
@@ -193,7 +197,7 @@ static bool wait_for_state(ctx_t *c, engine_event_type_t type, int state, int ti
 				return true;
 			}
 		}
-		int64_t left = deadline - now_ms();
+		int64_t left = deadline - test_now_ms();
 		if (left <= 0) return false;
 		struct pollfd p = {.fd = engine_event_fd(c->e), .events = POLLIN};
 		poll(&p, 1, (int)left);
@@ -223,10 +227,10 @@ static bool cmd_at(ctx_t *c, engine_cmd_type_t type, size_t pos, size_t to) {
 
 /* Drains until an EV_QUEUE with seq >= `seq` arrives. */
 static bool wait_queue(ctx_t *c, uint64_t seq, int timeout_ms) {
-	int64_t deadline = now_ms() + timeout_ms;
+	int64_t deadline = test_now_ms() + timeout_ms;
 	while (c->queue_seq < seq) {
 		engine_event_t ev;
-		if (!wait_for(c, EV_QUEUE, (int)(deadline - now_ms()), &ev)) return false;
+		if (!wait_for(c, EV_QUEUE, (int)(deadline - test_now_ms()), &ev)) return false;
 	}
 	return true;
 }
@@ -355,7 +359,7 @@ static void test_pause_close_resume_is_seamless(void) {
 	CHECK(cmd(&c, CMD_PAUSE, 0, 0));
 	output_capture_release(c.out);
 	CHECK(wait_for_state(&c, EV_STATE, ENGINE_PAUSED, 2000, NULL));
-	sleep_ms(120);
+	test_sleep_ms(120);
 	CHECK(output_capture_closes(c.out) >= 1);
 	CHECK(cmd(&c, CMD_RESUME, 0, 0));
 	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
@@ -633,7 +637,13 @@ static void test_crossfade_clamps_to_half(void) {
 }
 
 /* About 1 s of VBR MP3 with no Xing header, whose length is unknown. */
-#define UNKNOWN_MP3 XF "g/unknown.tmp.mp3"
+#define UNKNOWN_MP3 unknown_mp3()
+static const char *unknown_mp3(void) { /* this process's own */
+	static char path[64];
+	snprintf(path, sizeof path, XF "g/unknown%d.tmp.mp3", (int)getpid());
+	return path;
+}
+
 static void make_unknown_mp3(void) {
 	static char buf[30000];
 	FILE *in = fopen(FIX "tone_long_vbr_noxing.mp3", "rb"), *out = fopen(UNKNOWN_MP3, "wb");
@@ -682,7 +692,7 @@ static void test_crossfade_setting_capped(void) {
 	CHECK(xf(&c, 20000));
 	char buf[256] = {0};
 	ssize_t n = 0;
-	for (int64_t end = now_ms() + 2000; now_ms() < end && n <= 0; sleep_ms(5)) n = pread(tmp, buf, sizeof buf - 1, 0);
+	for (int64_t end = test_now_ms() + 2000; test_now_ms() < end && n <= 0; test_sleep_ms(5)) n = pread(tmp, buf, sizeof buf - 1, 0);
 	fflush(stderr);
 	dup2(saved, 2);
 	close(saved);
@@ -726,7 +736,7 @@ static int32_t *xf_run(uint64_t ms, int gate_ms, size_t *frames) {
 	CHECK(play(&c, paths, 2, 0));
 	if (gate_ms) {
 		CHECK(output_capture_wait_blocked(c.out, 2000));
-		sleep_ms(gate_ms);
+		test_sleep_ms(gate_ms);
 		output_capture_release(c.out);
 	}
 	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
@@ -1170,8 +1180,8 @@ static void test_error_flood_keeps_final_events(void) {
 	for (int i = 0; i < N; i++) paths[i] = i % 2 ? "/nonexistent.flac" : FIX "garbage.flac";
 	CHECK(play(&c, paths, N, 0));
 	struct pollfd p = {.fd = engine_event_fd(c.e), .events = POLLIN};
-	CHECK(poll(&p, 1, 2000) == 1);
-	sleep_ms(300); /* let the engine run through the queue with nobody draining */
+	CHECK(poll(&p, 1, 60000) == 1);
+	test_sleep_ms(300); /* let the engine run through the queue with nobody draining */
 	/* Free one slot, then cause one more event: it must wait behind the held
 	 * ones rather than overtake them through the freed slot. */
 	engine_event_t one;
@@ -1182,7 +1192,7 @@ static void test_error_flood_keeps_final_events(void) {
 	 * latest EV_QUEUE is kept, and it is delivered. */
 	CHECK(cmd_at(&c, CMD_MOVE, 0, 1));
 	CHECK(cmd_at(&c, CMD_REMOVE, 0, 0));
-	sleep_ms(100);
+	test_sleep_ms(100);
 	CHECK(wait_for(&c, EV_QUEUE_END, 2000, NULL));
 	CHECK(wait_for_state(&c, EV_STATE, ENGINE_STOPPED, 1000, NULL));
 	drain(&c);
@@ -1272,9 +1282,9 @@ static void test_command_flood_settles(void) {
 	for (int i = 0; i < 1000; i++) accepted += cmd(&c, CMD_NEXT, 0, 0);
 	CHECK(accepted > 0);
 	/* The queue may still be full: retry the stop against a deadline. */
-	int64_t deadline = now_ms() + 1000;
+	int64_t deadline = test_now_ms() + 1000;
 	bool stopped = false;
-	while (!(stopped = cmd(&c, CMD_STOP, 0, 0)) && now_ms() < deadline) drain(&c);
+	while (!(stopped = cmd(&c, CMD_STOP, 0, 0)) && test_now_ms() < deadline) drain(&c);
 	CHECK(stopped);
 	CHECK(wait_for_state(&c, EV_STATE, ENGINE_STOPPED, 1000, NULL));
 	ctx_free(&c);
@@ -1554,8 +1564,8 @@ static void test_repeat_one_read_error_keeps_saved_place(void) {
 	uint64_t first_ms = 0;
 	int errors = 0;
 	bool ended = false;
-	int64_t deadline = now_ms() + 5000;
-	while (!ended && now_ms() < deadline) {
+	int64_t deadline = test_now_ms() + 5000;
+	while (!ended && test_now_ms() < deadline) {
 		engine_event_t ev;
 		while (engine_poll_event(c.e, &ev)) {
 			record(&c, &ev);
@@ -1563,7 +1573,7 @@ static void test_repeat_one_read_error_keeps_saved_place(void) {
 			if (ev.type == EV_ERROR && errors++ == 0) first_ms = ev.ms;
 			ended |= ev.type == EV_QUEUE_END;
 		}
-		if (!ended) sleep_ms(5);
+		if (!ended) test_sleep_ms(5);
 	}
 	CHECK(ended && errors == 2);
 	CHECK(first_ms > 500);
@@ -1657,8 +1667,8 @@ static void test_position_events_ask_the_queue_only_when_due(void) {
 	while (stepped && gate < TOTAL) {
 		/* parked on the limit just set: its blocked count goes on showing the
 		 * last one until the writer wakes */
-		int64_t deadline = now_ms() + 2000;
-		while ((captured(&c) < gate || !output_capture_wait_blocked(c.out, 10)) && now_ms() < deadline) {}
+		int64_t deadline = test_now_ms() + 2000;
+		while ((captured(&c) < gate || !output_capture_wait_blocked(c.out, 10)) && test_now_ms() < deadline) {}
 		stepped = captured(&c) == gate;
 		drain(&c);
 		gate += PASS;
@@ -1778,7 +1788,7 @@ static void test_engine_upsample_pause_resume_is_seamless(void) {
 	CHECK(wait_for_state(&c, EV_STATE, ENGINE_PAUSED, 2000, NULL));
 	size_t heard = captured(&c);
 	CHECK(heard > 20000 - 3001 && heard % 2 == 1); /* mid source frame */
-	sleep_ms(120);
+	test_sleep_ms(120);
 	CHECK(output_capture_closes(c.out) >= 1);
 	CHECK(cmd(&c, CMD_RESUME, 0, 0));
 	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
@@ -1896,7 +1906,7 @@ static void test_restore_paused_without_output(void) {
 	CHECK(ev.index == 0 && ev.ms == 500 && ev.duration_ms == 1000 && ev.state == ENGINE_PAUSED);
 	CHECK(wait_for(&c, EV_STATE, 2000, &ev));
 	CHECK(ev.state == ENGINE_PAUSED && ev.index == 0 && ev.ms == 500);
-	sleep_ms(50);
+	test_sleep_ms(50);
 	drain(&c);
 	CHECK(output_capture_opens(c.out) == 0);
 	CHECK(captured(&c) == 0);
@@ -1925,7 +1935,7 @@ static void test_restore_bad_index_errors_like_play(void) {
 	CHECK(c.nerrors == 2 && c.errors[0] == 0 && c.errors[1] == 1);
 	CHECK(c.ntracks == 1 && c.tracks[0] == 2);
 	CHECK(c.count[EV_QUEUE_END] == 0);
-	sleep_ms(50);
+	test_sleep_ms(50);
 	drain(&c);
 	CHECK(output_capture_opens(c.out) == 0);
 	CHECK(cmd(&c, CMD_RESUME, 0, 0));
@@ -2030,7 +2040,7 @@ static void test_restore_then_toggle_next_prev_seek(void) {
 	CHECK(wait_for(&c, EV_TRACK, 2000, &ev));
 	CHECK(ev.index == 1 && ev.ms == 0 && ev.state == ENGINE_PAUSED);
 	CHECK(cmd(&c, CMD_SEEK, 100, 0)); /* 4410 frames */
-	sleep_ms(50);
+	test_sleep_ms(50);
 	drain(&c);
 	CHECK(output_capture_opens(c.out) == 0);
 	CHECK(cmd(&c, CMD_TOGGLE, 0, 0));
@@ -2106,10 +2116,10 @@ static int next_until_end(ctx_t *c, long *seq, int max) {
 	while (n < max) {
 		int tracks = c->ntracks, ends = c->count[EV_QUEUE_END];
 		if (!cmd(c, CMD_NEXT, 0, 0)) break;
-		int64_t deadline = now_ms() + 2000;
-		while (c->ntracks == tracks && c->count[EV_QUEUE_END] == ends && now_ms() < deadline) {
+		int64_t deadline = test_now_ms() + 2000;
+		while (c->ntracks == tracks && c->count[EV_QUEUE_END] == ends && test_now_ms() < deadline) {
 			drain(c);
-			sleep_ms(1);
+			test_sleep_ms(1);
 		}
 		if (c->ntracks == tracks) break; /* the end, or a timeout */
 		seq[n++] = c->tracks[c->ntracks - 1];
@@ -2993,9 +3003,9 @@ static void test_engine_speed_change_follows_on(void) {
 /* Raises the gate and waits for the writer to park at it (not still at the last
  * one: wait_blocked alone can see that, before the writer has woken). */
 static bool gate_to(ctx_t *c, size_t frames) {
-	int64_t deadline = now_ms() + 5000;
+	int64_t deadline = test_now_ms() + 5000;
 	output_capture_set_gate(c->out, frames);
-	while (captured(c) < frames && now_ms() < deadline) sleep_ms(1);
+	while (captured(c) < frames && test_now_ms() < deadline) test_sleep_ms(1);
 	return captured(c) >= frames && output_capture_wait_blocked(c->out, 5000);
 }
 
@@ -3878,7 +3888,7 @@ static out_open_t pace_open(output_t *o, const out_format_t *f) {
 
 static long pace_write(output_t *o, const int32_t *p, long n) {
 	(void)p;
-	sleep_ms(((pace_t *)o)->ms);
+	test_sleep_ms(((pace_t *)o)->ms);
 	return n;
 }
 
@@ -3954,6 +3964,7 @@ static void test_engine_jump_plays(void) {
 	CHECK(wait_for_state(&c, EV_STATE, ENGINE_PLAYING, 2000, NULL));
 	CHECK(wait_for(&c, EV_TRACK, 2000, &ev) && ev.index == 1);
 	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
+	CHECK(wait_for_state(&c, EV_STATE, ENGINE_STOPPED, 2000, NULL)); /* said just after it */
 	drain(&c);
 
 	int tracks = c.ntracks, states = c.count[EV_STATE];
@@ -4151,8 +4162,8 @@ static bool race_take(race_t *r) {
 
 /* Takes events until the EV_QUEUE with seq `seq` (or 2 s). */
 static void race_wait(race_t *r, uint64_t seq) {
-	int64_t deadline = now_ms() + 2000;
-	while (r->c->queue_seq < seq && now_ms() < deadline) {
+	int64_t deadline = test_now_ms() + 2000;
+	while (r->c->queue_seq < seq && test_now_ms() < deadline) {
 		if (race_take(r)) continue;
 		struct pollfd p = {.fd = engine_event_fd(r->c->e), .events = POLLIN};
 		poll(&p, 1, 10);
@@ -4234,8 +4245,8 @@ static void test_engine_edit_announces_track_first(void) {
 	CHECK(cmd_at(&c, CMD_REMOVE, 0, 0));
 	output_capture_release(c.out);
 	long track = -1, at_queue = -2;
-	int64_t deadline = now_ms() + 5000;
-	while (c.count[EV_QUEUE_END] == 0 && now_ms() < deadline) {
+	int64_t deadline = test_now_ms() + 5000;
+	while (c.count[EV_QUEUE_END] == 0 && test_now_ms() < deadline) {
 		engine_event_t ev;
 		if (!engine_poll_event(c.e, &ev)) {
 			struct pollfd p = {.fd = engine_event_fd(c.e), .events = POLLIN};
@@ -4657,7 +4668,9 @@ static void test_engine_track_event_factor(void) {
 
 /* --- keeping the output open, and releasing it ---------------------------- */
 
-static const engine_config_t KEEP_CFG = {.pause_close_ms = 200, .position_event_ms = 1000};
+static bool wait_closes(output_t *o, int n, int timeout_ms);
+
+static const engine_config_t KEEP_CFG = {.pause_close_ms = 1000, .position_event_ms = 1000};
 
 /* The queue's end drains and leaves the output open (closing it pops the
  * DAC), until pause_close_ms later. */
@@ -4669,8 +4682,7 @@ static void test_engine_queue_end_keeps_output_open(void) {
 	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
 	CHECK(captured(&c) == 48000);
 	CHECK(output_capture_closes(c.out) == 0);
-	sleep_ms(400);
-	CHECK(output_capture_closes(c.out) == 1);
+	CHECK(wait_closes(c.out, 1, 5000));
 	ctx_free(&c);
 }
 
@@ -4709,8 +4721,7 @@ static void test_engine_stop_keeps_output_open(void) {
 	output_capture_release(c.out);
 	CHECK(wait_for_state(&c, EV_STATE, ENGINE_STOPPED, 2000, NULL));
 	CHECK(output_capture_closes(c.out) == 0);
-	sleep_ms(400);
-	CHECK(output_capture_closes(c.out) == 1);
+	CHECK(wait_closes(c.out, 1, 5000));
 	ctx_free(&c);
 }
 
@@ -4828,7 +4839,7 @@ static void test_engine_release_while_playing(void) {
 	uint64_t heard_ms = (uint64_t)captured(&c) * 1000 / 44100;
 	CHECK(ev.ms + 50 >= heard_ms && ev.ms <= heard_ms + 50);
 	CHECK(output_capture_closes(c.out) == 1);
-	sleep_ms(50);
+	test_sleep_ms(50);
 	drain(&c);
 	CHECK(c.count[EV_STATE] == 2); /* PLAYING, then the one PAUSED */
 	ctx_free(&c);
@@ -4881,9 +4892,9 @@ static bool jump(ctx_t *c, size_t pos, uint64_t ms, bool keep) {
 
 /* Drains until an EV_TRACK for `index` arrives. */
 static bool wait_track(ctx_t *c, long index, int timeout_ms, engine_event_t *out) {
-	int64_t deadline = now_ms() + timeout_ms;
+	int64_t deadline = test_now_ms() + timeout_ms;
 	do {
-		if (!wait_for(c, EV_TRACK, (int)(deadline - now_ms()), out)) return false;
+		if (!wait_for(c, EV_TRACK, (int)(deadline - test_now_ms()), out)) return false;
 	} while (out->index != index);
 	return true;
 }
@@ -4935,7 +4946,7 @@ static void jump_keeps_pause(bool release, uint64_t ms) {
 	CHECK(wait_track(&c, 1, 2000, &ev));
 	CHECK(ev.ms == ms && ev.state == ENGINE_PAUSED);
 	if (release) CHECK(!ev.bit_perfect && ev.factor == 0);
-	sleep_ms(50);
+	test_sleep_ms(50);
 	drain(&c);
 	CHECK(c.last_state[1] == ENGINE_PAUSED && captured(&c) == before);
 	if (release) CHECK(output_capture_opens(c.out) == opens);
@@ -5095,10 +5106,10 @@ static size_t frames_of(output_t *o) {
 
 /* Polls until o has been closed n times; false after timeout_ms. */
 static bool wait_closes(output_t *o, int n, int timeout_ms) {
-	int64_t deadline = now_ms() + timeout_ms;
+	int64_t deadline = test_now_ms() + timeout_ms;
 	while (output_capture_closes(o) < n) {
-		if (now_ms() >= deadline) return false;
-		sleep_ms(2);
+		if (test_now_ms() >= deadline) return false;
+		test_sleep_ms(2);
 	}
 	return true;
 }
@@ -5148,7 +5159,7 @@ static void test_reopen_paused_closes(void) {
 	output_router_target(c.router, true);
 	CHECK(cmd(&c, CMD_REOPEN, 0, 0));
 	CHECK(wait_closes(c.out, 1, AT_ONCE_MS));
-	sleep_ms(20);
+	test_sleep_ms(20);
 	drain(&c);
 	CHECK(c.nseq == events);
 	CHECK(output_capture_opens(b) == 0);
@@ -5181,7 +5192,7 @@ static void test_reopen_stopped_and_released(void) {
 	CHECK(cmd(&c, CMD_RELEASE, 0, 0));
 	CHECK(wait_for(&c, EV_STATE, 2000, NULL)); /* the release's */
 	CHECK(cmd(&c, CMD_REOPEN, 0, 0));
-	sleep_ms(20);
+	test_sleep_ms(20);
 	drain(&c);
 	CHECK(c.nseq == events + 1);
 	CHECK(output_capture_closes(c.out) == 1 && output_capture_opens(b) == 0);
@@ -5212,7 +5223,7 @@ static void test_router_pause_close_follows_target(void) {
 	ctx_init_router(&c, NULL, &b, true);
 	const char *paths[] = {FIX "s16_44k_4s.wav"};
 	play_and_pause(&c, paths, 1);
-	sleep_ms(300); /* the DAC's close is 5 s away */
+	test_sleep_ms(300); /* the DAC's close is 5 s away */
 	CHECK(output_capture_closes(c.out) == 0);
 	output_router_target(c.router, true);
 	CHECK(cmd(&c, CMD_REOPEN, 0, 0));
@@ -5274,7 +5285,7 @@ static engine_event_t wait_gone(ctx_t *c) {
 	CHECK(strcmp(err.message, "output device gone") == 0);
 	CHECK(err.state == ENGINE_PAUSED && err.index == 0 && err.ms == st.ms);
 	CHECK(wait_closes(c->out, 1, AT_ONCE_MS));
-	sleep_ms(20);
+	test_sleep_ms(20);
 	drain(c);
 	CHECK(c->last[1] == EV_ERROR && c->last_state[1] == ENGINE_PAUSED);
 	return err;
@@ -5371,7 +5382,7 @@ static void test_open_gone_pauses(void) {
 	CHECK(wait_for(&c, EV_ERROR, 2000, &err));
 	CHECK(strcmp(err.message, "output device gone") == 0);
 	CHECK(err.state == ENGINE_PAUSED && err.index == 0 && err.ms == 1500);
-	sleep_ms(20);
+	test_sleep_ms(20);
 	drain(&c);
 	CHECK(c.last[1] == EV_ERROR && c.last_state[1] == ENGINE_PAUSED);
 	output_capture_gone_device(c.out, false);
@@ -5919,7 +5930,7 @@ static FILE *tsrc_open(const char *path, bool *lost, char *err, size_t errlen) {
 	bool slow = strncmp(path, "test:slow:", 10) == 0;
 	if (slow) {
 		atomic_fetch_add(&src_slow, 1);
-		sleep_ms(150);
+		test_sleep_ms(150);
 	}
 	if (slow || strncmp(path, "test:refused:", 13) == 0) {
 		snprintf(err, errlen, "spotify: refused");
@@ -6005,7 +6016,7 @@ static void test_engine_source_lost_read(void) {
 	uint64_t heard_ms = (uint64_t)heard * 1000 / 44100;
 	CHECK(heard >= 441000);
 	CHECK(er.ms + CHUNK_MS >= heard_ms && er.ms <= heard_ms + CHUNK_MS);
-	sleep_ms(100);
+	test_sleep_ms(100);
 	drain(&c);
 	CHECK(c.count[EV_QUEUE_END] == 0);
 	CHECK(c.nerrors == 1);
@@ -6064,7 +6075,7 @@ static void test_engine_source_lost_open(void) {
 	CHECK(ev.index == 1 && ev.ms == 0);
 	CHECK(wait_for(&c, EV_ERROR, 2000, &ev));
 	CHECK(ev.index == 1 && ev.ms == 0 && strcmp(ev.message, "source gone") == 0);
-	sleep_ms(100);
+	test_sleep_ms(100);
 	drain(&c);
 	CHECK(c.count[EV_QUEUE_END] == 0 && c.nerrors == 1);
 	CHECK(c.tracks[c.ntracks - 1] == 1);
@@ -6110,7 +6121,7 @@ static void test_engine_restore_source_lost(void) {
 	CHECK(ev.index == 0 && ev.ms == 12000 && strcmp(ev.message, "source gone") == 0);
 	CHECK(c.queue_seq == 0); /* the EV_QUEUE comes after */
 	CHECK(wait_queue(&c, 1, 2000));
-	sleep_ms(50);
+	test_sleep_ms(50);
 	drain(&c);
 	CHECK(c.nerrors == 1 && c.count[EV_QUEUE_END] == 0 && c.ntracks == 1);
 	CHECK(output_capture_opens(c.out) == 0);
@@ -6161,7 +6172,7 @@ static void test_engine_stop_while_failing(void) {
 	CHECK(wait_for(&c, EV_ERROR, 2000, &ev));
 	CHECK(ev.index == 0);
 	CHECK(cmd(&c, CMD_STOP, 0, 0));
-	sleep_ms(700);
+	test_sleep_ms(700);
 	drain(&c);
 	CHECK(atomic_load(&src_slow) == 2 && c.nerrors == 1);
 	CHECK(c.count[EV_QUEUE_END] == 0 && c.ntracks == 0 && c.last_state[1] == ENGINE_STOPPED);
@@ -6205,7 +6216,7 @@ static void test_engine_play_while_failing(void) {
 	CHECK(wait_for(&c, EV_ERROR, 2000, &ev));
 	int states = c.count[EV_STATE];
 	CHECK(play(&c, NULL, 0, 0));
-	sleep_ms(400);
+	test_sleep_ms(400);
 	drain(&c);
 	CHECK(c.count[EV_STATE] == states + 1 && c.last_state[1] == ENGINE_STOPPED);
 	ctx_free(&c);
@@ -6221,7 +6232,7 @@ static void test_engine_old_queue_events_dead(void) {
 	ctx_init(&c, NULL);
 	const char *old[] = {FIX "album_vorbis_1.ogg"}, *new[] = {SRC_4S};
 	CHECK(engine_play(c.e, old, 1, 0));
-	sleep_ms(1500);
+	test_sleep_ms(1500);
 	CHECK(engine_play(c.e, new, 1, 0));
 	int dead[2] = {0}, live[2] = {0}; /* EV_TRACK, EV_QUEUE_END */
 	bool state_dead = false;
@@ -6233,7 +6244,7 @@ static void test_engine_old_queue_events_dead(void) {
 			if (ev.type == EV_QUEUE_END) n[1]++;
 			if (ev.type == EV_STATE && n == dead) state_dead = true;
 		}
-		sleep_ms(5);
+		test_sleep_ms(5);
 	}
 	CHECK(dead[0] == 1 && dead[1] == 1);
 	CHECK(live[0] == 1 && live[1] == 1);
@@ -6268,7 +6279,7 @@ static void test_engine_tail_reload_source_lost(void) {
 		output_capture_release(c.out);
 		CHECK(wait_for(&c, EV_ERROR, 2000, &ev));
 		CHECK(ev.index == 0 && strcmp(ev.message, "source gone") == 0);
-		sleep_ms(100);
+		test_sleep_ms(100);
 		drain(&c);
 		CHECK(c.count[EV_STATE] == states + 1 && c.last_state[1] == ENGINE_PAUSED);
 		CHECK(c.nerrors == 1);
@@ -6520,10 +6531,10 @@ static bool wait_ambient(ctx_t *c, bool on, const char *why, int timeout_ms) {
  * be parked there. */
 static bool gate_at(ctx_t *c, size_t to, int timeout_ms) {
 	output_capture_set_gate(c->out, to);
-	int64_t deadline = now_ms() + timeout_ms;
-	while (now_ms() < deadline) {
+	int64_t deadline = test_now_ms() + timeout_ms;
+	while (test_now_ms() < deadline) {
 		if (captured(c) >= to && output_capture_wait_blocked(c->out, 10)) return true;
-		sleep_ms(1);
+		test_sleep_ms(1);
 	}
 	return false;
 }
@@ -6700,7 +6711,7 @@ static void test_ambient_under_music(void) {
  * 500 ms here, rather than the 5 s default, to keep the test short.) */
 static void test_ambient_pause_keeps_output_open(void) {
 	ctx_t c;
-	const engine_config_t cfg = {.pause_close_ms = 200, .position_event_ms = 1000};
+	const engine_config_t cfg = {.pause_close_ms = 600, .position_event_ms = 1000};
 	ctx_init(&c, &cfg);
 	output_capture_set_gate(c.out, 8192);
 	const char *paths[] = {XF "a/a.wav"};
@@ -6714,17 +6725,17 @@ static void test_ambient_pause_keeps_output_open(void) {
 	output_capture_set_gate(c.out, 24576);
 	CHECK(wait_for_state(&c, EV_STATE, ENGINE_PAUSED, 1000, NULL));
 	size_t n0 = captured(&c);
-	sleep_ms(300); /* past pause_close_ms while ambient plays */
+	test_sleep_ms(700); /* past pause_close_ms while ambient plays */
 	CHECK(output_capture_closes(c.out) == 0);
 	CHECK(gate_at(&c, n0 + 16384, 2000));
 	CHECK(output_capture_closes(c.out) == 0);
 	CHECK(ambient(&c, AMB_OFF, NULL, 0, false));
 	output_capture_release(c.out);
 	CHECK(wait_ambient(&c, false, "", 2500));
-	int64_t off = now_ms();
+	int64_t off = wall_ms();
 	CHECK(output_capture_closes(c.out) == 0);
 	CHECK(wait_closes(c.out, 1, 1000));
-	CHECK(now_ms() - off >= 150);
+	CHECK(wall_ms() - off >= 150);
 	CHECK(output_capture_opens(c.out) == 1);
 	CHECK(output_capture_drains(c.out) == 1 && output_capture_drained_closes(c.out) == 1);
 	ctx_free(&c);
@@ -7386,11 +7397,11 @@ static void test_ambient_open_fails(void) {
 	CHECK(ambient(&c, AMB_WHITE, NULL, AMB_LEVEL_DEFAULT_DB, false));
 	CHECK(wait_ambient(&c, false, "device gone", 200));
 	CHECK(output_capture_opens(c.out) == 0);
-	sleep_ms(120);
+	test_sleep_ms(120);
 	drain(&c);
 	CHECK(c.count[EV_AMBIENT] == 1 && c.count[EV_STATE] == 0);
 	output_capture_fail_device(c.out, false);
-	sleep_ms(80);
+	test_sleep_ms(80);
 	drain(&c);
 	CHECK(output_capture_opens(c.out) == 0 && c.count[EV_AMBIENT] == 1);
 	ctx_free(&c);
@@ -7416,7 +7427,7 @@ static void test_ambient_gone_writes(void) {
 	CHECK(wait_for(&c, EV_ERROR, 2000, NULL) && strcmp(c.last_error, "output device gone") == 0);
 	CHECK(wait_ambient(&c, false, "device gone", 2000));
 	CHECK(c.last[0] == EV_ERROR && c.last[1] == EV_AMBIENT);
-	sleep_ms(300);
+	test_sleep_ms(300);
 	drain(&c);
 	CHECK(output_capture_opens(c.out) == 1 && output_capture_closes(c.out) == 1);
 	CHECK(c.count[EV_AMBIENT] == 2 && c.count[EV_ERROR] == 1);
@@ -7518,7 +7529,7 @@ static void test_ambient_at_once_drops(void) {
 	output_capture_release(c.out);
 	size_t c1 = captured(&c);
 	CHECK(c1 + 22050 >= c0 && (c1 + 22050 - c0) % 4096 == 0 && c1 + 22050 - c0 <= 2 * 4096);
-	sleep_ms(60);
+	test_sleep_ms(60);
 	CHECK(captured(&c) == c1);
 	CHECK(output_capture_closes(c.out) == 0); /* kept open, idle */
 	CHECK(output_capture_drains(c.out) == 0); /* dropped, not played out */

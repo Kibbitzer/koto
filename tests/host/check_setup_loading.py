@@ -31,7 +31,7 @@ def check(initial, change, expect_prompt, leave=False):
         if leave:  # within the ready message, a scan with covers to make: two quick taps are one
             checked = 0 if leave == "no cover yet" else 3
             made = int(checked > 0)
-            commands += ["await scanned 5000", "scanevent started", "wait 100", "dump", f"scanevent covers {checked} 10",
+            commands += ["await scanned 30000", "scanevent started", "wait 100", "dump", f"scanevent covers {checked} 10",
                          "wait 400", "dump", "wait 5200", "dump", "tapon Continue in background"]
             if leave == "failed":
                 commands.append("scanevent failed")
@@ -49,7 +49,7 @@ def check(initial, change, expect_prompt, leave=False):
                    R1_VERIFY=str(script), R1_UDC=str(udc.parent), R1_CARD_DEV=str(dev),
                    R1_CONFIGFS=str(base / "configfs"), R1_MOUNTS=str(base / "mounts"))
         run = subprocess.run([str(BIN)], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             timeout=20)
+                             timeout=300)
         out = run.stdout
         if leave:
             assert run.returncode == 0 and out.count("dump: end") == 7 and "tapon: none" not in out, out

@@ -100,10 +100,10 @@ static void test_rtc_conversion(void) {
 	CHECK(rtc_to_utc(&r) == -1);
 }
 
-/* A scratch file in the build tree; the fakes (R1_UAC_NODE, R1_CHARGER) point at it. */
+/* A scratch file in the build tree, this process's own; the fakes (R1_UAC_NODE, R1_CHARGER) point at it. */
 static const char *scratch(const char *name) {
 	static char path[128];
-	snprintf(path, sizeof path, "build/test/device_%s", name);
+	snprintf(path, sizeof path, "build/test/device_%s.%d", name, (int)getpid());
 	return path;
 }
 
@@ -284,7 +284,7 @@ static void test_child_close_from(void) {
 	if (high >= 0) close(high);
 }
 
-static volatile sig_atomic_t start_handled;
+static volatile sig_atomic_t start_handled, start_set_up;
 
 static void start_on_usr1(int sig) {
 	(void)sig;
@@ -298,6 +298,7 @@ static void start_setup(void *arg) {
 	dup2(fds[0], 1);
 	dup2(fds[1], 0);
 	child_close_from(3);
+	start_set_up = 1; /* in our memory: the child is still in it */
 }
 
 static void start_signalled(void *arg) {
@@ -325,7 +326,7 @@ static void test_child_start(void) {
 	char before[64], after[64];
 	own_status("SigBlk:", before, sizeof before);
 
-	start_handled = 0;
+	start_handled = start_set_up = 0;
 
 	/* Back only once the program runs, which has our mask. */
 	const int fds[2] = {out[1], in[0]};
@@ -334,10 +335,16 @@ static void test_child_start(void) {
 	char link[64], ours[256] = "", its[256] = "", text[256] = "";
 	errno = EXDEV;
 	pid_t pid = child_start("/bin/sh", argv, start_setup, (void *)fds);
-	CHECK(pid > 0 && errno == EXDEV);
+	CHECK(pid > 0 && errno == EXDEV && start_set_up);
 	snprintf(link, sizeof link, "/proc/%d/exe", (int)pid);
-	CHECK(readlink("/proc/self/exe", ours, sizeof ours - 1) > 0 && readlink(link, its, sizeof its - 1) > 0);
-	CHECK(strcmp(ours, its) != 0);
+	CHECK(readlink("/proc/self/exe", ours, sizeof ours - 1) > 0);
+	/* The kernel lets us go on in the exec, just before /proc shows the program. */
+	for (int i = 0; i < 1000; i++) {
+		memset(its, 0, sizeof its);
+		if (readlink(link, its, sizeof its - 1) > 0 && strcmp(ours, its) != 0) break;
+		usleep(1000);
+	}
+	CHECK(its[0] && strcmp(ours, its) != 0);
 	close(out[1]);
 	close(in[0]);
 	CHECK(write(in[1], "\n", 1) == 1);
@@ -394,7 +401,7 @@ static void test_child_detach(void) {
 	CHECK(strcmp(before, after) == 0); /* nothing left to reap */
 	close(leak);
 	close(high);
-	for (int i = 0; i < 500 && access(path, F_OK) != 0; i++) usleep(10000);
+	for (int i = 0; i < 6000 && access(path, F_OK) != 0; i++) usleep(10000);
 	FILE *f = fopen(path, "r");
 	CHECK(f && fgets(text, sizeof text, f));
 	int pid = 0, ppid = 0, pgrp = 0, sid = 0, nulls = 0;

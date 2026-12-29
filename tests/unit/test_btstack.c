@@ -70,18 +70,12 @@ static void test_bts_track_updates_present_fields(void) {
 	CHECK(track.title[0] == '\0' && track.artist[0] == '\0');
 }
 
-static long long now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* The next event, running the loop for up to ms meanwhile. */
 static bool next_event(loop_t *l, bt_event_t *ev, int ms) {
-	long long end = now_ms() + ms;
+	long long end = test_now_ms() + ms;
 	for (;;) {
 		if (btstack_poll_event(ev)) return true;
-		long long left = end - now_ms();
+		long long left = end - test_now_ms();
 		if (left <= 0) return false;
 		loop_run_once(l, left < 20 ? (int)left : 20);
 	}

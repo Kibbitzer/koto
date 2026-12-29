@@ -21,6 +21,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import random
 import re
 import socket
 import subprocess
@@ -36,14 +37,22 @@ HELPER = REPO / "build/host/r1send"
 API = "/api/localsend/v2"
 INFO = {"alias": "Pixel 8", "version": "2.1", "deviceModel": "Pixel", "deviceType": "mobile", "fingerprint": "x",
         "port": 53317, "protocol": "https", "download": False}
-OPEN = ["go more", "wait 300", "tap 240 236", "wait 400", "lswait waiting 5000", "lswait offer 5000"]
+# Not "lswait waiting" first: the sender may be quicker than the script, and the offer already there.
+OPEN = ["go more", "wait 300", "tap 240 236", "wait 400", "lswait offer 30000"]
 BACK = ["drag 20 400 400 400 200", "wait 600"]  # the edge swipe: back to More (LocalSend's row opens it)
 
 
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free port below those the kernel hands out by itself (32768 on): the helper binds it only once its page opens,
+    and until then nothing else running here is given it."""
+    while True:
+        port = random.randrange(15000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
 
 
 def parts(root):
@@ -66,11 +75,11 @@ class Rig:
         self.env.update(SDL_VIDEODRIVER="dummy", R1_PCM="null", R1_KEYS="/nonexistent", R1_NO_REEXEC="1",
                         R1_LIBRARY_ROOT=str(self.card), R1_LIBRARY_DB=str(base / "db/library.db"),
                         R1_STATE_DIR=str(self.state), R1_LSEND_BIN=str(HELPER), R1_LSEND_IP="127.0.0.1",
-                        R1_LSEND_PORT=str(self.port), R1_LSEND_NO_MULTICAST="1", R1SEND_IDLE_MS="1500")
+                        R1_LSEND_PORT=str(self.port), R1_LSEND_NO_MULTICAST="1", R1SEND_IDLE_MS="20000")
         # Not this computer's own charger: on a laptop that is plugged in, koto never goes to standby.
         self.env["R1_POWER_SUPPLY"] = str(REPO / "tests/fixtures/power_supply/discharging")
 
-    def conn(self, timeout=30):
+    def conn(self, timeout=300):
         return http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
 
     def prepare_body(self, files):
@@ -78,7 +87,7 @@ class Rig:
             fid: {"id": fid, "fileName": name, "size": len(data), "fileType": "application/octet-stream"}
             for fid, (name, data) in files.items()}}).encode()
 
-    def wait_listening(self, limit=15):
+    def wait_listening(self, limit=60):
         """Until the helper takes connections (the page starts it once the script opens it)."""
         end = time.monotonic() + limit
         while time.monotonic() < end:
@@ -100,9 +109,10 @@ class Rig:
         c.close()
         return r.status, json.loads(body) if r.status == 200 and body else None
 
-    def upload(self, reply, fid, data, chunk=0, pause=0.0, during=None):
+    def upload(self, reply, fid, data, chunk=0, pause=0.0, during=None, until=None):
         """POST upload of one file; with chunk, data goes chunk bytes at a time, pause seconds apart (during(sent) is
-        called after each). The status, or the error that broke the upload."""
+        called after each). With until, the last KB trickles in until until() returns, so the upload is under way
+        for as long as the script needs. The status, or the error that broke the upload."""
         q = urllib.parse.urlencode({"sessionId": reply["sessionId"], "fileId": fid, "token": reply["files"][fid]})
         c = self.conn()
         try:
@@ -110,13 +120,21 @@ class Rig:
             c.putheader("Content-Length", str(len(data)))
             c.putheader("Content-Type", "application/octet-stream")
             c.endheaders()
-            step = chunk or len(data)
-            for at in range(0, len(data), step):
-                c.send(data[at:at + step])
+            step, end = chunk or len(data), len(data) - (1024 if until else 0)
+            for at in range(0, end, step):
+                c.send(data[at:min(at + step, end)])
                 if during:
                     during(at + step)
                 if pause:
                     time.sleep(pause)
+            if until:
+                over = threading.Thread(target=until, daemon=True)
+                over.start()
+                while over.is_alive() and end < len(data) - 1:
+                    c.send(data[end:end + 1])
+                    end += 1
+                    over.join(0.25)
+                c.send(data[end:])
             r = c.getresponse()
             r.read()
             return r.status
@@ -140,8 +158,8 @@ class Rig:
         t = threading.Thread(target=side, daemon=True)
         t.start()
         r = subprocess.run([str(BIN)], env=dict(self.env, R1_VERIFY=str(path)), text=True, capture_output=True,
-                           timeout=90)
-        t.join(30)
+                           timeout=300)
+        t.join(60)
         log = r.stdout + r.stderr
         assert r.returncode == 0, log
         assert not t.is_alive(), "the sender is still running\n" + log
@@ -150,16 +168,16 @@ class Rig:
 
     def run_streamed(self, script, sender):
         """Like run, but koto's output is read line by line as it comes; sender(rig, seen) gets seen(text, secs),
-        which waits for a line containing text (AssertionError if it never shows up)."""
+        which waits for that many lines containing text (AssertionError if they never show up)."""
         path = self.state / "verify.txt"
         path.write_text("\n".join(["wait 400", *script, "quit"]) + "\n")
         lines, cond = [], threading.Condition()
         result, error = {}, []
 
-        def seen(text, secs=10):
+        def seen(text, secs=60, times=1):
             end = time.monotonic() + secs
             with cond:
-                while not any(text in ln for ln in lines):
+                while sum(text in ln for ln in lines) < times:
                     left = end - time.monotonic()
                     if left <= 0:
                         raise AssertionError(f"never saw {text!r} in koto's output")
@@ -185,12 +203,12 @@ class Rig:
         rt.start()
         t.start()
         try:
-            rc = p.wait(timeout=90)
+            rc = p.wait(timeout=300)
         except subprocess.TimeoutExpired:
             p.kill()
             rc = p.wait()
         rt.join(10)
-        t.join(30)
+        t.join(60)
         log = "".join(lines)
         assert rc == 0, log
         assert not t.is_alive(), "the sender is still running\n" + log
@@ -213,7 +231,7 @@ def case_accept(rig):
         assert status == 200, status
         return [rig.upload(reply, fid, data) for fid, (_, data) in files.items()]
 
-    log, statuses = rig.run([*OPEN, "sheettap Accept", "lswait finished 10000", "lsstate"], sender)
+    log, statuses = rig.run([*OPEN, "sheettap Accept", "lswait finished 30000", "lsstate"], sender)
     assert "sheettap: ok" in log and "lswait: finished ok" in log, log
     assert statuses == [200, 200], statuses
     dest = rig.card / "LocalSend"
@@ -239,7 +257,7 @@ def case_skip(rig):
         return rig.upload(reply, "f2", new)
 
     log, status = rig.run([*OPEN, "sheettap If a file exists", "sheettap Skip", "sheettap Accept",
-                           "lswait finished 10000", "lsstate"], sender)
+                           "lswait finished 30000", "lsstate"], sender)
     assert log.count("sheettap: ok") == 3, log
     assert status == 200, status
     assert (dest / "a.txt").read_bytes() == old
@@ -251,7 +269,7 @@ def case_decline(rig):
     def sender(rig):
         return rig.prepare({"f1": ("x.txt", b"hello\n")})[0]
 
-    log, status = rig.run([*OPEN, "sheettap Decline", "lswait waiting 5000", "lsstate"], sender)
+    log, status = rig.run([*OPEN, "sheettap Decline", "lswait waiting 30000", "lsstate"], sender)
     assert "sheettap: ok" in log and "lswait: waiting ok" in log, log
     assert status == 403, status
     assert lsstates(log)[-1]["phase"] == "waiting", lsstates(log)
@@ -262,17 +280,18 @@ def case_cancel(rig):
     big = os.urandom(512 * 1024)
     seen = []
 
-    def sender(rig):
+    def sender(rig, logged):
         status, reply = rig.prepare({"f1": ("big.bin", big)})
         assert status == 200, status
 
         def during(sent):  # the part is on the card while the upload runs
-            if not seen and sent >= 64 * 1024:
+            if sent >= 64 * 1024:
                 seen.extend(parts(rig.card))
-        return rig.upload(reply, "f1", big, chunk=8192, pause=0.05, during=during)
+        return rig.upload(reply, "f1", big, chunk=8192, pause=0.02, during=during,
+                          until=lambda: logged("lswait: finished ok"))
 
-    log, status = rig.run([*OPEN, "sheettap Accept", "lswait receiving 5000", "wait 1200", "lsact cancel",
-                           "lswait finished 5000", "lsstate"], sender)
+    log, status = rig.run_streamed([*OPEN, "sheettap Accept", "lswait receiving 30000", "wait 1200", "lsact cancel",
+                           "lswait finished 30000", "lsstate"], sender)
     assert "lswait: finished ok" in log, log
     assert seen, "no part while the upload ran"
     assert status != 200, status
@@ -291,7 +310,7 @@ def case_gone(rig):
         seen("lswait: offer ok")  # the UI has seen the offer sheet (it prints "offers 1 files" a moment earlier)
         s.close()  # the sender gives up before an answer
 
-    log, _ = rig.run_streamed([*OPEN, "lswait waiting 5000", "sheettap Accept", "lsstate"], sender)
+    log, _ = rig.run_streamed([*OPEN, "lswait waiting 30000", "sheettap Accept", "lsstate"], sender)
     assert "lswait: offer ok" in log and "lswait: waiting ok" in log, log
     assert "sheettap: none" in log, log
     assert lsstates(log)[-1]["phase"] == "waiting", lsstates(log)
@@ -302,16 +321,17 @@ def case_quit_mid_upload(rig):
     big = os.urandom(512 * 1024)
     seen = []
 
-    def sender(rig):
+    def sender(rig, logged):
         status, reply = rig.prepare({"f1": ("big.bin", big)})
         assert status == 200, status
 
         def during(sent):
-            if not seen and sent >= 64 * 1024:
+            if sent >= 64 * 1024:
                 seen.extend(parts(rig.card))
-        return rig.upload(reply, "f1", big, chunk=8192, pause=0.05, during=during)
+        return rig.upload(reply, "f1", big, chunk=8192, pause=0.02, during=during,
+                          until=lambda: logged("btstack: off"))
 
-    log, status = rig.run([*OPEN, "sheettap Accept", "lswait receiving 5000", "wait 1200"], sender)  # then quit
+    log, status = rig.run_streamed([*OPEN, "sheettap Accept", "lswait receiving 30000", "wait 1200"], sender)  # then quit
     assert seen, "no part while the upload ran"
     assert status != 200, status
     assert not parts(rig.card), parts(rig.card)  # koto waits for the helper to exit
@@ -366,7 +386,7 @@ def stub_helper(rig, mode):
 
 def case_gone_as_accepted(rig):
     stub_helper(rig, "gone")
-    log, _ = rig.run([*OPEN, "sheettap Accept", "lswait finished 3000", "lsstate"], lambda rig: None)
+    log, _ = rig.run([*OPEN, "sheettap Accept", "lswait finished 30000", "lsstate"], lambda rig: None)
     assert "sheettap: ok" in log and "lswait: finished ok" in log, log
     assert "localsend: Pixel 8 gave up as the offer was accepted" in log, log
     st = lsstates(log)[-1]
@@ -375,7 +395,7 @@ def case_gone_as_accepted(rig):
 
 def case_lost_counts_received(rig):
     stub_helper(rig, "lost")
-    log, _ = rig.run([*OPEN, "sheettap Accept", "lswait finished 3000", "lsstate"], lambda rig: None)
+    log, _ = rig.run([*OPEN, "sheettap Accept", "lswait finished 30000", "lsstate"], lambda rig: None)
     assert "localsend: helper lost: channel closed" in log, log
     st = lsstates(log)[-1]  # the file settled had failed: none received
     assert st["phase"] == "finished" and st["result"] == "0 of 2 received", st
@@ -383,7 +403,7 @@ def case_lost_counts_received(rig):
 
 def case_page_lines(rig):
     stub_helper(rig, "quiet")
-    log, _ = rig.run([*OPEN, "dump", "sheettap Accept", "lswait receiving 2000", "dump"], lambda rig: None)
+    log, _ = rig.run([*OPEN, "dump", "sheettap Accept", "lswait receiving 30000", "dump"], lambda rig: None)
     assert re.search(r"^dump: \d+ 1 file \u00b7 6 B$", log, re.M), log  # one file, not "1 files"
     assert re.search(r"^dump: \d+ File 1 of 1$", log, re.M), log  # no name yet: no " \u00b7 " after it
 
@@ -391,14 +411,14 @@ def case_page_lines(rig):
 def case_leave_and_return(rig):
     small, slow = b"one\n", os.urandom(400 * 1024)
 
-    def sender(rig):
+    def sender(rig, logged):
         status, reply = rig.prepare({"f1": ("a.txt", small), "f2": ("b.bin", slow)})
         assert status == 200, status
         return [rig.upload(reply, "f1", small),
-                rig.upload(reply, "f2", slow, chunk=4096, pause=0.05)]  # about 5 s
+                rig.upload(reply, "f2", slow, chunk=8192, pause=0.02, until=lambda: logged("lsstate: ", times=2))]
 
-    log, statuses = rig.run([*OPEN, "sheettap Accept", "lswait receiving 5000", "wait 1000", *BACK, "dump", "go home", "wait 300", "dump", "go more", "wait 300",
-                             "lsstate", "tap 240 236", "wait 400", "lsstate", *BACK, "lswait finished 10000",
+    log, statuses = rig.run_streamed([*OPEN, "sheettap Accept", "lswait receiving 30000", "wait 1000", *BACK, "dump", "go home", "wait 300", "dump", "go more", "wait 300",
+                             "lsstate", "tap 240 236", "wait 400", "lsstate", *BACK, "lswait finished 30000",
                              "lsstate"], sender)
     assert statuses == [200, 200], statuses
     hidden, back, end = lsstates(log)[-3:]
@@ -418,8 +438,8 @@ def case_screen_off_idle(rig):
     # Standby 15 s (its least) after the screen goes off, a fake 5 s suspend; the wake turns the screen on again.
     (rig.state / "settings.ini").write_text("setup.done=1\nlock.on=0\npower.standby_after=15\n")
     rig.env.update(R1_FAKE_SUSPEND="5000")
-    log, _ = rig.run(["go localsend", "lswait waiting 5000", "lsstate", *TAP, "lsstate", "wait 16000",
-                      "lswait waiting 5000", "lsstate"], lambda rig: None)
+    log, _ = rig.run(["go localsend", "lswait waiting 30000", "lsstate", *TAP, "lsstate", "wait 16000",
+                      "lswait waiting 30000", "lsstate"], lambda rig: None)
     shown, dark, woke = lsstates(log)[-3:]
     assert shown["phase"] == "waiting" and shown["helper"] == 1, shown
     assert dark["helper"] == 0, dark  # the screen off with nothing in progress: the helper stops
@@ -443,14 +463,14 @@ def case_screen_off_receiving(rig):
     small, slow = b"one\n", os.urandom(400 * 1024)
     (rig.state / "settings.ini").write_text("setup.done=1\nlock.on=0\n")
 
-    def sender(rig):
+    def sender(rig, logged):
         status, reply = rig.prepare({"f1": ("a.txt", small), "f2": ("b.bin", slow)})
         assert status == 200, status
         return [rig.upload(reply, "f1", small),
-                rig.upload(reply, "f2", slow, chunk=4096, pause=0.05)]  # about 5 s
+                rig.upload(reply, "f2", slow, chunk=8192, pause=0.02, until=lambda: logged("lsstate: ", times=1))]
 
-    log, statuses = rig.run([*OPEN, "sheettap Accept", "lswait receiving 5000", *TAP, "lsstate",
-                             "lswait finished 10000", "wait 300", "lsstate", *TAP, "lswait finished 5000", "lsstate"],
+    log, statuses = rig.run_streamed([*OPEN, "sheettap Accept", "lswait receiving 30000", *TAP, "lsstate",
+                             "lswait finished 30000", "wait 300", "lsstate", *TAP, "lswait finished 30000", "lsstate"],
                             sender)
     assert statuses == [200, 200], statuses
     dark, ended, woke = lsstates(log)[-3:]

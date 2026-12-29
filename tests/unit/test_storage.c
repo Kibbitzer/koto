@@ -182,12 +182,9 @@ static void test_storage_mount_time_limit(void) {
 	setenv("R1_MOUNT_LIMIT_MS", "200", 1);
 	char mp[600], err[128];
 	snprintf(mp, sizeof(mp), "%s/mnt/sd", fix);
-	struct timespec a, b;
-	clock_gettime(CLOCK_MONOTONIC, &a);
+	int64_t t0 = test_now_ms();
 	CHECK(!storage_mount(mp, err, sizeof(err)));
-	clock_gettime(CLOCK_MONOTONIC, &b);
-	double s = (double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) / 1e9;
-	CHECK(s < 1.0);
+	CHECK(test_now_ms() - t0 < 1000);
 	end();
 }
 

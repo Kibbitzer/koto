@@ -332,12 +332,6 @@ static void test_png_interlaced(void) {
 	check_against_stb(SPEC(601, 650, 16, 6, .interlace = true), 1, NULL);
 }
 
-static int64_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* sp's picture as a PNG, malloc'd. */
 static uint8_t *make_png(const spec_t *sp, size_t *len) {
 	uint8_t *raw = picture(sp);
@@ -361,9 +355,9 @@ static void test_png_3000_bounded(void) {
 		size_t len = 0;
 		uint8_t *png = encode(sp[i], raw, 1 << 16, &len);
 		int side = 0;
-		int64_t t0 = now_ms();
+		int64_t t0 = test_now_ms();
 		CHECK(png && decode_mem(png, len, &rgb[i], &side) == THUMB_PNG_OK && side == 400);
-		ms[i] = now_ms() - t0;
+		ms[i] = test_now_ms() - t0;
 		peak[i] = thumb_png_peak();
 		free(png);
 	}
@@ -457,9 +451,9 @@ static void test_png_limits(void) {
 	if (ihdr) {
 		be32(ihdr + 8, 8000), be32(ihdr + 12, 8000);
 		fix_crc(ihdr);
-		int64_t t0 = now_ms();
+		int64_t t0 = test_now_ms();
 		CHECK(decode_mem(png, len, &rgb, &side) == THUMB_PNG_CANNOT_DECODE);
-		CHECK(now_ms() - t0 < 1000 && thumb_png_peak() < (256 << 10));
+		CHECK(test_now_ms() - t0 < 1000 && thumb_png_peak() < (256 << 10));
 		/* 8000 x 8000 at 16 bits RGBA: 512 MB of rows, over THUMB_PNG_MAX_RAW */
 		ihdr[8 + 8] = 16, ihdr[8 + 9] = 6;
 		fix_crc(ihdr);
@@ -498,10 +492,10 @@ static void test_png_limits(void) {
 #undef BIT
 			chunk(&b, "IDAT", z, zn);
 			chunk(&b, "IEND", NULL, 0);
-			int64_t t0 = now_ms();
+			int64_t t0 = test_now_ms();
 			CHECK(decode_mem(b.p, b.n, &rgb, &side) == THUMB_PNG_OK && side == 1);
 			CHECK(rgb && rgb[0] == 0x30 && rgb[1] == 0x60 && rgb[2] == 0xc0);
-			CHECK(now_ms() - t0 < 1000 && thumb_png_peak() < (256 << 10));
+			CHECK(test_now_ms() - t0 < 1000 && thumb_png_peak() < (256 << 10));
 			free(rgb);
 		}
 		free(z);

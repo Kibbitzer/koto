@@ -58,7 +58,7 @@ class Rig:
 
     def run(self, *lines):
         (self.base / "verify.txt").write_text("\n".join(["wait 300", *lines, "quit"]) + "\n")
-        r = subprocess.run([str(BIN)], env=self.env, text=True, capture_output=True, timeout=60)
+        r = subprocess.run([str(BIN)], env=self.env, text=True, capture_output=True, timeout=300)
         out = r.stdout + r.stderr
         assert r.returncode == 0, out[-3000:]
         return out

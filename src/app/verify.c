@@ -10,7 +10,8 @@
  *   finger x y | finger up     a finger that stays down at x y (the lines after it run while it is down; another
  *                              `finger x y` moves it there) until `finger up`; a tap, drag or hold meanwhile is its own
  *   wait ms                    the script's and SDL's 5 ms timers sleep meanwhile, so
- *                              the loop is as idle as the app lets it be
+ *                              the loop is as idle as the app lets it be. It lasts longer by what koto's other threads
+ *                              and its helpers spent waiting for a core (below); not the library scan
  *   await playing <0|1> ms     wait until the mini player's state is that, for at most ms;
  *                              "await: timed out" if it never was
  *   await scanned ms           wait until no library scan runs, as the library and the UI both tell it (ui_scanning),
@@ -38,6 +39,7 @@
  *   back                       nav_back
  *   movefile <from> <to>       the file_move action, on paths under the root with no spaces: "movefile: <0|1>"
  *   stall ms                   "stall: <ms>", then the UI thread sleeps that long, as a slow query would have it
+ *   tick                       "tick: <ms>", the app's time (below), to tell how long things took
  *   depth                      "depth: <n>", the history's depth (nav_depth, Home included)
  *   reveal <text>              the first label of that text (the rest of the line) on the open sheet (when it has
  *                              one), else Now Playing while it is open, else the page on top, scrolled with no
@@ -46,6 +48,7 @@
  *                              or "reveal: none". The same script lands on the same place in every run, whatever the
  *                              load (a drag's fling does not)
  *   tapon <text>               reveal, then a tap on the label's centre: "tapon: <x> <y>", or "tapon: none" (no tap)
+ *   tapwait <text>             tapon as soon as the label is there, for at most 30 s
  *   scanevent <started|progress <files>|covers <checked> <total> [made]|done [files]|failed>  that library event into the UI (ui_library_event), as a scan
  *                              would send it; the library itself is not touched (test-only: a scan held mid-way)
  *   rescan                     the rescan action (a library scan; a check retags the files first, then waitfile)
@@ -250,9 +253,16 @@
  *   boot-stock                 system_boot_stock, as Settings' Restart into stock player confirmed
  *   quit                       SIGTERM, so main shuts down as usual
  * Blank lines and lines from '#' are skipped. The scripted pointer replaces
- * the mouse: verify_install swaps the pointer's read callback. */
+ * the mouse: verify_install swaps the pointer's read callback.
+ *
+ * Time is the app's, not the wall's: on a loaded computer a thread that is ready to run waits for a core, and a script
+ * that went by the wall would tap, dump and quit before the app had its turn. LVGL's tick (every ms above, the
+ * animations, the long press) leaves out what the UI thread spent waiting so (lv_tick: app_tick), a wait is longer by
+ * what the one of the others that waited longest did, and a gesture goes by the pointer's reads: none is over before its press and its release have
+ * been read. A quiet computer has no such time, and nothing changes. */
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
 #include <time.h>
@@ -267,6 +277,7 @@
 #include "src/app/book.h"
 #include "src/app/bt.h"
 #include "src/app/btdac.h"
+#include "src/app/corewait.h"
 #include "src/app/player.h"
 #include "src/app/spotify.h"
 #include "src/app/duties.h"
@@ -307,9 +318,13 @@
 #define HOLD_MS 40
 #define SETTLE_MS 100 /* after a tap or drag, before the next line */
 #define STEP_MS 5
+#define DRAG_STEP_MS 40		/* the most a drag moves on between two reads: a late one is not a leap */
+#define UNREAD_MAX_MS 10000 /* a gesture whose reads never come (the pointer sleeps with the screen) is given up */
+#define WAIT_MORE_MAX_MS 10000 /* the most a wait is made longer */
+#define SCAN_THREAD "library" /* long work in the background that no plain wait is for (await scanned is) */
 
 typedef enum { ACT_NONE, ACT_TAP, ACT_TAPS, ACT_DRAG, ACT_HOLD, ACT_WAIT, ACT_AWAIT, ACT_LSWAIT, ACT_PODWAIT,
-	ACT_PODHAVE, ACT_LFWAIT, ACT_RADIOWAIT, ACT_FILEWAIT, ACT_UPDWAIT } act_t;
+	ACT_PODHAVE, ACT_LFWAIT, ACT_RADIOWAIT, ACT_FILEWAIT, ACT_UPDWAIT, ACT_TAPWAIT } act_t;
 
 static struct {
 	lv_display_t *disp;
@@ -318,6 +333,12 @@ static struct {
 	act_t act;
 	uint32_t t0, dur;
 	bool read; /* the pointer has been read since the action began */
+	bool released;		  /* and, a gesture's press over, read as released */
+	uint32_t released_at; /* then */
+	uint32_t el;		  /* the time into the gesture at the last read */
+	bool finger_read;	  /* `finger`'s last line has been read */
+	uint32_t more;		  /* what this wait has been made longer by */
+	lv_indev_t *pointer;
 	int x0, y0, x1, y1, ms;
 	lv_point_t last;
 	bool finger; /* `finger x y`: down at finger_at between the actions */
@@ -327,6 +348,39 @@ static struct {
 	bool page_slide_start; /* nav_page_slide as nav_init read it */
 	lv_timer_t *step_timer, *sdl_timer; /* left out of `timers` */
 } v;
+
+static uint32_t wall_ms(void) {
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint32_t)((uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u);
+}
+
+/* LVGL's tick: the wall's ms less those the UI thread waited for a core. Read again only when the wall has moved on,
+ * and never back. */
+static struct {
+	int fd;
+	uint32_t base, wall, tick;
+	uint64_t delay0;
+} at = {.fd = -1};
+
+static uint32_t app_tick(void) {
+	uint32_t w = wall_ms();
+	if (w == at.wall) return at.tick;
+	at.wall = w;
+	uint32_t t = w - at.base - (uint32_t)((corewait_fd(at.fd) - at.delay0) / 1000000u);
+	if ((int32_t)(t - at.tick) > 0) at.tick = t;
+	return at.tick;
+}
+
+static void app_tick_start(void) {
+	at.fd = open("/proc/thread-self/schedstat", O_RDONLY | O_CLOEXEC);
+	if (at.fd < 0) return;
+	at.tick = lv_tick_get(); /* goes on from SDL's */
+	at.delay0 = corewait_fd(at.fd);
+	at.wall = wall_ms();
+	at.base = at.wall - at.tick;
+	lv_tick_set_cb(app_tick);
+}
 
 static uint64_t mono_ms(void) {
 	struct timespec t;
@@ -756,32 +810,75 @@ static void udc_state(const char *words) {
 	send_uevent(args);
 }
 
-/* The scripted pointer, from the action under way and the time into it. */
+/* The scripted pointer, from the action under way and the time into it, which begins at its first read. */
 static void verify_read(lv_indev_t *indev, lv_indev_data_t *data) {
 	(void)indev;
-	if (v.act == ACT_DRAG && !v.read) v.t0 = lv_tick_get(); /* up to a read period late: from here */
-	v.read = true;
+	bool pressed = false, gesture = true;
+	if (!v.read) { /* up to a read period late: from here */
+		v.t0 = lv_tick_get();
+		v.el = 0;
+	}
 	uint32_t el = lv_tick_elaps(v.t0);
-	bool pressed = false;
 	if (v.act == ACT_TAP) {
 		pressed = el < TAP_MS;
 		v.last = (lv_point_t){v.x0, v.y0};
-	} else if (v.act == ACT_TAPS) { /* x1 taps, one every ms: pressed for the first half */
-		pressed = el / (uint32_t)v.ms < (uint32_t)v.x1 && el % (uint32_t)v.ms < (uint32_t)v.ms / 2;
+	} else if (v.act == ACT_TAPS) { /* x1 taps, one every ms: pressed for the first half; no half is left out */
+		uint32_t half = (uint32_t)v.ms / 2, next = (v.el / half + 1) * half;
+		if (el >= next + half) {
+			v.t0 += el - next;
+			el = next;
+		}
+		pressed = el / half < 2 * (uint32_t)v.x1 && el / half % 2 == 0;
 		v.last = (lv_point_t){v.x0, v.y0};
 	} else if (v.act == ACT_HOLD) {
 		pressed = el < (uint32_t)v.ms;
 		v.last = (lv_point_t){v.x0, v.y0};
 	} else if (v.act == ACT_DRAG) {
+		if (el > v.el + DRAG_STEP_MS) {
+			v.t0 += el - v.el - DRAG_STEP_MS;
+			el = v.el + DRAG_STEP_MS;
+		}
 		pressed = el < (uint32_t)v.ms + HOLD_MS;
 		int32_t f = el < (uint32_t)v.ms ? (int32_t)el : v.ms;
 		v.last = (lv_point_t){v.x0 + (v.x1 - v.x0) * f / v.ms, v.y0 + (v.y1 - v.y0) * f / v.ms};
-	} else if (v.finger) {
-		pressed = true;
-		v.last = v.finger_at;
+	} else {
+		gesture = false;
+		if (v.finger) {
+			pressed = true;
+			v.last = v.finger_at;
+		}
+	}
+	v.read = true;
+	v.el = el;
+	v.finger_read = true;
+	bool over = v.act != ACT_TAPS || el / ((uint32_t)v.ms / 2) >= 2 * (uint32_t)v.x1 - 1;
+	if (gesture && !pressed && over && !v.released) {
+		v.released = true;
+		v.released_at = lv_tick_get();
 	}
 	data->point = v.last;
 	data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+/* The pointer is still to be read: a gesture's press or release, or where `finger` put it. Never while it sleeps. */
+static bool unread(void) {
+	if (!v.pointer || lv_timer_get_paused(lv_indev_get_read_timer(v.pointer))) return false;
+	if (lv_tick_elaps(v.t0) >= v.dur + UNREAD_MAX_MS) return false;
+	if (v.act == ACT_TAP || v.act == ACT_TAPS || v.act == ACT_DRAG || v.act == ACT_HOLD)
+		return !v.released || lv_tick_elaps(v.released_at) < SETTLE_MS / 2;
+	return v.act == ACT_WAIT && !v.finger_read;
+}
+
+/* The wait's time is up: longer by what koto's other threads and its helpers have waited for a core since it began?
+ * Not between the parts of a hold or a double press, which the script itself times. */
+static bool wait_more(void) {
+	const char *next = v.next < v.n ? v.lines[v.next] : "";
+	if (strncmp(next, "key ", 4) == 0 || strncmp(next, "finger ", 7) == 0) return false;
+	uint32_t ms = (uint32_t)(corewait_since(getpid(), SCAN_THREAD) / 1000000u);
+	if (ms > WAIT_MORE_MAX_MS - v.more) ms = WAIT_MORE_MAX_MS - v.more;
+	v.more += ms;
+	v.dur += ms;
+	return ms > 0;
 }
 
 static void put_be32(FILE *f, uint32_t x) {
@@ -1276,6 +1373,23 @@ static bool radio_line(const char *l) {
 	return true;
 }
 
+/* A tap on the label from here, or "tapon: none". */
+static void tapon(const char *text) {
+	lv_area_t a;
+	if (!reveal(text, &a)) {
+		printf("tapon: none\n");
+		return;
+	}
+	v.t0 = lv_tick_get();
+	v.read = v.released = false;
+	v.el = 0;
+	v.x0 = (a.x1 + a.x2) / 2;
+	v.y0 = (a.y1 + a.y2) / 2;
+	v.act = ACT_TAP;
+	v.dur = TAP_MS + SETTLE_MS;
+	printf("tapon: %d %d\n", v.x0, v.y0);
+}
+
 /* Runs lines until one takes time. */
 static void step(lv_timer_t *t) {
 	if ((v.act == ACT_HOLD || v.act == ACT_DRAG) && v.mid_shot[0] && lv_tick_elaps(v.t0) >= (uint32_t)v.ms / 2) {
@@ -1290,6 +1404,14 @@ static void step(lv_timer_t *t) {
 		if (!met && lv_tick_elaps(v.t0) < v.dur) return;
 		if (!met) printf("await: timed out\n");
 		v.dur = 0; /* done: on to the next line */
+	}
+	if (v.act == ACT_TAPWAIT) {
+		const char *text = v.lines[v.next - 1] + 8;
+		lv_area_t a;
+		if (!reveal(text, &a) && lv_tick_elaps(v.t0) < v.dur) return;
+		v.act = ACT_NONE;
+		tapon(text);
+		if (v.act == ACT_TAP) return;
 	}
 	if (v.act == ACT_PODWAIT) {
 		bool met = pod_busy(NULL, NULL) == (pod_busy_t)v.x0;
@@ -1342,10 +1464,15 @@ static void step(lv_timer_t *t) {
 		fflush(stdout);
 		v.dur = 0;
 	}
+	if (v.act == ACT_WAIT && v.dur > 0 && lv_tick_elaps(v.t0) >= v.dur && !wait_more() && unread()) {
+		lv_timer_set_period(t, STEP_MS);
+		return;
+	}
 	if (v.act != ACT_NONE && lv_tick_elaps(v.t0) < v.dur) {
 		if (v.act == ACT_WAIT) lv_timer_set_period(t, v.dur - lv_tick_elaps(v.t0)); /* the rest of it */
 		return;
 	}
+	if (v.act != ACT_NONE && v.act != ACT_WAIT && unread()) return;
 	if (v.act == ACT_WAIT) {
 		lv_timer_set_period(t, STEP_MS);
 		if (v.sdl_timer) lv_timer_resume(v.sdl_timer);
@@ -1359,7 +1486,8 @@ static void step(lv_timer_t *t) {
 		const char *l = v.lines[v.next++];
 		char arg[512];
 		v.t0 = lv_tick_get();
-		v.read = false;
+		v.read = v.released = false;
+		v.el = 0;
 		v.mid_shot[0] = '\0';
 		if (sscanf(l, "tap %d %d", &v.x0, &v.y0) == 2) {
 			v.act = ACT_TAP;
@@ -1386,9 +1514,10 @@ static void step(lv_timer_t *t) {
 			v.act = ACT_HOLD;
 			v.dur = (uint32_t)v.ms + SETTLE_MS;
 		} else if (strcmp(l, "finger up") == 0) {
-			v.finger = false;
+			v.finger = v.finger_read = false;
 		} else if (sscanf(l, "finger %d %d", &v.x0, &v.y0) == 2) {
 			v.finger = true;
+			v.finger_read = false;
 			v.finger_at = (lv_point_t){v.x0, v.y0};
 		} else if (strcmp(l, "pageslide start") == 0) {
 			nav_set_page_slide(v.page_slide_start);
@@ -1399,6 +1528,8 @@ static void step(lv_timer_t *t) {
 			v.dur = (uint32_t)v.ms;
 			/* A wait is idle: the script's timer and SDL's (the dummy driver has
 			 * no events) sleep through it, so the loop blocks as on the device. */
+			v.more = 0;
+			corewait_since(getpid(), SCAN_THREAD); /* the UI thread's own is in the tick; from here */
 			if (v.dur > 0) {
 				lv_timer_set_period(t, v.dur);
 				if (v.sdl_timer) lv_timer_pause(v.sdl_timer);
@@ -1432,16 +1563,10 @@ static void step(lv_timer_t *t) {
 			else
 				printf("reveal: none\n");
 		} else if (strncmp(l, "tapon ", 6) == 0) {
-			lv_area_t a;
-			if (reveal(l + 6, &a)) {
-				v.x0 = (a.x1 + a.x2) / 2;
-				v.y0 = (a.y1 + a.y2) / 2;
-				v.act = ACT_TAP;
-				v.dur = TAP_MS + SETTLE_MS;
-				printf("tapon: %d %d\n", v.x0, v.y0);
-			} else {
-				printf("tapon: none\n");
-			}
+			tapon(l + 6);
+		} else if (strncmp(l, "tapwait ", 8) == 0) {
+			v.act = ACT_TAPWAIT;
+			v.dur = 30000;
 		} else if (strcmp(l, "rescan") == 0) {
 			if (ui_actions() && ui_actions()->rescan) ui_actions()->rescan();
 		} else if (strncmp(l, "scanevent ", 10) == 0) {
@@ -1465,6 +1590,8 @@ static void step(lv_timer_t *t) {
 		} else if (sscanf(l, "waitfile %511s %d", v.wait_path, &v.ms) == 2 && v.ms >= 0) {
 			v.act = ACT_FILEWAIT;
 			v.dur = (uint32_t)v.ms;
+		} else if (strcmp(l, "tick") == 0) {
+			printf("tick: %u\n", (unsigned)lv_tick_get());
 		} else if (strcmp(l, "depth") == 0) {
 			printf("depth: %zu\n", nav_depth());
 		} else if (sscanf(l, "battery %d %d", &v.x0, &v.y0) == 2) {
@@ -1760,6 +1887,7 @@ void verify_install(lv_display_t *disp) {
 		return;
 	}
 	v.disp = disp;
+	app_tick_start();
 	/* SDL's event timer: lv_sdl_window_create made it, the only 5 ms one so far. */
 	for (lv_timer_t *t = lv_timer_get_next(NULL); t; t = lv_timer_get_next(t))
 		if (t->period == 5) v.sdl_timer = t;
@@ -1769,6 +1897,7 @@ void verify_install(lv_display_t *disp) {
 			lv_indev_set_read_cb(i, verify_read);
 			lv_indev_set_mode(i, LV_INDEV_MODE_TIMER); /* the SDL mouse reads on its events only */
 			if (display_is_asleep()) lv_timer_pause(lv_indev_get_read_timer(i)); /* a dark start: asleep as display_sleep left it */
+			v.pointer = i;
 			pointer = true;
 		}
 	if (!pointer) fprintf(stderr, "verify: no pointer for the display: tap and drag do nothing\n");

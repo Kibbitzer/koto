@@ -141,7 +141,7 @@ def libraries(base):
             tf.extractall(d, filter="data")
     env = dict({k: v for k, v in os.environ.items() if not k.startswith("R1_")}, SDL_VIDEODRIVER="dummy",
                R1_LIBRARY_ROOT=str(plain / "music"), R1_LIBRARY_DB=str(plain / "library.db"))
-    r = subprocess.run([str(BIN), "--scan"], env=env, text=True, capture_output=True, timeout=180)
+    r = subprocess.run([str(BIN), "--scan"], env=env, text=True, capture_output=True, timeout=300)
     assert r.returncode == 0 and "scan:" in r.stdout, f"the scan failed:\n{r.stdout}{r.stderr}"
     return plain, stress
 

@@ -113,17 +113,6 @@ static void test_hidkeys_ep0_contents(void) {
 	rmdir(dir);
 }
 
-static long ms_since(const struct timespec *t0) {
-	struct timespec t;
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return (t.tv_sec - t0->tv_sec) * 1000 + (t.tv_nsec - t0->tv_nsec) / 1000000;
-}
-
-static void sleep_ms(long ms) {
-	struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
-	nanosleep(&ts, NULL);
-}
-
 static void send_event(int ep0, int type) {
 	struct usb_functionfs_event ev;
 	memset(&ev, 0, sizeof ev);
@@ -155,29 +144,28 @@ static void test_hidkeys_press_never_blocks(void) {
 	hidkeys_t *h = hidkeys_start(dir);
 	CHECK(h != NULL);
 	if (!h) return;
-	sleep_ms(50);
+	test_sleep_ms(50);
 	CHECK(!hidkeys_press(h, HIDKEY_VOL_UP)); /* not enabled yet */
 	send_event(ep0, FUNCTIONFS_ENABLE);
 	bool first = false;
-	for (int i = 0; i < 100 && !(first = hidkeys_press(h, HIDKEY_VOL_UP)); i++) sleep_ms(10);
+	for (int i = 0; i < 100 && !(first = hidkeys_press(h, HIDKEY_VOL_UP)); i++) test_sleep_ms(10);
 	CHECK(first); /* the press thread takes it and blocks on ep1 */
 	send_event(ep0, FUNCTIONFS_SUSPEND);
-	sleep_ms(50);
+	test_sleep_ms(50);
 	CHECK(!hidkeys_press(h, HIDKEY_VOL_DOWN));
 	send_event(ep0, FUNCTIONFS_RESUME);
-	sleep_ms(50);
-	struct timespec t0;
-	clock_gettime(CLOCK_MONOTONIC, &t0);
+	test_sleep_ms(50);
+	int64_t t0 = test_now_ms();
 	int taken = 0, dropped = 0;
 	for (int i = 0; i < 10; i++) {
 		if (hidkeys_press(h, HIDKEY_PLAYPAUSE)) taken++;
 		else dropped++;
 	}
-	CHECK(ms_since(&t0) < 100);
+	CHECK(test_now_ms() - t0 < 100);
 	CHECK(taken >= 1 && taken <= 4 && dropped >= 6);
-	clock_gettime(CLOCK_MONOTONIC, &t0);
+	t0 = test_now_ms();
 	hidkeys_stop(h);
-	CHECK(ms_since(&t0) < 1000);
+	CHECK(test_now_ms() - t0 < 1000);
 	close(ep0);
 	close(ep1);
 	unlink(p0);
@@ -200,7 +188,7 @@ static void test_hidkeys_report_bits(void) {
 	hidkeys_t *h = hidkeys_start(dir);
 	CHECK(h != NULL);
 	if (!h) return;
-	sleep_ms(50); /* the thread has read back the descriptors */
+	test_sleep_ms(50); /* the thread has read back the descriptors */
 	send_event(ep0, FUNCTIONFS_ENABLE);
 	static const hidkeys_key_t keys[] = {HIDKEY_VOL_UP, HIDKEY_VOL_DOWN, HIDKEY_PLAYPAUSE, HIDKEY_NEXT, HIDKEY_PREV};
 	static const uint8_t bits[] = {0x01, 0x02, 0x04, 0x08, 0x10};
@@ -208,13 +196,13 @@ static void test_hidkeys_report_bits(void) {
 	size_t n = 0;
 	for (size_t k = 0; k < sizeof keys / sizeof keys[0]; k++) {
 		bool taken = false;
-		for (int i = 0; i < 100 && !(taken = hidkeys_press(h, keys[k])); i++) sleep_ms(10); /* until enabled */
+		for (int i = 0; i < 100 && !(taken = hidkeys_press(h, keys[k])); i++) test_sleep_ms(10); /* until enabled */
 		CHECK(taken);
 		/* The press and its release, 30 ms apart. */
 		for (int i = 0; i < 100 && n < 2 * (k + 1); i++) {
 			ssize_t r = read(ep1, got + n, 2 * (k + 1) - n);
 			if (r > 0) n += (size_t)r;
-			else sleep_ms(10);
+			else test_sleep_ms(10);
 		}
 	}
 	CHECK(n == 10);

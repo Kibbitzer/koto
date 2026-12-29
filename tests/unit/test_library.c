@@ -4402,12 +4402,11 @@ static void test_library_forget_prefix(void) {
 	size_t n_gone = 9;
 	bool busy = false;
 	CHECK(library_writer_begin(w));
-	struct timespec t0, t1;
-	clock_gettime(CLOCK_MONOTONIC, &t0);
+	int64_t t0 = test_now_ms();
 	CHECK(!library_forget_prefix(l, "A/", &gone, &n_gone, &busy));
-	clock_gettime(CLOCK_MONOTONIC, &t1);
+	int64_t t1 = test_now_ms();
 	CHECK(busy && !gone && n_gone == 0);
-	CHECK((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 < 1000);
+	CHECK(t1 - t0 < 1000);
 	CHECK(library_writer_commit(w));
 	library_counts(l, &c);
 	CHECK(c.tracks == 5);
@@ -4961,12 +4960,11 @@ static void test_playlist_pending_while_scan_writes(void) {
 	}
 	uint32_t scan = library_writer_new_scan_id(w);
 	CHECK(library_writer_begin(w));
-	struct timespec t0, t1;
-	clock_gettime(CLOCK_MONOTONIC, &t0);
+	int64_t t0 = test_now_ms();
 	CHECK(library_playlist_saved(l, a) == -1);
 	CHECK(library_playlist_saved(l, a) == -1); /* once in the queue */
-	clock_gettime(CLOCK_MONOTONIC, &t1);
-	CHECK((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 < 1000);
+	int64_t t1 = test_now_ms();
+	CHECK(t1 - t0 < 1000);
 	CHECK(library_playlist_count(l) == 0);
 	CHECK(!library_playlist_retry_pending(l)); /* still busy: kept */
 	CHECK(library_writer_commit(w));

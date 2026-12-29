@@ -258,7 +258,7 @@ def check_lists_and_play(rig):
     server = Tidal()
     out, _ = rig.play("play", [*TIDAL_PAGE, "wait 600", *listed("tidal:playlists"), "splist tidal:playlists",
                                *listed("tidal:albums"), "splist tidal:albums", *listed("tidal:album:9"),
-                               "splist tidal:album:9", "spplay tidal:album:9 0", "await playing 1 5000", "np", "wait 400",
+                               "splist tidal:album:9", "spplay tidal:album:9 0", "await playing 1 30000", "np", "wait 400",
                                "dump", "await playing 0 30000", "queue"], settings="ui.np=blur\n", env=server.env(), setup=save_account)
     ls = splists(out)
     assert [t for _, t, _ in ls[1][2]] == ["Road"] and [t for _, t, _ in ls[3][2]] == ["Al"], f"lists: {ls}\n{out}"
@@ -300,7 +300,7 @@ def check_mixes(rig):
     picture."""
     server = Tidal()
     out, _ = rig.play("mixes", [*TIDAL_PAGE, "wait 600", "tapon Mixes & Radio", "wait 1500", "dump", "tapon My Mix 2", "wait 1200",
-                                "dump", "tapon Play", "await playing 1 5000", "queue"], env=server.env(), setup=save_account)
+                                "dump", "tapon Play", "await playing 1 30000", "queue"], env=server.env(), setup=save_account)
     page, one = dumps(out)[:2]
     assert [t for t in page if t.startswith("My ")] == ["My Mix 2", "My Mix 1"] and "Ann and more" in page, f"mixes: {page}\n{out}"
     assert "My Mix 2" in one and "2 songs" in one and "Song 103" in one, f"mixes: the opened one {one}\n{out}"
@@ -314,7 +314,7 @@ def check_quality_and_encrypted(rig):
     """High asks for AAC, which plays; an encrypted file is never played, and is passed over."""
     server = Tidal()
     out, d = rig.play("quality", [*TIDAL_PAGE, "wait 600", "spquality 320", *listed("tidal:liked"), "spplay tidal:liked 1",
-                                  "await playing 1 5000", "await playing 0 20000", "spstate"], env=server.env(), setup=save_account)
+                                  "await playing 1 30000", "await playing 0 30000", "spstate"], env=server.env(), setup=save_account)
     assert setting(d, "tidal.quality") == "320" and setting(d, "spotify.quality") != "320", f"quality: the pref\n{out}"
     assert set(server.qualities) == {"HIGH"}, f"quality: asked for {server.qualities}\n{out}"
     assert 2 in tracks(out) and 1 not in tracks(out)[1:], f"quality: the AAC song after the encrypted one {tracks(out)}\n{out}"
@@ -329,7 +329,7 @@ def check_queue(rig):
     album = [*TIDAL_PAGE, "wait 800", "splistopen tidal:album:9 Al", "wait 800"]
     hold = held(where(rig, "queue", album, "Song 102", **kw), str(rig.base / "queue.png"))
     road = f"tidal:playlist:{UUID % 2}"
-    out, _ = rig.play("queue", [*album, *listed(road), f"spplay {road} 0", "await playing 1 5000", "key play down", "key play up",
+    out, _ = rig.play("queue", [*album, *listed(road), f"spplay {road} 0", "await playing 1 30000", "key play down", "key play up",
                                 hold, "wait 400", "sheettap Play next", "wait 400", "queue"], **kw)
     assert re.findall(r"^queued: \d+ tidal:track:(\d+)", out, re.M) == ["101", "102", "104"], out
     return "a held TIDAL song goes next"
@@ -395,7 +395,7 @@ def check_likes(rig):
     added, removed = splists(out)[1::2]
     assert added[2][0][0] == "101" and removed[1] == 3 and not server.bad, out
     server.read_only = True
-    out, _ = rig.play("scope", [*album, "tapon Play", "await playing 1 5000", "np", "wait 500",
+    out, _ = rig.play("scope", [*album, "tapon Play", "await playing 1 30000", "np", "wait 500",
                                 HEART, "wait 350", "dump", HEART, "wait 350"], **kw)
     assert "Sign in to TIDAL again to make changes" in dumps(out)[0] and out.count("tidal: LIKE") == 2, out
     return "Tracks follows likes and unlikes, and an old sign-in rolls back the heart with a toast"

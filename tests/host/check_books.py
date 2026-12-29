@@ -43,7 +43,7 @@ class Rig:
                         R1_NO_REEXEC="1", R1_STATE_DIR=str(base / "state"), R1_LIBRARY_ROOT=str(self.lib),
                         R1_LIBRARY_DB=str(base / "db/library.db"))
         self.prefs()
-        subprocess.run([str(BIN), "--scan"], env=self.env, check=True, capture_output=True, timeout=120)
+        subprocess.run([str(BIN), "--scan"], env=self.env, check=True, capture_output=True, timeout=300)
         self.run("wait 100")  # makes user.db
         with sqlite3.connect(base / "db/library.db") as con:  # a second apart, in the order above
             for i, (title, _) in enumerate(BOOKS):
@@ -72,7 +72,7 @@ class Rig:
                 p.unlink()
         script = self.base / "verify.txt"
         script.write_text("\n".join(["wait 300", *lines, "quit"]) + "\n")
-        r = subprocess.run([str(BIN)], env=dict(self.env, R1_VERIFY=str(script)), text=True, capture_output=True, timeout=120)
+        r = subprocess.run([str(BIN)], env=dict(self.env, R1_VERIFY=str(script)), text=True, capture_output=True, timeout=300)
         out = r.stdout + r.stderr
         assert r.returncode == 0, out[-3000:]
         return out

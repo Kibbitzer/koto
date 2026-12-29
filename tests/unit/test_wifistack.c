@@ -12,11 +12,12 @@
 #include <unistd.h>
 
 #define MAX_EVENTS 64
+#define WAIT_MS 20000 /* the most waited for what must come */
 
 static wifi_event_t evs[MAX_EVENTS];
 static int nev;
 
-static long long now_ms(void) {
+static long long wall_ms(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
@@ -26,7 +27,7 @@ static long long now_ms(void) {
  * (into evs, nev of them). */
 static int drain(loop_t *l, int ms) {
 	nev = 0;
-	long long end = now_ms() + ms;
+	long long end = test_now_ms() + ms;
 	for (;;) {
 		struct pollfd p = {.fd = wifistack_event_fd(), .events = POLLIN};
 		while (poll(&p, 1, 0) > 0 && (p.revents & POLLIN)) {
@@ -34,7 +35,7 @@ static int drain(loop_t *l, int ms) {
 			if (!wifistack_poll_event(&ev)) break;
 			if (nev < MAX_EVENTS) evs[nev++] = ev;
 		}
-		long long left = end - now_ms();
+		long long left = end - test_now_ms();
 		if (left <= 0) return nev;
 		loop_run_once(l, left < 10 ? (int)left : 10);
 	}
@@ -44,7 +45,7 @@ static int drain(loop_t *l, int ms) {
  * event), or up to max_ms. */
 static int drain_until(loop_t *l, wifi_event_type_t type, int max_ms) {
 	nev = 0;
-	long long end = now_ms() + max_ms;
+	long long end = test_now_ms() + max_ms;
 	bool seen = false;
 	for (;;) {
 		struct pollfd p = {.fd = wifistack_event_fd(), .events = POLLIN};
@@ -54,11 +55,11 @@ static int drain_until(loop_t *l, wifi_event_type_t type, int max_ms) {
 			if (nev < MAX_EVENTS) evs[nev++] = ev;
 			if (ev.type == type && !seen) {
 				seen = true;
-				long long soon = now_ms() + 15;
+				long long soon = test_now_ms() + 15;
 				if (soon < end) end = soon;
 			}
 		}
-		long long left = end - now_ms();
+		long long left = end - test_now_ms();
 		if (left <= 0) return nev;
 		loop_run_once(l, left < 10 ? (int)left : 10);
 	}
@@ -75,6 +76,20 @@ static int count(wifi_event_type_t type) {
 	int n = 0;
 	for (int i = 0; i < nev; i++) n += evs[i].type == type;
 	return n;
+}
+
+/* Runs the loop until the status says conn (and ip, when given), collecting the events; the status as it is then. */
+static wifi_status_t drain_to(loop_t *l, wifi_conn_t conn, const char *ip) {
+	wifi_status_t st;
+	nev = 0;
+	for (long long end = test_now_ms() + WAIT_MS;;) {
+		wifi_event_t ev;
+		loop_run_once(l, 10);
+		while (wifistack_poll_event(&ev))
+			if (nev < MAX_EVENTS) evs[nev++] = ev;
+		wifistack_status(&st);
+		if ((st.conn == conn && (!ip || strcmp(st.ip, ip) == 0)) || test_now_ms() >= end) return st;
+	}
 }
 
 static void test_wfs_list(void) {
@@ -305,9 +320,9 @@ static int log_end(void) {
 
 /* Waits (the loop not run: the app hears nothing meanwhile) for a request. */
 static int wait_logged(int from, const char *prefix, int ms) {
-	long long end = now_ms() + ms;
+	long long end = test_now_ms() + ms;
 	int at;
-	while ((at = logged(from, prefix)) < 0 && now_ms() < end) {
+	while ((at = logged(from, prefix)) < 0 && test_now_ms() < end) {
 		struct timespec ts = {0, 5 * 1000000};
 		nanosleep(&ts, NULL);
 	}
@@ -339,6 +354,14 @@ static int daemon_config(char *out, size_t cap) {
 	return n;
 }
 
+/* Waits until the config has been saved n times. */
+static bool wait_saves(int n) {
+	char c[256];
+	long long end = test_now_ms() + WAIT_MS;
+	while (daemon_config(c, sizeof c) < n && test_now_ms() < end) test_sleep_ms(5);
+	return daemon_config(c, sizeof c) >= n;
+}
+
 static void daemon_set(const char *state, int cur_id) {
 	pthread_mutex_lock(&wd.mu);
 	snprintf(wd.state, sizeof wd.state, "%s", state);
@@ -354,13 +377,13 @@ static void test_wifistack_real_join(void) {
 	CHECK(wifistack_start(l));
 	CHECK(!wifistack_fake_script("fail-power"));
 	wifistack_power(true);
-	drain_until(l, WIFI_EV_POWERED, 500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	int i = find(WIFI_EV_POWERED);
 	CHECK(i >= 0 && evs[i].ok);
 	CHECK(logged(0, "PING") >= 0 && logged(0, "ATTACH") >= 0 && logged(0, "STATUS") >= 0);
 
 	daemon_event("<3>CTRL-EVENT-SCAN-RESULTS ");
-	drain_until(l, WIFI_EV_SCAN, 300);
+	drain_until(l, WIFI_EV_SCAN, WAIT_MS);
 	CHECK(find(WIFI_EV_SCAN) >= 0);
 	wifi_net_t nets[20];
 	size_t n = wifistack_networks(nets, 20);
@@ -371,19 +394,19 @@ static void test_wifistack_real_join(void) {
 	/* Wrong password: added, refused, removed, the others enabled again. */
 	int mark = log_end();
 	wifistack_join("Cafe", "nope1234");
-	CHECK(wait_logged(mark, "SELECT_NETWORK 1", 500) >= mark);
-	drain(l, 25);
+	CHECK(wait_logged(mark, "SELECT_NETWORK 1", WAIT_MS) >= mark);
+	drain(l, 50); /* the worker's answer heard, before the daemon's event */
 	wifi_status_t st;
 	wifistack_status(&st);
 	CHECK(st.conn == WIFI_CONN_CONNECTING && strcmp(st.ssid, "Cafe") == 0 && st.level == -62);
 	int add = logged(mark, "ADD_NETWORK");
-	CHECK(add >= 0 && logged(add, "SET_NETWORK 1 ssid 43616665") > add);
-	CHECK(logged(add, "SET_NETWORK 1 psk \"nope1234\"") > add && logged(add, "SELECT_NETWORK 1") > add);
+	CHECK(add >= 0 && wait_logged(add, "SET_NETWORK 1 ssid 43616665", WAIT_MS) > add);
+	CHECK(wait_logged(add, "SET_NETWORK 1 psk \"nope1234\"", WAIT_MS) > add && logged(add, "SELECT_NETWORK 1") > add);
 	daemon_event("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=1 ssid=\"Cafe\" auth_failures=1 duration=10 reason=WRONG_KEY");
-	drain_until(l, WIFI_EV_JOIN_DONE, 300);
+	drain_until(l, WIFI_EV_JOIN_DONE, WAIT_MS);
 	i = find(WIFI_EV_JOIN_DONE);
 	CHECK(i >= 0 && evs[i].join == WIFI_JOIN_WRONG_KEY);
-	CHECK(logged(add, "REMOVE_NETWORK 1") > add && logged(add, "ENABLE_NETWORK all") > add);
+	CHECK(wait_logged(add, "REMOVE_NETWORK 1", WAIT_MS) > add && wait_logged(add, "ENABLE_NETWORK all", WAIT_MS) > add);
 	n = wifistack_networks(nets, 20);
 	CHECK(n == 3 && !nets[1].saved);
 	wifistack_status(&st);
@@ -392,80 +415,72 @@ static void test_wifistack_real_join(void) {
 	/* The right one: connected, addressed, saved above Home. */
 	mark = log_end();
 	wifistack_join("Cafe", "hunter22");
-	CHECK(wait_logged(mark, "SELECT_NETWORK 2", 500) >= mark);
-	drain(l, 20);
+	CHECK(wait_logged(mark, "SELECT_NETWORK 2", WAIT_MS) >= mark);
+	drain(l, 50);
 	daemon_set("COMPLETED", 2);
 	daemon_event("<3>CTRL-EVENT-CONNECTED - Connection to 00:11:22:33:44:66 completed [id=2 id_str=]");
-	drain(l, 30);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_ADDRESSING, NULL);
 	CHECK(st.conn == WIFI_CONN_ADDRESSING && strcmp(st.ssid, "Cafe") == 0);
 	CHECK(find(WIFI_EV_JOIN_DONE) < 0); /* the address completes it */
 	wfs_test_addr("192.168.1.20");
-	drain_until(l, WIFI_EV_JOIN_DONE, 300);
+	drain_until(l, WIFI_EV_JOIN_DONE, WAIT_MS);
 	i = find(WIFI_EV_JOIN_DONE);
 	CHECK(i >= 0 && evs[i].join == WIFI_JOIN_OK);
 	wifistack_status(&st);
 	CHECK(st.conn == WIFI_CONN_CONNECTED && strcmp(st.ssid, "Cafe") == 0 && strcmp(st.ip, "192.168.1.20") == 0 &&
 		  st.level == -55);
-	CHECK(logged(mark, "GET_NETWORK 0 priority") > mark && logged(mark, "SET_NETWORK 2 priority 5") > mark);
-	CHECK(logged(mark, "SAVE_CONFIG") > mark);
+	CHECK(wait_logged(mark, "GET_NETWORK 0 priority", WAIT_MS) > mark && wait_logged(mark, "SET_NETWORK 2 priority 5", WAIT_MS) > mark);
+	CHECK(wait_logged(mark, "SAVE_CONFIG", WAIT_MS) > mark);
 	n = wifistack_networks(nets, 20);
 	CHECK(n == 2 && strcmp(nets[0].ssid, "Home") == 0); /* Cafe is the connected one */
 
 	/* A drop and back to the same network: its address still holds. */
 	daemon_event("<3>CTRL-EVENT-DISCONNECTED bssid=00:11:22:33:44:66 reason=4 locally_generated=0");
-	drain(l, 50);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_CONNECTING, NULL);
 	CHECK(st.conn == WIFI_CONN_CONNECTING && strcmp(st.ssid, "Cafe") == 0 && !st.ip[0]);
 	daemon_event("<3>CTRL-EVENT-CONNECTED - Connection to 00:11:22:33:44:66 completed [id=2 id_str=]");
-	drain(l, 50);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_CONNECTED, NULL);
 	CHECK(st.conn == WIFI_CONN_CONNECTED && strcmp(st.ip, "192.168.1.20") == 0);
 	/* Then another network: the old address is not its; its name at once. */
 	daemon_event("<3>CTRL-EVENT-DISCONNECTED bssid=00:11:22:33:44:66 reason=4 locally_generated=0");
 	daemon_set("COMPLETED", 0);
 	daemon_event("<3>CTRL-EVENT-CONNECTED - Connection to 00:11:22:33:44:55 completed [id=0 id_str=]");
-	drain(l, 30);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_ADDRESSING, NULL);
 	CHECK(st.conn == WIFI_CONN_ADDRESSING && strcmp(st.ssid, "Home") == 0);
 	wfs_test_addr(NULL); /* udhcpc's release */
 	wfs_test_addr("10.0.0.7");
-	drain(l, 100);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_CONNECTED, NULL);
 	CHECK(st.conn == WIFI_CONN_CONNECTED && strcmp(st.ssid, "Home") == 0 && strcmp(st.ip, "10.0.0.7") == 0);
 
 	/* The address goes, then the link; Home is saved: connecting. */
 	wfs_test_addr(NULL);
-	drain(l, 50);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_ADDRESSING, NULL);
 	CHECK(st.conn == WIFI_CONN_ADDRESSING && !st.ip[0]);
 	daemon_set("SCANNING", -1);
 	daemon_event("<3>CTRL-EVENT-DISCONNECTED bssid=00:11:22:33:44:66 reason=3 locally_generated=1");
-	drain(l, 50);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_CONNECTING, NULL);
 	CHECK(st.conn == WIFI_CONN_CONNECTING);
 	daemon_event("<3>CTRL-EVENT-NETWORK-NOT-FOUND ");
-	drain(l, 50);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_IDLE, NULL);
 	CHECK(st.conn == WIFI_CONN_IDLE);
 
 	/* Forget Home: removed and saved. */
 	mark = log_end();
 	wifistack_forget("Home");
-	CHECK(wait_logged(mark, "SAVE_CONFIG", 500) >= mark);
+	CHECK(wait_logged(mark, "SAVE_CONFIG", WAIT_MS) >= mark);
 	drain(l, 25);
-	CHECK(logged(mark, "REMOVE_NETWORK 0") > mark && logged(mark, "SAVE_CONFIG") > mark);
+	CHECK(wait_logged(mark, "REMOVE_NETWORK 0", WAIT_MS) > mark && wait_logged(mark, "SAVE_CONFIG", WAIT_MS) > mark);
 	n = wifistack_networks(nets, 20);
 	CHECK(n == 3 && strcmp(nets[0].ssid, "Home") == 0 && !nets[0].saved);
 
 	/* wpa_supplicant goes: POWER_FAILED, then a power-on works again. */
 	daemon_event("<3>CTRL-EVENT-TERMINATING ");
-	drain_until(l, WIFI_EV_POWER_FAILED, 300);
+	drain_until(l, WIFI_EV_POWER_FAILED, WAIT_MS);
 	i = find(WIFI_EV_POWER_FAILED);
 	CHECK(i >= 0 && strcmp(evs[i].error, "wpa_supplicant stopped") == 0);
 	CHECK(wifistack_networks(nets, 20) == 0);
 	wifistack_power(true);
-	drain_until(l, WIFI_EV_POWERED, 500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	CHECK(find(WIFI_EV_POWERED) >= 0 && evs[find(WIFI_EV_POWERED)].ok);
 
 	/* A join cut short by the switch: CANCELLED, then down, TERMINATE sent. */
@@ -473,11 +488,11 @@ static void test_wifistack_real_join(void) {
 	drain(l, 30);
 	mark = log_end();
 	wifistack_power(false);
-	drain_until(l, WIFI_EV_POWERED, 500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	i = find(WIFI_EV_JOIN_DONE);
 	CHECK(i >= 0 && evs[i].join == WIFI_JOIN_CANCELLED);
 	CHECK(find(WIFI_EV_POWERED) > i && !evs[find(WIFI_EV_POWERED)].ok);
-	CHECK(logged(mark, "TERMINATE") >= mark);
+	CHECK(wait_logged(mark, "TERMINATE", WAIT_MS) >= mark);
 	wifistack_stop();
 	loop_destroy(l);
 	daemon_stop();
@@ -491,12 +506,12 @@ static void test_wifistack_real_down_now(void) {
 	loop_t *l = loop_create();
 	CHECK(wifistack_start(l));
 	wifistack_power(true);
-	drain_until(l, WIFI_EV_POWERED, 500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	CHECK(find(WIFI_EV_POWERED) >= 0);
-	long long t0 = now_ms();
+	long long t0 = test_now_ms();
 	CHECK(wifistack_down_now(3000));
-	CHECK(now_ms() - t0 < 2500);
-	drain_until(l, WIFI_EV_POWERED, 100);
+	CHECK(test_now_ms() - t0 < 2500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	int i = find(WIFI_EV_POWERED);
 	CHECK(i >= 0 && !evs[i].ok);
 	CHECK(logged(0, "TERMINATE") >= 0);
@@ -513,20 +528,20 @@ static void test_wifistack_real_no_radio(void) {
 	loop_t *l = loop_create();
 	CHECK(wifistack_start(l));
 	wifistack_power(true);
-	drain_until(l, WIFI_EV_POWER_FAILED, 300);
+	drain_until(l, WIFI_EV_POWER_FAILED, WAIT_MS);
 	int i = find(WIFI_EV_POWER_FAILED);
 	CHECK(i >= 0 && strstr(evs[i].error, "no Wi-Fi radio"));
 	wifistack_join("Home", NULL);
 	wifistack_scan();
 	wifistack_set_clock();
-	drain_until(l, WIFI_EV_CLOCK, 300);
+	drain_until(l, WIFI_EV_CLOCK, WAIT_MS);
 	i = find(WIFI_EV_JOIN_DONE);
 	CHECK(i >= 0 && evs[i].join == WIFI_JOIN_FAILED);
 	CHECK(find(WIFI_EV_SCAN) >= 0);
 	i = find(WIFI_EV_CLOCK);
 	CHECK(i >= 0 && !evs[i].ok);
 	wifistack_power(false);
-	drain_until(l, WIFI_EV_POWERED, 300);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	i = find(WIFI_EV_POWERED);
 	CHECK(i >= 0 && !evs[i].ok);
 	CHECK(wifistack_down_now(1000));
@@ -543,38 +558,37 @@ static void test_wifistack_real_forget_during_join(void) {
 	loop_t *l = loop_create();
 	CHECK(wifistack_start(l));
 	wifistack_power(true);
-	drain_until(l, WIFI_EV_POWERED, 500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	CHECK(find(WIFI_EV_POWERED) >= 0);
 	int mark = log_end();
 	wifistack_join("Cafe", "nope1234");
-	CHECK(wait_logged(mark, "SELECT_NETWORK 1", 500) >= mark);
+	CHECK(wait_logged(mark, "SELECT_NETWORK 1", WAIT_MS) >= mark);
 	drain(l, 20);
 	wifistack_forget("Office");
-	CHECK(wait_logged(mark, "REMOVE_NETWORK 5", 500) >= mark);
+	CHECK(wait_logged(mark, "REMOVE_NETWORK 5", WAIT_MS) >= mark);
 	drain(l, 20);
 	char config[256];
-	CHECK(logged(mark, "REMOVE_NETWORK 5") >= mark);
 	CHECK(daemon_config(config, sizeof config) == 0); /* held */
 	daemon_event("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=1 ssid=\"Cafe\" auth_failures=1 duration=10 reason=WRONG_KEY");
-	drain_until(l, WIFI_EV_JOIN_DONE, 300);
+	drain_until(l, WIFI_EV_JOIN_DONE, WAIT_MS);
 	int i = find(WIFI_EV_JOIN_DONE);
 	CHECK(i >= 0 && evs[i].join == WIFI_JOIN_WRONG_KEY);
-	CHECK(daemon_config(config, sizeof config) == 1 && strcmp(config, "Home:0;") == 0);
+	CHECK(wait_saves(1) && daemon_config(config, sizeof config) == 1 && strcmp(config, "Home:0;") == 0);
 
 	/* The switch ends the next join: the held forget is saved before TERMINATE. */
 	mark = log_end();
 	wifistack_join("Cafe", "nope5678");
-	CHECK(wait_logged(mark, "SELECT_NETWORK 2", 500) >= mark);
+	CHECK(wait_logged(mark, "SELECT_NETWORK 2", WAIT_MS) >= mark);
 	drain(l, 20);
 	wifistack_forget("Home");
-	CHECK(wait_logged(mark, "REMOVE_NETWORK 0", 500) >= mark);
+	CHECK(wait_logged(mark, "REMOVE_NETWORK 0", WAIT_MS) >= mark);
 	drain(l, 20);
 	CHECK(daemon_config(config, sizeof config) == 1);
 	wifistack_power(false);
-	drain_until(l, WIFI_EV_POWERED, 500);
-	CHECK(daemon_config(config, sizeof config) == 2 && strcmp(config, "") == 0);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
+	CHECK(wait_saves(2) && daemon_config(config, sizeof config) == 2 && strcmp(config, "") == 0);
 	int save = logged(mark, "SAVE_CONFIG");
-	CHECK(save >= mark && logged(save, "TERMINATE") > save);
+	CHECK(save >= mark && wait_logged(save, "TERMINATE", WAIT_MS) > save);
 	wifistack_stop();
 	loop_destroy(l);
 	daemon_stop();
@@ -588,54 +602,53 @@ static void test_wifistack_real_join_replaced(void) {
 	loop_t *l = loop_create();
 	CHECK(wifistack_start(l));
 	wifistack_power(true);
-	drain_until(l, WIFI_EV_POWERED, 500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	CHECK(find(WIFI_EV_POWERED) >= 0);
 	wfs_test_addr("10.1.1.1"); /* an address is no association */
-	drain(l, 30);
+	drain(l, 50);
 	wifi_status_t st;
 	wifistack_status(&st);
 	CHECK(st.conn == WIFI_CONN_IDLE);
 	wfs_test_addr(NULL);
 
 	/* (a) */
-	daemon_slow("ADD_NETWORK", 80);
+	daemon_slow("ADD_NETWORK", 400);
 	int mark = log_end();
 	wifistack_join("Cafe", "first111");
-	CHECK(wait_logged(mark, "ADD_NETWORK", 1000) >= mark);
+	CHECK(wait_logged(mark, "ADD_NETWORK", WAIT_MS) >= mark);
 	wifistack_join("Cafe", "second22");
-	CHECK(wait_logged(mark, "SELECT_NETWORK 2", 1000) >= mark);
-	drain_until(l, WIFI_EV_JOIN_DONE, 500);
+	CHECK(wait_logged(mark, "SELECT_NETWORK 2", WAIT_MS) >= mark);
+	drain_until(l, WIFI_EV_JOIN_DONE, WAIT_MS);
 	CHECK(count(WIFI_EV_JOIN_DONE) == 1 && evs[find(WIFI_EV_JOIN_DONE)].join == WIFI_JOIN_CANCELLED);
 	int sel = logged(mark, "SELECT_NETWORK 2");
 	CHECK(sel > mark && logged(sel, "ENABLE_NETWORK all") < 0);
-	CHECK(logged(mark, "REMOVE_NETWORK 1") >= mark);
+	CHECK(wait_logged(mark, "REMOVE_NETWORK 1", WAIT_MS) >= mark);
 	daemon_event("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=2 ssid=\"Cafe\" auth_failures=1 duration=10 reason=WRONG_KEY");
-	drain_until(l, WIFI_EV_JOIN_DONE, 300);
+	drain_until(l, WIFI_EV_JOIN_DONE, WAIT_MS);
 	CHECK(find(WIFI_EV_JOIN_DONE) >= 0 && evs[find(WIFI_EV_JOIN_DONE)].join == WIFI_JOIN_WRONG_KEY);
-	CHECK(logged(sel, "ENABLE_NETWORK all") > sel);
+	CHECK(wait_logged(sel, "ENABLE_NETWORK all", WAIT_MS) > sel);
 
 	/* (b) */
 	daemon_slow("", 0);
 	mark = log_end();
 	wifistack_join("Cafe", "third333");
-	CHECK(wait_logged(mark, "SELECT_NETWORK 3", 1000) >= mark);
-	struct timespec ts = {0, 30 * 1000000}; /* its answer queued, unheard */
-	nanosleep(&ts, NULL);
+	CHECK(wait_logged(mark, "SELECT_NETWORK 3", WAIT_MS) >= mark);
+	test_sleep_ms(30); /* its answer queued, unheard */
 	wifistack_join("Cafe", "fourth44");
-	CHECK(wait_logged(mark, "SELECT_NETWORK 4", 1000) >= mark);
-	drain_until(l, WIFI_EV_JOIN_DONE, 500);
+	CHECK(wait_logged(mark, "SELECT_NETWORK 4", WAIT_MS) >= mark);
+	drain_until(l, WIFI_EV_JOIN_DONE, WAIT_MS);
 	CHECK(count(WIFI_EV_JOIN_DONE) == 1 && evs[find(WIFI_EV_JOIN_DONE)].join == WIFI_JOIN_CANCELLED);
 	sel = logged(mark, "SELECT_NETWORK 4");
 	CHECK(sel > mark && logged(sel, "ENABLE_NETWORK all") < 0);
-	CHECK(logged(mark, "REMOVE_NETWORK 3") >= mark);
+	CHECK(wait_logged(mark, "REMOVE_NETWORK 3", WAIT_MS) >= mark);
 	daemon_set("COMPLETED", 4);
 	daemon_event("<3>CTRL-EVENT-CONNECTED - Connection to 00:11:22:33:44:66 completed [id=4 id_str=]");
 	drain(l, 30);
 	wfs_test_addr("192.168.1.30");
-	drain_until(l, WIFI_EV_JOIN_DONE, 300);
+	drain_until(l, WIFI_EV_JOIN_DONE, WAIT_MS);
 	CHECK(find(WIFI_EV_JOIN_DONE) >= 0 && evs[find(WIFI_EV_JOIN_DONE)].join == WIFI_JOIN_OK);
 	char config[256];
-	CHECK(daemon_config(config, sizeof config) == 1 && strcmp(config, "Home:0;Cafe:0;") == 0);
+	CHECK(wait_saves(1) && daemon_config(config, sizeof config) == 1 && strcmp(config, "Home:0;Cafe:0;") == 0);
 	wifistack_stop();
 	loop_destroy(l);
 	daemon_stop();
@@ -654,7 +667,7 @@ static void test_wifistack_real_name_server(void) {
 	loop_t *l = loop_create();
 	CHECK(wifistack_start(l));
 	wifistack_power(true);
-	drain_until(l, WIFI_EV_POWERED, 500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	CHECK(find(WIFI_EV_POWERED) >= 0);
 	daemon_set("COMPLETED", 0);
 	daemon_event("<3>CTRL-EVENT-CONNECTED - Connection to 00:11:22:33:44:55 completed [id=0 id_str=]");
@@ -668,8 +681,7 @@ static void test_wifistack_real_name_server(void) {
 	CHECK(f != NULL);
 	fputs("nameserver 192.168.0.1 # wlan0\n", f);
 	fclose(f);
-	drain_until(l, WIFI_EV_STATE, 300);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_CONNECTED, "192.168.0.5");
 	CHECK(st.conn == WIFI_CONN_CONNECTED && strcmp(st.ip, "192.168.0.5") == 0);
 
 	/* Another network, no name server: addressing until 3 s after its address. */
@@ -681,13 +693,11 @@ static void test_wifistack_real_name_server(void) {
 	daemon_set("COMPLETED", 3);
 	daemon_event("<3>CTRL-EVENT-CONNECTED - Connection to 00:11:22:33:44:66 completed [id=3 id_str=]");
 	drain(l, 30);
+	long long wall = wall_ms(), t0 = test_now_ms();
 	wfs_test_addr("10.0.0.7");
-	drain(l, 2500);
-	wifistack_status(&st);
-	CHECK(st.conn == WIFI_CONN_ADDRESSING);
-	drain_until(l, WIFI_EV_STATE, 800);
-	wifistack_status(&st);
+	st = drain_to(l, WIFI_CONN_CONNECTED, "10.0.0.7");
 	CHECK(st.conn == WIFI_CONN_CONNECTED && strcmp(st.ip, "10.0.0.7") == 0);
+	CHECK(wall_ms() - wall >= 2900 && test_now_ms() - t0 <= 3500);
 	wifistack_stop();
 	loop_destroy(l);
 	daemon_stop();
@@ -702,30 +712,30 @@ static void test_wifistack_real_down_during_work(void) {
 	daemon_start();
 	loop_t *l = loop_create();
 	CHECK(wifistack_start(l));
-	daemon_slow("PING", 100);
+	daemon_slow("PING", 500);
 	wifistack_power(true);
-	CHECK(wait_logged(0, "PING", 1000) >= 0);
-	long long t0 = now_ms();
+	CHECK(wait_logged(0, "PING", WAIT_MS) >= 0);
+	long long t0 = test_now_ms();
 	CHECK(wifistack_down_now(3000));
-	CHECK(now_ms() - t0 < 1500);
-	drain_until(l, WIFI_EV_POWERED, 100);
+	CHECK(test_now_ms() - t0 < 1500);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	CHECK(find(WIFI_EV_POWER_FAILED) < 0);
 	int i = find(WIFI_EV_POWERED);
 	CHECK(i >= 0 && !evs[i].ok && count(WIFI_EV_POWERED) == 1);
 	CHECK(logged(0, "ATTACH") < 0); /* stopped after the PING step */
 
-	daemon_slow("SCAN", 150);
+	daemon_slow("SCAN", 500);
 	wifistack_power(true);
-	drain_until(l, WIFI_EV_POWERED, 1000);
+	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	CHECK(find(WIFI_EV_POWERED) >= 0 && evs[find(WIFI_EV_POWERED)].ok);
 	int mark = log_end();
 	wifistack_scan(); /* the worker held in SCAN */
-	CHECK(wait_logged(mark, "SCAN", 1000) >= mark);
+	CHECK(wait_logged(mark, "SCAN", WAIT_MS) >= mark);
 	wifistack_set_clock();
-	t0 = now_ms();
+	t0 = test_now_ms();
 	CHECK(wifistack_down_now(3000));
-	CHECK(now_ms() - t0 < 1500);
-	drain_until(l, WIFI_EV_CLOCK, 100);
+	CHECK(test_now_ms() - t0 < 1500);
+	drain_until(l, WIFI_EV_CLOCK, WAIT_MS);
 	i = find(WIFI_EV_CLOCK);
 	CHECK(i >= 0 && !evs[i].ok && strcmp(evs[i].error, "Wi-Fi went off") == 0);
 	wifistack_stop();

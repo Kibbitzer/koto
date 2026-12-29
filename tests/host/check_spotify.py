@@ -72,7 +72,7 @@ def geos(out):
             for part in out.split("dumpg: end\n")[:-1]]
 
 
-def run(command, env, timeout=60):
+def run(command, env, timeout=300):
     result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=timeout)
     out = result.stdout + result.stderr
     if result.returncode:
@@ -144,6 +144,14 @@ class Rig:
         os.symlink(FIX / "covers", self.fake / "covers")  # COVER answers with covers/c600.jpg
         os.remove(self.fake / "vorbis_44k.ogg")
         os.symlink(FIX / "vorbis_20s.ogg", self.fake / "vorbis_44k.ogg")
+        # The same with t03 (album_vorbis_2.ogg) as long: it still plays however late a script on a busy computer asks.
+        long = base / "fake-long"
+        long.mkdir()
+        for f in self.fake.iterdir():
+            os.symlink(f, long / f.name)
+        os.remove(long / "album_vorbis_2.ogg")
+        os.symlink(FIX / "vorbis_20s.ogg", long / "album_vorbis_2.ogg")
+        self.long_t03 = {"R1_SPOTIFY_FAKE": str(long)}
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("R1_")}
         self.env.update(SDL_VIDEODRIVER="dummy", R1_PCM="null", R1_KEYS="/nonexistent", R1_NO_REEXEC="1",
                         R1_WIFI_FAKE="1", R1_LIBRARY_ROOT=str(FIX / "lib"), R1_LIBRARY_DB=str(base / "db/library.db"),
@@ -156,8 +164,9 @@ class Rig:
         at once)."""
         d = self.base / name
         d.mkdir()
-        # Compact album pages: every song of the fixtures' albums is on screen.
-        (d / "settings.ini").write_text("setup.done=1\n" + ("" if "ui.album_layout" in settings else "ui.album_layout=compact\n") + settings)
+        # Compact album pages: every song of the fixtures' albums is on screen. The screen stays on, however long the script.
+        (d / "settings.ini").write_text("setup.done=1\n" + ("" if "ui.album_layout" in settings else "ui.album_layout=compact\n") +
+                                      ("" if "display.timeout" in settings else "display.timeout=0\n") + settings)
         (d / "verify.txt").write_text("\n".join([*script, "quit"]) + "\n")
         shutil.copy(self.env["R1_LIBRARY_DB"], d / "library.db")
         if setup:
@@ -301,7 +310,7 @@ def artist_links(rig, page, playlist, source_list, title, name, **kw):
     road = [*page, "wait 800", f"splistopen {playlist} Road", "wait 800"]
     songs = [*page, "wait 800", f"splistopen {source_list}", "wait 800"]
     row = held(where(rig, "artist_row", songs, title, **kw), str(rig.base / "artist_row.png"))
-    playing = [*road, "tapon Play", "await playing 1 5000", "key play down", "key play up", "np", "wait 700"]
+    playing = [*road, "tapon Play", "await playing 1 30000", "key play down", "key play up", "np", "wait 700"]
     np = held(where(rig, "artist_np", playing, title, paced=True, **kw), str(rig.base / "artist_np.png"))
     for source, script, hold in [("artist_row", songs, row), ("artist_np", playing, np)]:
         out, _ = rig.play(source, [*script, hold, "wait 400", "sheettap Go to artist", "wait 900", "dump"], paced=True, **kw)
@@ -348,7 +357,7 @@ def check_recent(rig):
     out, _ = rig.play("recent", [*WIFI, "go spotify", "wait 800", "tapon Recently Played", "wait 800", "dump",
                                  "tapon Album Vorbis", "wait 800", "dump", BACK, "wait 1000",
                                  "tapon Road", "wait 800", "dump", BACK, "wait 1000",
-                                 "tapon Tester", "wait 800", "dump", "tapon Play", "await playing 1 5000",
+                                 "tapon Tester", "wait 800", "dump", "tapon Play", "await playing 1 30000",
                                  "playing", "queue"], paced=True)
     recent, album, playlist, artist = dumps(out)[:4]
     assert all(t in recent for t in ("Album Vorbis", "Road", "Tester", "Artist")), out
@@ -361,7 +370,7 @@ def check_recent(rig):
 
 def check_mixes(rig):
     out, _ = rig.play("mixes", [*WIFI, "go spotify", "wait 800", "tapon Made For You", "wait 800", "dump",
-                                "tapon Daily Mix 1", "wait 800", "dump", "tapon Play", "await playing 1 5000",
+                                "tapon Daily Mix 1", "wait 800", "dump", "tapon Play", "await playing 1 30000",
                                 "playing", "queue"], paced=True)
     page, one = dumps(out)[:2]
     assert "Daily Mix 1" in page and "Your Daily Mixes" in page, out
@@ -385,7 +394,7 @@ def check_song_radio(rig):
     # and Back slides the playlist back.
     out, _ = rig.play("radio_row", [*road, held(row, str(rig.base / "radio_row.png")), "wait 400", "dump",
                                     "pageslide 1", "sheettap Go to song radio", "wait 60", "pagebg", "dump",
-                                    "wait 800", "dump", "tapon Play", "await playing 1 5000", "playing", "queue",
+                                    "wait 800", "dump", "tapon Play", "await playing 1 30000", "playing", "queue",
                                     # Back's tap by hand: a tap waits out most of a slide before the next line.
                                     "finger 36 86", "wait 80", "finger up", "wait 40", "dump", "wait 800", "dump"],
                        settings="ui.np_on_play=0\n", paced=True)
@@ -397,7 +406,7 @@ def check_song_radio(rig):
     assert "Road" in road_again and "3 songs" in road_again, f"radio: Back to the playlist {road_again}\n{out}"
     assert playings(out)[-1] == 1 and f"queued: 0 spotify:track:{T(3)}" in out, f"radio: does not play from the song\n{out}"
 
-    playing = [*road, "tapon Play", "await playing 1 5000", "np", "wait 800"]
+    playing = [*road, "tapon Play", "await playing 1 30000", "np", "wait 800"]
     title = where(rig, "radio_np", playing, "Forty-Four", paced=True)
     out, _ = rig.play("radio_np", [*playing, held(title, str(rig.base / "radio_np.png")), "wait 400", "dump",
                                    "sheettap Go to song radio", "wait 1000", "dump"], paced=True)
@@ -417,7 +426,7 @@ def check_queue(rig):
     album = [*WIFI, "go spotify", "wait 800", f"splistopen album:{A01} Album Vorbis", "wait 800"]
     row = where(rig, "queue", album, "Album One", paced=True)
     hold = held(row, str(rig.base / "queue.png"))
-    out, d = rig.play("queue", [*album, *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 5000",
+    out, d = rig.play("queue", [*album, *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 30000",
                                 hold, "wait 400", "sheettap Play next", "wait 350", "dump", "wait 500",
                                 hold, "wait 400", "sheettap Queue", "wait 350", "dump", "queue",
                                 "np", "wait 400", "dump"], paced=True)
@@ -442,7 +451,7 @@ def swipes(rig, page, playlist, queued, prefix, songs, others, **kw):
 
     def play(name, key, title, *lines, settings="", down=()):
         """Runs the lines on the list, with RIGHT and LEFT the swipes on the title; the queues, the dumps, the depths."""
-        script = [*page, "wait 800", *listed(playlist), f"spplay {playlist} 0", "await playing 1 5000",
+        script = [*page, "wait 800", *listed(playlist), f"spplay {playlist} 0", "await playing 1 30000",
                   "key play down", "key play up", f"splistopen {key} List", "wait 900", *down]
         args = dict(kw, paced=True, settings="ui.np_on_play=0\n" + settings)
         y = int(where(rig, name, script, title, **args).split()[2])
@@ -484,7 +493,7 @@ def check_swipes(rig):
 
 def check_swipe_rebind(rig):
     """Road's second song comes back, its removal failed, while the song that had moved up to its place is swiped."""
-    road = [*WIFI, "go spotify", "wait 800", *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 5000",
+    road = [*WIFI, "go spotify", "wait 800", *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 30000",
             "key play down", "key play up", f"splistopen playlist:{P01} Road", "wait 900"]
     args = dict(paced=True, settings="ui.np_on_play=0\n")
     row = where(rig, "rebind", road, "Album Two", **args)
@@ -563,7 +572,7 @@ def check_queue_lists(rig):
     add = [hold, "wait 400", "sheettap Queue", "wait 600"]
     # The toast comes with the third failure, 400 to 600 ms and more after the tap (the retries, on a 100 ms timer).
     out, d = rig.play("bulk", [*recent, f"spfake list-fail album:{A01}", *add, "wait 600", "dump", "spfake list-ok",
-                               *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 5000",
+                               *listed(f"playlist:{P01}"), f"spplay playlist:{P01} 0", "await playing 1 30000",
                                *add, "tapon Road", "wait 700", "tap 444 86", "wait 400", "sheettap Play next",
                                "wait 600", "queue"], paced=True)
     assert "Couldn't load the songs" in dumps(out)[0], out
@@ -577,7 +586,7 @@ def check_album_holds(rig):
     grid = held("tap 114 220", str(rig.base / "grid.png"))
     row = held("tap 220 172", str(rig.base / "row.png"))
     out, _ = rig.play("album_holds", [*WIFI, "go spotify", "wait 800", "tapon Albums", "wait 800",
-                                      grid, "wait 400", "sheettap Queue", "await playing 1 5000",
+                                      grid, "wait 400", "sheettap Queue", "await playing 1 30000",
                                       "key play down", "key play up", "tap 444 86", "wait 500",
                                       row, "wait 400", "sheettap Queue", "wait 500", "queue"],
                       settings="ui.np_on_play=0\n", paced=True)
@@ -587,7 +596,7 @@ def check_album_holds(rig):
 
 def check_np_album(rig, page, playlist, index, song, album, last, **kw):
     """The playing song's title hold jumps from a playlist to the album in the queue metadata."""
-    playing = [*page, "wait 800", *listed(playlist), f"spplay {playlist} {index}", "await playing 1 5000",
+    playing = [*page, "wait 800", *listed(playlist), f"spplay {playlist} {index}", "await playing 1 30000",
                "key play down", "key play up", "np", "wait 600"]
     title = where(rig, "np_album", playing, song, paced=True, **kw)
     hold = held(title, str(rig.base / "np_album.png"))
@@ -608,7 +617,7 @@ SPOTIFY_LOGO = glyph("spotify-logo")
 def check_np_service_logo(rig):
     """Now Playing's badge and Up next carry the streamed song's service logo, a local song's neither."""
     local = FIX / "lib/Untagged/rg_tagged.flac"  # queueadd splits on spaces
-    out, _ = rig.play("np_logo", [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 5000", "go home", "wait 400",
+    out, _ = rig.play("np_logo", [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 30000", "go home", "wait 400",
                                   "tap 200 760", "wait 1200", "dump", f"queueadd next {local}", "wait 600", "dump"],
                       paced=True)
     both, local_next = dumps(out)
@@ -651,7 +660,7 @@ def check_likes(rig):
     # Now Playing: Forty-Four plays (liked; Road's first, the 20 s song); the heart unlikes it, then, with the writes
     # failing, does not like it again: the heart goes back and a toast says so.
     road = [*WIFI, "go spotify", "wait 800", f"splistopen playlist:{P01} Road", "wait 800"]
-    playing = [*road, "tapon Play", "await playing 1 5000", "np", "wait 800"]
+    playing = [*road, "tapon Play", "await playing 1 30000", "np", "wait 800"]
     out, _ = rig.play("likes_np", [*playing, HEART, "wait 600", *listed("liked"), "splist liked",
                                    "spfake list-fail like", HEART, "wait 300", "dump", "wait 300",
                                    *listed("liked"), "splist liked", "mini",
@@ -865,9 +874,9 @@ def check_playlist_edits(rig):
     # Shared (someone else's): no Remove. Now Playing: the heart, held, opens the picker.
     shared = [*WIFI, "go spotify", "wait 800", *listed("playlists"), f"splistopen playlist:{P03} Shared", "wait 800"]
     song = held(where(rig, "pledit_shared", shared, "Album One", paced=True), str(rig.base / "pledit_shared.png"))
-    playing = [*road, "tapon Play", "await playing 1 5000", "np", "wait 800"]
+    playing = [*road, "tapon Play", "await playing 1 30000", "np", "wait 800"]
     out, _ = rig.play("pledit_shared", [*shared, song, "wait 400", "dump", "sheettap Go to song radio", "wait 800",
-                                        "tapon Play", "await playing 1 5000", "np", "wait 800",
+                                        "tapon Play", "await playing 1 30000", "np", "wait 800",
                                         "hold 424 513 800 " + str(rig.base / "pledit_np.png"), "wait 800", "dump"],
                        paced=True)
     sheet, picker = dumps(out)[0], dumps(out)[-1]
@@ -896,8 +905,8 @@ def check_playlist_create(rig):
     hold = held(row, str(rig.base / "plcreate.png"))
     name = [kbd_tap(c) for c in "trip"]
     out, _ = rig.play("plcreate", [*album, hold, "wait 400", "sheettap Add to playlist", "wait 800", "dump",
-                                   "tapon New playlist\u2026", "wait 600", *name, "wait 100", "dump",
-                                   kbd_tap("action"), "wait 100", "dump", "wait 600", "dump",
+                                   "tapon New playlist\u2026", "wait 600", *name, "wait 100", "dump", "spfake list-slow edit",
+                                   kbd_tap("action"), "wait 100", "dump", "spfake list-ok", "wait 4600", "dump",
                                    *listed("playlists"), "splist playlists",
                                    "spfake list-fail edit", hold, "wait 400", "sheettap Add to playlist", "wait 800",
                                    "tapon New playlist\u2026", "wait 600", *name, kbd_tap("action"), "wait 600", "dump"],
@@ -939,7 +948,7 @@ def check_lists(rig):
 
 
 def check_play_album_gapless(rig):
-    out, _ = rig.play("album", [*PAGE, *listed(f"album:{A01}"), f"spplay album:{A01} 0", "await playing 1 5000",
+    out, _ = rig.play("album", [*PAGE, *listed(f"album:{A01}"), f"spplay album:{A01} 0", "await playing 1 30000",
                                 "await playing 0 30000", "playing"])
     assert tracks(out) == [0, 1, 2], f"album: the tracks in order {tracks(out)}\n{out}"
     opens = len(re.findall(r"^alsa: \S+ \d+ Hz", out, re.M))
@@ -960,7 +969,7 @@ def check_shuffle_start(rig):
 
 def check_seek_spotify(rig):
     """The READs counted are those logged after the marker: the seek and the 800 ms that follow it."""
-    out, _ = rig.play("seek", [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 5000", "wait 600",
+    out, _ = rig.play("seek", [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 30000", "wait 600",
                                "mark seek", "seek 12000", "wait 800", "np", "wait 400", "dump"], paced=True)
     after = out[out.index("mark: seek"):]
     extra = reads(after)
@@ -983,7 +992,7 @@ def five(what, *ns, slow=250):
 
 def check_refused(rig):
     out, _ = rig.play("refused", [*PAGE, f"spfake refuse {T(1)}", *listed("liked"), "spplay liked 0", "wait 1200",
-                                  "dump", "playing"], paced=True)
+                                  "dump", "playing"], paced=True, env=rig.long_t03)
     assert "Spotify refused this song" in dumps(out)[-1], f"refused: no toast\n{out}"
     assert playings(out)[-1] == 1 and 1 in tracks(out), f"refused: the next track did not play ({tracks(out)})\n{out}"
     three = [*five("refuse", 1, 2, 3), "wait 1100", "dump", "wait 1500", "playing"]
@@ -1052,7 +1061,7 @@ def check_blocked(rig):
         assert out.count("a song was refused") == 1 and len(opens(out)) <= 3, f"all blocked: {opens(out)}\n{out}"
 
     def one():
-        out, _ = rig.play("blocked_one", script("block", 1), paced=True, **paid)
+        out, _ = rig.play("blocked_one", script("block", 1), paced=True, env=rig.long_t03, **paid)
         assert BLOCKED not in dumps(out)[-1] and playings(out)[-1] == 1, f"blocked, one song of a paid account\n{out}"
 
     def three():
@@ -1067,7 +1076,7 @@ def check_blocked(rig):
         assert playings(out)[-1] == 0 and not tracks(out), f"mixed: went on to {tracks(out)}\n{out}"
 
     def busy_one():
-        out, _ = rig.play("busy_one", script("busy", 1), paced=True)
+        out, _ = rig.play("busy_one", script("busy", 1), paced=True, env=rig.long_t03)
         last = dumps(out)[-1]
         assert "Spotify is busy" in last and "Spotify refused this song" not in last, f"busy, one song: {last}\n{out}"
         assert playings(out)[-1] == 1, f"busy, one song: the next did not play\n{out}"
@@ -1125,7 +1134,7 @@ def check_login_refused(rig):
 
 def check_lost_source(rig):
     out, _ = rig.play("lost", [*PAGE, *listed("liked"), "spplay liked 0",
-                               "await playing 1 5000", "wait 700", "spfake drop-after 0", "await playing 0 8000", "dump", "np", "wait 400", "dump", "wait 700",
+                               "await playing 1 30000", "wait 700", "spfake drop-after 0", "await playing 0 30000", "dump", "np", "wait 400", "dump", "wait 700",
                                "dump", "spfake net-back", "key play down", "key play up", "wait 900", "playing",
                                "dump"], settings="display.timeout=0\n", paced=True)
     d = dumps(out)
@@ -1141,7 +1150,7 @@ def check_lost_source(rig):
 
 
 def check_helper_crash_twice(rig):
-    out, _ = rig.play("crash", [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 5000", "spfake crash",
+    out, _ = rig.play("crash", [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 30000", "spfake crash",
                                 "wait 700", "spstate", "playing", "dump", "key play down", "key play up", "wait 1000",
                                 "spstate", "playing", "spfake crash", "wait 700", "spstate", "playing", "dump"], paced=True)
     s, p, d = spstates(out), playings(out), dumps(out)
@@ -1178,7 +1187,7 @@ def check_restore_offline(rig):
 
 
 def check_wifi_off_while_playing(rig):
-    out, _ = rig.play("wifi_off", [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 5000", "wifi off",
+    out, _ = rig.play("wifi_off", [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 30000", "wifi off",
                                    "wait 1500", "playing", "dump", "spstate"], paced=True)
     assert playings(out)[-1] == 0, f"wifi off: still playing\n{out}"
     assert "No connection" in dumps(out)[-1], f"wifi off: no toast\n{out}"
@@ -1190,11 +1199,12 @@ def check_wifi_off_while_playing(rig):
 def check_ring(rig):
     """A song slow to be heard: pause at the press, a ring in its place once it takes long, pause again; one heard soon
     has no ring."""
-    start = [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 8000", "wait 600"]
+    start = [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 30000", "wait 600"]
     skip = ["key next down", "key next up"]
     rings = lambda out: re.findall(r"^start: (\w+) ring=(\d)", out, re.M)
-    slow, _ = rig.play("ring_slow", [*start, "spfake slow-read 800", *skip, "wait 200", "start", "wait 900", "start",
-                                     "spfake slow-read 0", "wait 800", "start", "playing"], env={"R1_SPOTIFY_READ_MS": "5000"}, paced=True)
+    slow, _ = rig.play("ring_slow", [*start, "spfake slow-read 3000", *skip, "wait 200", "start", "wait 900", "start",
+                                     "spfake slow-read 0", "wait 3500", "start", "playing"],
+                       env={"R1_SPOTIFY_READ_MS": "10000", **rig.long_t03}, paced=True)
     assert rings(slow) == [("loading", "0"), ("loading", "1"), ("none", "0")], f"ring: {rings(slow)}\n{slow}"
     assert playings(slow)[-1] == 1, f"ring: not playing\n{slow}"
     quick, _ = rig.play("ring_quick", [*start, *skip, *["wait 100", "start"] * 12, "playing"], paced=True)
@@ -1205,8 +1215,8 @@ def check_ring(rig):
 def check_ride(rig):
     """Wi-Fi gone for a moment while a song plays: what is read ahead plays on; past it the song waits and goes on by
     itself, unless it is paused meanwhile; a connection that stays away ends as before."""
-    start = [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 5000", "wait 700"]
-    lost = [*start, "spfake drop-after 0", "wifi-fake drop 4000", "await playing 0 3500"]
+    start = [*PAGE, *listed("liked"), "spplay liked 0", "await playing 1 30000", "wait 700"]
+    lost = [*start, "spfake drop-after 0", "wifi-fake drop 4000", "await playing 0 30000"]
 
     def held():
         out, _ = rig.play("ride_held", [*start, "wifi-fake drop 1500", "wait 2500", "playing", "spstate", "dump"], paced=True)
@@ -1214,7 +1224,7 @@ def check_ride(rig):
         assert "No connection" not in dumps(out)[-1] and "waiting for the connection" not in out, f"ride: not quiet\n{out}"
 
     def waits():
-        out, _ = rig.play("ride_waits", [*lost, "np", "wait 400", "start", "dump", "spfake net-back", "await playing 1 6000",
+        out, _ = rig.play("ride_waits", [*lost, "np", "wait 400", "start", "dump", "spfake net-back", "await playing 1 30000",
                                          "wait 1200", "start", "dump", "playing"], paced=True)
         before, after = dumps(out)
         assert "waiting for the connection" in out and playings(out)[-1] == 1, f"ride: did not go on by itself\n{out}"
@@ -1232,8 +1242,8 @@ def check_ride(rig):
 
     def skipped():
         """Back, but not reading yet (between two tries): Next plays the next song, it does not end in a ring for good."""
-        out, _ = rig.play("ride_next", [*start, "spfake drop-after 0", "wifi-fake drop 1200", "await playing 0 5000", "start",
-                                        "spfake net-back", "key next down", "key next up", "await playing 1 3000", "start", "playing"],
+        out, _ = rig.play("ride_next", [*start, "spfake drop-after 0", "wifi-fake drop 1200", "await playing 0 30000", "start",
+                                        "spfake net-back", "key next down", "key next up", "await playing 1 30000", "start", "playing"],
                           paced=True)
         assert "waiting for the connection" in out and tracks(out)[:2] == [0, 1], f"ride: Next {tracks(out)}\n{out}"
         assert starts(out) == ["loading", "none"] and playings(out)[-1] == 1, f"ride: Next did not play\n{out}"

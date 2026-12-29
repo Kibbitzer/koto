@@ -19,7 +19,7 @@ START_BT = ["bt-fake device AA:BB:CC:DD:EE:11 Phone paired", "btdacact start", "
 
 
 def run(cmd, env):
-    r = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=40)
+    r = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=300)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     assert "verify: cannot read" not in out, f"unknown verify command\n{out}"

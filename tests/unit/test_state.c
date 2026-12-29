@@ -1043,7 +1043,7 @@ static void test_state_writer_prefs(void) {
 	}
 	char *got = NULL;
 	for (int i = 0; i < 200 && !got; i++) {
-		usleep(10000);
+		test_sleep_ms(10);
 		got = read_text(dir, "settings.ini");
 	}
 	CHECK(got && strcmp(got, "level=100\n") == 0);

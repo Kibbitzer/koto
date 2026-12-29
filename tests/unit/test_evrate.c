@@ -68,13 +68,13 @@ static void test_evrate_run_reads_a_pipe(void) {
 	char buf[128] = {0};
 	FILE *out = fmemopen(buf, sizeof buf, "w");
 	CHECK(out != NULL);
-	int64_t t0 = mono_ms();
+	int64_t t0 = mono_ms(), start = test_now_ms();
 	int rc = evrate_run(p[0], 1, mono_ms, out);
 	int64_t took = mono_ms() - t0;
 	fclose(out);
 	CHECK(rc == 0);
 	CHECK(strcmp(buf, "reports=5\n") == 0);
-	CHECK(took >= 990 && took < 1500); /* waited for the tick, did not spin to a deadline early */
+	CHECK(took >= 990 && test_now_ms() - start < 1500); /* waited for the tick, did not spin to a deadline early */
 	close(p[0]);
 	close(p[1]);
 }

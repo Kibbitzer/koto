@@ -12,17 +12,11 @@
 #define IFACE "org.r1player.Test"
 #define PATH "/org/r1player/test"
 
-static long long now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* Runs the loop until *flag is set or ms pass. */
 static void run_until(loop_t *l, const bool *flag, int ms) {
-	long long end = now_ms() + ms;
+	long long end = test_now_ms() + ms;
 	while (!*flag) {
-		long long left = end - now_ms();
+		long long left = end - test_now_ms();
 		if (left <= 0) break;
 		loop_run_once(l, (int)left);
 	}
@@ -47,11 +41,11 @@ static bool start_daemon(char *addr, size_t cap, pid_t *pid) {
 	}
 	close(p[1]);
 	size_t n = 0;
-	long long end = now_ms() + 3000;
+	long long end = test_now_ms() + 3000;
 	bool line = false;
 	while (!line && n + 1 < cap) {
 		struct pollfd pfd = {.fd = p[0], .events = POLLIN};
-		long long left = end - now_ms();
+		long long left = end - test_now_ms();
 		if (left <= 0 || poll(&pfd, 1, (int)left) <= 0) break;
 		ssize_t r = read(p[0], addr + n, cap - 1 - n);
 		if (r <= 0) break;
@@ -213,7 +207,7 @@ static void on_reply(DBusPendingCall *p, void *ud) {
 		snprintf(r->text, sizeof r->text, "%s", text);
 	}
 	dbus_message_unref(m);
-	r->at = now_ms();
+	r->at = test_now_ms();
 	r->done = true;
 }
 
@@ -257,7 +251,7 @@ static void test_btdbus_timeout(const char *addr) {
 	if (!a || !b) goto out;
 	btdbus_set_filter(a, on_call, NULL);
 	reply_t r = {0};
-	long long start = now_ms();
+	long long start = test_now_ms();
 	CHECK(call_async(b, a, "Silent", 200, &r));
 	run_until(l, &r.done, 1000);
 	CHECK(r.done && r.error && strcmp(r.text, DBUS_ERROR_NO_REPLY) == 0);

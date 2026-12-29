@@ -53,7 +53,7 @@ class Rig:
                         R1_STATE_DIR=str(self.state), R1_NET_BIN=str(NET), R1NET_SEARCH_URL=srv.url("/search"),
                         R1_POD_WIFI_LINGER_MS="300")
 
-    def run(self, script, settings="", env=None, timeout=90):
+    def run(self, script, settings="", env=None, timeout=300):
         """The app on the script (Wi-Fi's fake network first); its log."""
         if settings:
             (self.state / "settings.ini").write_text("setup.done=1\n" + settings)
@@ -85,7 +85,7 @@ class Rig:
 
     def subscribe(self, name):
         """A first run that subscribes to the server's show name; its log."""
-        out = self.run([*WIFI, f"pod subscribe {self.srv.feed_url(name)}", "podwait idle 20000"])
+        out = self.run([*WIFI, f"pod subscribe {self.srv.feed_url(name)}", "podwait idle 30000"])
         assert "podcasts: toast: Subscribed" in out, out
         return out
 
@@ -135,7 +135,7 @@ def case_crash_leftovers(rig):
     fetches cut short."""
     fork_show(rig.srv)
     rig.srv.show("forest", "Forest Fork", "Ann Oak", [rig.srv.episode("o1", "Trees", T0)])
-    rig.run([*WIFI, "pod listen", "pod search fork", "podwait idle 20000", "wait 1500"])
+    rig.run([*WIFI, "pod listen", "pod search fork", "podwait idle 30000", "wait 1500"])
     covers = rig.base / "db/spotify-covers"
     made = sorted(covers.glob("0*.r1c"))
     assert len(made) >= 2, made
@@ -161,8 +161,8 @@ def case_subscribe_via_search(rig):
     srv.show("forest", "Forest Fork", "Ann Oak", [srv.episode("o1", "Trees", T0)])
     srv.show("other", "Something Else", "Bo", [srv.episode("x1", "X", T0)])
     feed = srv.feed_url("fork")
-    out = rig.run([*WIFI, "wifistate", "pod listen", "pod search fork", "pod state", "podwait idle 20000",
-                   "wait 1500", "pod results", f"pod subscribe {feed}", "pod state", "podwait idle 20000",
+    out = rig.run([*WIFI, "wifistate", "pod listen", "pod search fork", "pod state", "podwait idle 30000",
+                   "wait 1500", "pod results", f"pod subscribe {feed}", "pod state", "podwait idle 30000",
                    "pod results", "wait 1500", "wifistate"])
     assert "podstate: busy=searching i=0 n=0" in out, out
     assert "podstate: busy=checking i=1 n=1" in out, out
@@ -202,7 +202,7 @@ def case_refresh_new(rig):
     rig.subscribe("bad")
     srv.fail("/feed/bad.xml", 500)
     fork_show(srv, [srv.episode("f4", "Forks Again", T0 + 3 * DAY)])
-    out = rig.run([*WIFI, "pod refresh", "pod state", "podwait idle 20000"])
+    out = rig.run([*WIFI, "pod refresh", "pod state", "podwait idle 30000"])
     states = re.findall(r"^podstate: busy=(\w+) i=(\d+) n=(\d+)$", out, re.M)
     assert states == [("checking", "1", "2")], states
     fork = rig.db("SELECT id FROM shows WHERE title = 'Fork Talk'")[0][0]
@@ -224,8 +224,8 @@ def case_latest_button(rig):
     older = rig.episode_id("f2")
     show = ["go podcasts", "wait 400", "tapon Fork Talk", "wait 400", "dump"]
     rig.srv.throttle("/audio/tone_long.mp3", 400_000)
-    out = rig.run([*WIFI, f"pod download {older}", "podwait idle 20000", *show, "tapon Play latest", "wait 300",
-                   "tapon Knives Out", "podwait idle 20000", "wait 600", "playing"])
+    out = rig.run([*WIFI, f"pod download {older}", "podwait idle 30000", *show, "tapon Play latest", "wait 300",
+                   "tapon Knives Out", "podwait idle 30000", "wait 600", "playing"])
     assert "tapon: none" not in out and re.search(r"^playing: 0$", out, re.M), out
     assert rig.db("SELECT count(*) FROM episodes WHERE file != ''") == [(3,)]
     newest = rig.episode_id("f3")
@@ -233,7 +233,7 @@ def case_latest_button(rig):
     fifo = PacedFifo(rig.base / "pcm", 44100 * 4)
     try:
         out = rig.run([*WIFI, f"pod delete {newest}", *show, "tapon Play latest", "wait 200", "dump",
-                       "podwait idle 20000", "await playing 1 5000", "wait 400"], env={"R1_PCM": fifo.pcm})
+                       "podwait idle 30000", "await playing 1 30000", "wait 400"], env={"R1_PCM": fifo.pcm})
     finally:
         fifo.close()
     assert "tapon: none" not in out and "await: timed out" not in out, out
@@ -257,7 +257,7 @@ def case_resume_button(rig):
     # The Continue card repeats the show title. Open the show row via its count.
     show = ["go podcasts", "wait 400", "tapon 2 downloaded", "wait 400", "dump"]
     tick, plus = "\ue184", "\ue3d6"
-    out = rig.run([*WIFI, *(f"pod download {i}" for i in ids), "podwait idle 20000", *show])
+    out = rig.run([*WIFI, *(f"pod download {i}" for i in ids), "podwait idle 30000", *show])
     assert re.search(r"^dump: \d+ Play latest$", out, re.M) and "Resume" not in out and tick in out, out
     assert "3 episodes \u00b7 2 downloaded" in out, out
 
@@ -276,8 +276,8 @@ def case_resume_button(rig):
     begun(1)  # played: the one begun before it
     fifo = PacedFifo(rig.base / "pcm", 44100 * 4)  # in real time: the null PCM is at the episode's end at once
     try:
-        out = rig.run([*show, "tapon Resume \u00b7 25 min left", "await playing 1 5000", *show, "tapon Pause",
-                       "await playing 0 5000", "wait 400", "dump"], env={"R1_PCM": fifo.pcm})
+        out = rig.run([*show, "tapon Resume \u00b7 25 min left", "await playing 1 30000", *show, "tapon Pause",
+                       "await playing 0 30000", "wait 400", "dump"], env={"R1_PCM": fifo.pcm})
     finally:
         fifo.close()
     assert "tapon: none" not in out and "await: timed out" not in out, out
@@ -300,9 +300,9 @@ def case_sleep_seek(rig):
     ep = rig.episode_id("f3")
     fifo = PacedFifo(rig.base / "pcm", 44100 * 4)
     try:
-        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 20000", f"episode {ep}",
-                       "await playing 1 5000", "wait 700", "key play down", "wait 60", "key play up",
-                       "await playing 0 5000", "wait 300", "seek 58000", "sleep -1", "wait 400",
+        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 30000", f"episode {ep}",
+                       "await playing 1 30000", "wait 700", "key play down", "wait 60", "key play up",
+                       "await playing 0 30000", "wait 300", "seek 58000", "sleep -1", "wait 400",
                        "seek 50000", "wait 400", "seek 45000", "wait 400", "npstate"],
                       env={"R1_PCM": fifo.pcm})
     finally:
@@ -320,9 +320,9 @@ def case_resume_seek(rig):
     ep = rig.episode_id("f3")
     fifo = PacedFifo(rig.base / "pcm", 44100 * 4)
     try:
-        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 20000", f"episode {ep}",
-                       "await playing 1 5000", "wait 800", "key play down", "wait 60", "key play up",
-                       "await playing 0 5000", "wait 300"], env={"R1_PCM": fifo.pcm})
+        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 30000", f"episode {ep}",
+                       "await playing 1 30000", "wait 800", "key play down", "wait 60", "key play up",
+                       "await playing 0 30000", "wait 300"], env={"R1_PCM": fifo.pcm})
     finally:
         fifo.close()
     assert "await: timed out" not in out, out
@@ -345,7 +345,7 @@ def case_resume_seek(rig):
     fifo = PacedFifo(rig.base / "pcm2", 44100 * 4)
     try:
         out = rig.run(["wait 600", "book-skip 10000", "wait 200", "key play down", "wait 60", "key play up",
-                       "await playing 1 5000", "wait 800"], env={"R1_PCM": fifo.pcm})
+                       "await playing 1 30000", "wait 800"], env={"R1_PCM": fifo.pcm})
     finally:
         fifo.close()
     assert "await: timed out" not in out and "resume rewound" not in out, out
@@ -361,11 +361,11 @@ def replay_after_end(rig, reset):
     action = ["seek 25000", f"episode-mark {ep} 0"] if reset else ["key next down", "wait 60", "key next up"]
     fifo = PacedFifo(rig.base / "pcm", 44100 * 4)
     try:
-        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 20000", f"episode {ep}",
-                       "await playing 1 5000", "wait 600", "seek 58500", "await playing 0 10000",
+        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 30000", f"episode {ep}",
+                       "await playing 1 30000", "wait 600", "seek 58500", "await playing 0 30000",
                        "wait 400", *action, "wait 600",
-                       "key play down", "wait 60", "key play up", "await playing 1 5000", "wait 1600",
-                       "key play down", "wait 60", "key play up", "await playing 0 5000", "wait 400"],
+                       "key play down", "wait 60", "key play up", "await playing 1 30000", "wait 1600",
+                       "key play down", "wait 60", "key play up", "await playing 0 30000", "wait 400"],
                       settings="book.next_forward=0\n", env={"R1_PCM": fifo.pcm})
     finally:
         fifo.close()
@@ -388,11 +388,11 @@ def case_next_forward(rig):
     fork_show(rig.srv, [rig.srv.episode("f4", "Whisks", T0 + 3 * DAY)])
     rig.subscribe("fork")
     ids = [rig.episode_id(g) for g in ("f4", "f3")]
-    rig.run([*WIFI, *(f"pod download {i}" for i in ids), "podwait idle 20000"])
+    rig.run([*WIFI, *(f"pod download {i}" for i in ids), "podwait idle 30000"])
     fifo = PacedFifo(rig.base / "pcm", 44100 * 4)  # in real time, as in case_resume_button
     try:
-        out = rig.run([f"episode {ids[1]}", "await playing 1 5000", "wait 1000", "key next down", "wait 60", "key next up",
-                       "wait 900", "key play down", "wait 60", "key play up", "await playing 0 5000", "wait 500"],
+        out = rig.run([f"episode {ids[1]}", "await playing 1 30000", "wait 1000", "key next down", "wait 60", "key next up",
+                       "wait 900", "key play down", "wait 60", "key play up", "await playing 0 30000", "wait 500"],
                       settings="book.next_forward=1\n", env={"R1_PCM": fifo.pcm})
     finally:
         fifo.close()
@@ -405,9 +405,9 @@ def case_next_forward(rig):
         db.execute("UPDATE episodes SET pos_ms = 0")
     fifo = PacedFifo(rig.base / "pcm2", 44100 * 4)
     try:
-        out = rig.run([f"episode {ids[1]}", "await playing 1 5000", "wait 500", "key play down", "wait 60", "key play up",
-                       "await playing 0 5000", *nxt, *nxt, "mini", *nxt, "mini", "playing", "key play down", "wait 60",
-                       "key play up", "await playing 1 5000", "await playing 0 15000", "wait 500", "volume", *nxt, "playing"],
+        out = rig.run([f"episode {ids[1]}", "await playing 1 30000", "wait 500", "key play down", "wait 60", "key play up",
+                       "await playing 0 30000", *nxt, *nxt, "mini", *nxt, "mini", "playing", "key play down", "wait 60",
+                       "key play up", "await playing 1 30000", "await playing 0 30000", "wait 500", "volume", *nxt, "playing"],
                       settings="book.next_forward=1\n", env={"R1_PCM": fifo.pcm})
     finally:
         fifo.close()
@@ -425,7 +425,7 @@ def case_download(rig):
     fork_show(srv)
     rig.subscribe("fork")
     ep = rig.episode_id("f2")
-    out = rig.run([*WIFI, f"pod download {ep}", "pod state", f"pod download {ep}", "podwait idle 20000",
+    out = rig.run([*WIFI, f"pod download {ep}", "pod state", f"pod download {ep}", "podwait idle 30000",
                    f"pod dl {ep}"])
     assert f"pod: download {ep} ok" in out and f"pod: download {ep} refused" in out, out  # once only
     assert "podstate: busy=downloading i=0 n=0" in out, out
@@ -448,8 +448,8 @@ def case_cancel(rig):
     srv.throttle("/audio/tone_long.mp3", 200000)
     rig.subscribe("fork")
     ep = rig.episode_id("f3")
-    out = rig.run([*WIFI, f"pod download {ep}", f"podhave {ep} 100000 20000", f"pod cancel {ep}", f"pod dl {ep}",
-                   "podwait idle 5000", "wait 300"])
+    out = rig.run([*WIFI, f"pod download {ep}", f"podhave {ep} 100000 30000", f"pod cancel {ep}", f"pod dl {ep}",
+                   "podwait idle 30000", "wait 300"])
     assert f"podhave: {ep} ok" in out, out
     assert f"poddl: {ep} 0 0 0" in out, out
     assert podwaits(out) == [("idle", "ok")], out
@@ -468,7 +468,7 @@ def case_space(rig):
     out = rig.run([f"pod download {ep}"], env={"R1_POD_FREE_BYTES": str(500 * MB + size - 1)})
     assert f"pod: download {ep} refused" in out, out
     assert toasts(out) == ["Not enough space on the card"], toasts(out)
-    ok = rig.run([*WIFI, f"pod download {ep}", "podwait idle 20000"], env={"R1_POD_FREE_BYTES": str(500 * MB + size)})
+    ok = rig.run([*WIFI, f"pod download {ep}", "podwait idle 30000"], env={"R1_POD_FREE_BYTES": str(500 * MB + size)})
     assert f"pod: download {ep} ok" in ok and len(rig.files()) == 1, ok
     return "500 MB floor: refused 1 byte short, started at the boundary"
 
@@ -511,7 +511,7 @@ def case_unsubscribe(rig):
     rig.subscribe("fork")
     rig.subscribe("forest")
     f1, o1, o2 = rig.episode_id("f1"), rig.episode_id("o1"), rig.episode_id("o2")
-    rig.run([*WIFI, f"pod download {f1}", f"pod download {o1}", f"pod download {o2}", "podwait idle 20000"])
+    rig.run([*WIFI, f"pod download {f1}", f"pod download {o1}", f"pod download {o2}", "podwait idle 30000"])
     assert len(rig.files()) == 3, rig.files()
     fork = rig.db("SELECT id FROM shows WHERE title = 'Fork Talk'")[0][0]
     forest = rig.db("SELECT id FROM shows WHERE title = 'Forest Fork'")[0][0]

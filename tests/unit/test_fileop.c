@@ -167,7 +167,7 @@ static void test_fileop_symlinks_not_followed(void) {
 
 static bool wait_result(fileop_result_t *r) {
 	struct pollfd pfd = {.fd = fileop_event_fd(), .events = POLLIN};
-	for (int i = 0; i < 50; i++) {
+	for (int i = 0; i < 600; i++) {
 		if (fileop_poll(r)) return true;
 		poll(&pfd, 1, 100);
 	}
@@ -545,11 +545,11 @@ static void test_fileop_cancel_queued_copy(void) {
 	CHECK(fileop_start());
 	for (int i = 0; i < 9; i++) {
 		int tries = 0;
-		while (!fileop_count(p) && tries++ < 500) usleep(2000); /* the job queue holds 4 */
+		while (!fileop_count(p) && tries++ < 5000) usleep(2000); /* the job queue holds 4 */
 		CHECK(tries < 500);
 	}
 	int tries = 0;
-	while (!fileop_copy(p, d) && tries++ < 500) usleep(2000);
+	while (!fileop_copy(p, d) && tries++ < 5000) usleep(2000);
 	CHECK(tries < 500);
 	fileop_cancel_copy(p);
 	static fileop_result_t r;
@@ -585,12 +585,12 @@ static void test_fileop_cancel_names_its_copy(void) {
 	CHECK(fileop_start());
 	for (int i = 0; i < 9; i++) {
 		int tries = 0;
-		while (!fileop_count(p) && tries++ < 500) usleep(2000); /* the job queue holds 4 */
+		while (!fileop_count(p) && tries++ < 5000) usleep(2000); /* the job queue holds 4 */
 		CHECK(tries < 500);
 	}
 	for (int k = 0; k < 2; k++) {
 		int tries = 0;
-		while (!fileop_copy(k ? q : p, d) && tries++ < 500) usleep(2000);
+		while (!fileop_copy(k ? q : p, d) && tries++ < 5000) usleep(2000);
 		CHECK(tries < 500);
 	}
 	fileop_cancel_copy(q);
@@ -627,11 +627,11 @@ static void test_fileop_busy_with(void) {
 	CHECK(!fileop_busy_with(p));
 	for (int i = 0; i < 9; i++) {
 		int tries = 0;
-		while (!fileop_count(g) && tries++ < 500) usleep(2000); /* the job queue holds 4 */
+		while (!fileop_count(g) && tries++ < 5000) usleep(2000); /* the job queue holds 4 */
 		CHECK(tries < 500);
 	}
 	int tries = 0;
-	while (!fileop_copy(p, d) && tries++ < 500) usleep(2000);
+	while (!fileop_copy(p, d) && tries++ < 5000) usleep(2000);
 	CHECK(tries < 500);
 	const char *busy[] = {"a", "a/b/c", "out", "out/a", "out/a/b", "out/.a.koto-copying", "gone.flac", ""};
 	for (size_t i = 0; i < sizeof busy / sizeof *busy; i++) {

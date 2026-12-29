@@ -1,5 +1,5 @@
 //! `--fake` account: the script lines for the account side (signed-out, phone-signin, reject, reject-free, list-fail, list-slow, list-limited, list-ok, like-gone,
-//! offline, online, not-premium, premium). `list-fail like` makes LIKE fail too, `list-fail edit` PL_EDIT and PL_CREATE. The liked
+//! offline, online, not-premium, premium). `list-fail like` makes LIKE fail too, `list-fail edit` PL_EDIT and PL_CREATE; `list-slow edit` slows PL_CREATE. The liked
 //! songs start as fake::LIKED and follow the LIKEs; a playlist's songs start as fake.rs's and follow the PL_EDITs. `script` is called by app.rs for a FAKE frame; the canned data itself is in fake.rs and
 //! library.rs. `check` is the fake's `Sessions::session()`: what a LIST, COVER or OPEN finds the account in.
 use std::{

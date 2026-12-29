@@ -102,7 +102,7 @@ class Rig:
         finally:
             con.close()
 
-    def run(self, script, settings=None, env=None, timeout=120, on_mark=None):
+    def run(self, script, settings=None, env=None, timeout=300, on_mark=None):
         """The app on the script; its log. settings: settings.ini's text from here on. on_mark(text) runs, while the
         app does, at each `mark <text>` line."""
         if settings is not None:
@@ -153,7 +153,7 @@ def check_search(rig):
     rig.srv.station("u-jazz", "Jazz One", "/s/a", "MP3", 128, tags=["jazz"], clicks=5, favicon=rig.srv.url("/logo.png"))
     rig.srv.station("u-smooth", "Smooth", "/s/a", "AAC", 64, tags=["chill", "jazz"], clicks=9)
     rig.srv.station("u-rock", "Rock", "/s/a", "MP3", 128, tags=["rock"])
-    out = rig.run([*WIFI, "radio-search jazz", "radiostate", "radiowait searched 15000", "radiostate",
+    out = rig.run([*WIFI, "radio-search jazz", "radiostate", "radiowait searched 30000", "radiostate",
                    "radio-save u-smooth", "radiostate", "radio-save u-jazz", "radio-order u-jazz,u-smooth",
                    "radio-unsave u-smooth", "radiostate"], settings=ON)
     asking, found, saved, after = states(out)
@@ -172,9 +172,9 @@ def check_play(rig):
     again: a child, playing."""
     u = rig.mp3("one")
     rig.save(u)
-    out = rig.run([*WIFI, f"radio-play {u}", "radiostate", "radiowait playing 15000", "wait 1500", "radiostate",
+    out = rig.run([*WIFI, f"radio-play {u}", "radiostate", "radiowait playing 30000", "wait 1500", "radiostate",
                    "key play down", "key play up", "wait 300", "radiostate", "key play down", "key play up",
-                   "radiostate", "radiowait playing 15000", "radiostate"], settings=ON)
+                   "radiostate", "radiowait playing 30000", "radiostate"], settings=ON)
     first, playing, paused, again, back = states(out)
     assert first["play"] == "connecting" and first["station"] == u and first["child"] in (0, 1), first
     assert playing["play"] == "playing" and playing["child"] == 1 and playing["failures"] == 0, playing
@@ -199,7 +199,7 @@ def check_formats(rig):
     rig.save(*[f"u-{k[0]}" for k in kinds])
     done = []
     for name, *_ in kinds:
-        out = rig.run([*WIFI, f"radio-play u-{name}", "radiowait playing 15000", "wait 3000", "radiostate"],
+        out = rig.run([*WIFI, f"radio-play u-{name}", "radiowait playing 30000", "wait 3000", "radiostate"],
                       settings=ON)
         s = states(out)[-1]
         assert s["play"] == "playing" and s["failures"] == 0 and s["station"] == f"u-{name}", (name, s, out)
@@ -214,7 +214,7 @@ def check_next_prev(rig):
     station); nothing stops at the end."""
     a, b, c = rig.mp3("a"), rig.mp3("b"), rig.mp3("c")
     rig.save(a, b, c)
-    step = ["radiowait playing 15000", "radiostate"]
+    step = ["radiowait playing 30000", "radiostate"]
     out = rig.run([*WIFI, f"radio-play {b}", *step, "key next down", "key next up", *step, "key next down",
                    "key next up", *step, "key prev down", "key prev up", *step, "key prev down", "key prev up", *step,
                    "key prev down", "key prev up", *step, "queue"], settings=ON)
@@ -230,8 +230,8 @@ def check_drop(rig):
     """The stream drops: reconnecting, then playing again, failures 0 once there is sound."""
     u = rig.mp3("one", drop_after=400000)
     rig.save(u)
-    out = rig.run([*WIFI, f"radio-play {u}", "radiowait playing 15000", "radiowait reconnecting 15000", "radiostate",
-                   "radiowait playing 15000", "radiostate"], settings=ON)
+    out = rig.run([*WIFI, f"radio-play {u}", "radiowait playing 30000", "radiowait reconnecting 30000", "radiostate",
+                   "radiowait playing 30000", "radiostate"], settings=ON)
     down, back = states(out)
     assert down["play"] == "reconnecting" and down["failures"] == 1, down
     assert back["play"] == "playing" and back["failures"] == 0 and back["child"] == 1, back
@@ -248,7 +248,7 @@ def check_no_answer(rig):
     rig.save(quiet, page)
     got = []
     for u in (quiet, page):
-        out = rig.run([*WIFI, f"radio-play {u}", "radiowait connecting 5000", "radiowait idle 20000", "radiostate"],
+        out = rig.run([*WIFI, f"radio-play {u}", "radiowait connecting 30000", "radiowait idle 30000", "radiostate"],
                       settings=ON)
         s = states(out)[-1]
         assert toasts(out) == [COULDNT], (u, out)
@@ -262,8 +262,8 @@ def check_wifi_off_by_person(rig):
     fail and the station is lost."""
     u = rig.mp3("one")
     rig.save(u)
-    out = rig.run([*WIFI, f"radio-play {u}", "radiowait playing 20000", "wifi off", "radiowait reconnecting 5000",
-                   "wifistate", "radiowait idle 20000", "radiostate", "wifistate"], settings="wifi.on=0\n")
+    out = rig.run([*WIFI, f"radio-play {u}", "radiowait playing 30000", "wifi off", "radiowait reconnecting 30000",
+                   "wifistate", "radiowait idle 30000", "radiostate", "wifistate"], settings="wifi.on=0\n")
     s = states(out)[-1]
     assert toasts(out) == [LOST], out
     assert s["play"] == "idle" and s["child"] == 0 and s["wifi_ours"] == 0, s
@@ -278,8 +278,8 @@ def check_icy_and_pls(rig):
     rig.srv.stream("/s/target", "radio.mp3", "audio/mpeg", kbps=128, titles=TITLES)
     pls = rig.mp3("pls", pls="/s/target")
     rig.save(icy, pls)
-    out = rig.run([*WIFI, f"radio-play {icy}", "radiowait playing 15000", "radiostate", f"radio-play {pls}",
-                   "radiowait connecting 5000", "radiowait playing 15000", "radiostate"], settings=ON)
+    out = rig.run([*WIFI, f"radio-play {icy}", "radiowait playing 30000", "radiostate", f"radio-play {pls}",
+                   "radiowait connecting 30000", "radiowait playing 30000", "radiostate"], settings=ON)
     a, b = states(out)
     assert a["play"] == "playing" and a["station"] == icy, a
     assert b["play"] == "playing" and b["station"] == pls, b

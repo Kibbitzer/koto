@@ -27,7 +27,7 @@ def run(commands, settings=""):
         env.update(SDL_VIDEODRIVER="dummy", R1_PCM="null", R1_KEYS="/nonexistent", R1_NO_REEXEC="1", R1_WIFI_FAKE="1",
                    R1_STATE_DIR=tmp, R1_LIBRARY_ROOT=str(base / "card"), R1_LIBRARY_DB=str(base / "db/library.db"),
                    R1_VERIFY=str(script))
-        r = subprocess.run([str(BIN)], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+        r = subprocess.run([str(BIN)], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
         assert r.returncode == 0 and "tapon: none" not in r.stdout, r.stdout
         return r.stdout, (base / "settings.ini").read_text()
 

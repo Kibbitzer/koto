@@ -11,12 +11,6 @@
 
 #define FIX "build/fixtures/"
 
-static double now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
-}
-
 static bool read_fix(const char *name, media_tags_t *t) {
 	char err[128] = "";
 	bool ok = tags_read(name, t, err, sizeof err);
@@ -397,9 +391,9 @@ static void test_tags_mp4_fragmented_mehd(void) {
 
 static void test_tags_mp4_skips_sample_tables(void) {
 	media_tags_t t;
-	double t0 = now_ms();
+	double t0 = test_now_ms();
 	CHECK(read_fix(FIX "big.m4b", &t));
-	double ms = now_ms() - t0;
+	double ms = test_now_ms() - t0;
 	CHECK(ms < 100);
 	CHECK(t.rate == 22050);
 	/* 1.6 M samples of 1024 frames at 22050 Hz */

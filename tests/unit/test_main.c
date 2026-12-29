@@ -1,11 +1,14 @@
+#include "src/app/corewait.h"
 #include "test.h"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 int test_failures;
@@ -121,6 +124,31 @@ void run_radiostream_tests(void);
 void run_amblogic_tests(void);
 void run_recapsnd_tests(void);
 void run_lang_tests(void);
+
+int64_t test_now_ms(void) {
+	static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+	static int64_t wall, now; /* ns */
+	struct timespec ts;
+	pthread_mutex_lock(&mu);
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	int64_t t = (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+	if (t - wall >= 1000000) { /* the /proc walk once a ms at most */
+		int64_t waited = (int64_t)corewait_since(0, NULL), passed = wall ? t - wall : 0;
+		if (passed > waited) now += passed - waited; /* several threads may wait at once: never back */
+		wall = t;
+	}
+	t = now / 1000000;
+	pthread_mutex_unlock(&mu);
+	return t;
+}
+
+void test_sleep_ms(int64_t ms) {
+	int64_t end = test_now_ms() + ms;
+	for (int64_t left = ms; left > 0; left = end - test_now_ms()) {
+		struct timespec ts = {left / 1000, (long)(left % 1000) * 1000000L};
+		nanosleep(&ts, NULL);
+	}
+}
 
 /* The suites in the order they print. */
 static const struct {

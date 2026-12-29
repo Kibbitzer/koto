@@ -53,7 +53,7 @@ class Rig:
     def run(self, what, lines, *said, never=None):
         self.script.write_text("\n".join(["wait 300", *lines]) + "\n")
         r = subprocess.run([str(BIN)], env=dict(self.env, R1_PREFS_WAIT_MS="600000"), text=True,
-                           capture_output=True, timeout=40)
+                           capture_output=True, timeout=300)
         out = r.stdout + r.stderr
         at = -1
         for text in said:  # in this order

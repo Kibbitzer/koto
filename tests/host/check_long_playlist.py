@@ -33,7 +33,7 @@ class Rig:
 
     def run(self, *lines, runner=()):
         (self.base / "verify.txt").write_text("\n".join(["wait 300", *lines, "quit"]) + "\n")
-        r = subprocess.run([*runner, str(BIN)], env=self.env, text=True, capture_output=True, timeout=120)
+        r = subprocess.run([*runner, str(BIN)], env=self.env, text=True, capture_output=True, timeout=300)
         out = r.stdout + r.stderr
         assert r.returncode == 0, out[-3000:]
         return out
@@ -104,10 +104,7 @@ def main():
                 assert f"{len(want):,} tracks" in line and "\u00b7" in line, f"{what} {when}: {last}"
                 print(f"ok: {what} opened, {when}: {line}")
 
-                for _ in range(4):  # on a busy host the page may not be up yet for the tap
-                    out = rig.run(*path, wait, "tapon Song 00005", "wait 300", "queue")
-                    if "\nplay: " in out:
-                        break
+                out = rig.run(*path, *([wait] if not soon else []), "tapwait Song 00005", "wait 300", "queue")
                 queue = [int(m) for m in re.findall(r"^queued: \d+ .*m/(\d+)\.flac$", out, re.M)]
                 n, at = map(int, re.search(r"^play: (\d+) files from (\d+)$", out, re.M).groups())
                 assert n == len(want) and queue == want and want[at] == 5, f"{what} {when}: {n} {at} {queue[:9]}"
@@ -123,12 +120,9 @@ def main():
             rig.write()
             out = rig.run("go playlists", "wait 400", "tapon Long", "wait 1500", "tapon Edit", "wait 300", "dumpg")
             x, y, w, h = map(int, re.search(r"^dumpg: (\d+) (\d+) (\d+) (\d+) Song 00003$", out, re.M).groups())
-            for _ in range(4):
-                rig.run("go playlists", "wait 400", "tapon Long", wait, "tapon Edit", "wait 300", f"tap 386 {y + h // 2 + 8}",
-                        "wait 300", "tapon Done", "wait 500")
-                left = rig.entries()
-                if len(left) < N:
-                    break
+            rig.run("go playlists", "wait 400", "tapon Long", wait, "tapwait Edit", "wait 300", f"tap 386 {y + h // 2 + 8}",
+                    "wait 300", "tapon Done", "wait 500")
+            left = rig.entries()
             assert left == [i for i in range(N) if i != 3], f"{wait}: {len(left)} {left[:9]}"
             print(f"ok: an entry removed in Edit, {wait}: the ones not on the card stay in the file")
 

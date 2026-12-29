@@ -676,6 +676,26 @@ static void test_mp3_total_frames_matches_decode(void) {
 	free(m.pcm);
 }
 
+/* The name of a file made here among the fixtures: this process's own. Held until the next call. */
+static const char *tmp_name(void) {
+	static char name[32];
+	snprintf(name, sizeof name, "%d.tmp.mp3", (int)getpid());
+	return name;
+}
+
+static void rm_tmp(void) {
+	char path[64];
+	snprintf(path, sizeof path, FIX "%s", tmp_name());
+	unlink(path);
+}
+
+/* Opens it. */
+static decoder_t *open_tmp(audio_format_t *fmt, char *err, size_t errsz) {
+	char path[64];
+	snprintf(path, sizeof path, FIX "%s", tmp_name());
+	return decoder_open(path, fmt, err, errsz);
+}
+
 /* Fixture src less `cut` bytes at its end, then n bytes of tail, as fixture dst; with
  * vbri, a VBRI header with that frame count is written over the first frame. */
 static void remake_mp3(const char *src, const char *dst, long cut, const void *tail, size_t n, uint32_t vbri) {
@@ -709,7 +729,7 @@ static void remake_mp3(const char *src, const char *dst, long cut, const void *t
  * (longer than a few frames) at its end. */
 static void test_mp3_cbr_length_without_header(void) {
 	const char *names[] = {"tone_noxing.mp3", "tone_long_noinfo.mp3", "radio.mp3"};
-	const char *tmp = "cbr_length.tmp.mp3";
+	const char *tmp = tmp_name();
 	uint8_t v1[128] = "TAG", ape[6032] = {0};
 	memcpy(ape + 6000, "APETAGEX\xd0\x07\0\0\x90\x17", 14); /* version 2000; 6032 bytes with the footer, no header */
 	for (size_t i = 0; i < sizeof names / sizeof *names; i++)
@@ -722,7 +742,7 @@ static void test_mp3_cbr_length_without_header(void) {
 			CHECK(m.ok && m.frames > 40000 && m.fmt.total_frames == (uint64_t)m.frames);
 			free(m.pcm);
 		}
-	unlink(FIX "cbr_length.tmp.mp3");
+	rm_tmp();
 }
 
 /* A short file fits in the first read. Exercise that buffer with and
@@ -733,21 +753,21 @@ static void test_mp3_ape_keeps_last_frame(void) {
 	memcpy(tail + 6000, "APETAGEX\xd0\x07\0\0\x90\x17", 14);
 	memcpy(tail + 6032, "TAG", 3); /* ID3v1 after APE */
 	for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
-		remake_mp3(names[i], "ape_tail.tmp.mp3", 0, tail, sizeof tail, 0);
-		decoded_t clean = decode_all(names[i]), tagged = decode_all("ape_tail.tmp.mp3");
+		remake_mp3(names[i], tmp_name(), 0, tail, sizeof tail, 0);
+		decoded_t clean = decode_all(names[i]), tagged = decode_all(tmp_name());
 		CHECK(clean.ok && tagged.ok && clean.frames > 0 && clean.frames == tagged.frames &&
 		      clean.fmt.channels == tagged.fmt.channels && tagged.fmt.total_frames == (uint64_t)clean.frames &&
 		      !memcmp(clean.pcm, tagged.pcm, (size_t)clean.frames * clean.fmt.channels * sizeof *clean.pcm));
 		free(clean.pcm);
 		free(tagged.pcm);
 	}
-	unlink(FIX "ape_tail.tmp.mp3");
+	rm_tmp();
 }
 
 /* A length that is not certain is not reported: VBR, and CBR that goes on as
  * something else. A VBRI header's count is taken. */
 static void test_mp3_uncertain_length_is_unknown(void) {
-	const char *tmp = "vbr_length.tmp.mp3";
+	const char *tmp = tmp_name();
 	audio_format_t fmt;
 	char err[96];
 	decoder_t *d = decoder_open(FIX "tone_long_vbr_noxing.mp3", &fmt, err, sizeof err);
@@ -756,15 +776,15 @@ static void test_mp3_uncertain_length_is_unknown(void) {
 
 	static uint8_t junk[20000];
 	remake_mp3("tone_long_noinfo.mp3", tmp, 0, junk, sizeof junk, 0);
-	d = decoder_open(FIX "vbr_length.tmp.mp3", &fmt, err, sizeof err);
+	d = open_tmp(&fmt, err, sizeof err);
 	CHECK(d && fmt.total_frames == 0);
 	if (d) decoder_close(d);
 
 	remake_mp3("tone_long_vbr_noxing.mp3", tmp, 0, junk, 0, 2297);
-	d = decoder_open(FIX "vbr_length.tmp.mp3", &fmt, err, sizeof err);
+	d = open_tmp(&fmt, err, sizeof err);
 	CHECK(d && fmt.total_frames == 2297 * 1152);
 	if (d) decoder_close(d);
-	unlink(FIX "vbr_length.tmp.mp3");
+	rm_tmp();
 }
 
 /* A seek back to 0.5 s after reading past 0.7 s (what resume after a pause
@@ -1073,8 +1093,9 @@ static void test_mp3_many_seeks_are_sample_exact(void) {
 /* A file with more frames than the table first has points for (five of a minute-long one end to end, 11500 MP3 frames):
  * the pass that builds it thins them out twice on the way, and every seek still lands on the exact frame. */
 static void test_mp3_long_table_is_sample_exact(void) {
-	const char *name = "tone_vbr_x5.tmp.mp3";
-	FILE *in = fopen(FIX "tone_long_vbr_noxing.mp3", "rb"), *out = fopen(FIX "tone_vbr_x5.tmp.mp3", "wb");
+	char path[64];
+	snprintf(path, sizeof path, FIX "%s", tmp_name());
+	FILE *in = fopen(FIX "tone_long_vbr_noxing.mp3", "rb"), *out = fopen(path, "wb");
 	CHECK(in && out);
 	if (in && out) {
 		static char buf[65536];
@@ -1085,8 +1106,8 @@ static void test_mp3_long_table_is_sample_exact(void) {
 	}
 	if (in) fclose(in);
 	if (out) fclose(out);
-	many_seeks_are_sample_exact(name);
-	unlink(FIX "tone_vbr_x5.tmp.mp3");
+	many_seeks_are_sample_exact(tmp_name());
+	rm_tmp();
 }
 
 /* This process's bytes read so far (/proc/self/io's rchar): what pread and

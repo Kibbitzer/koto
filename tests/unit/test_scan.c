@@ -139,19 +139,13 @@ typedef struct {
 	size_t other_totals;	/* events other than the cover events with a total */
 } scan_result_t;
 
-static int64_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* The events of a started scan, up to its DONE or FAILED (60 s at most). */
 static scan_result_t wait_scan(library_t *l) {
 	scan_result_t r;
 	memset(&r, 0, sizeof r);
-	int64_t deadline = now_ms() + 60000;
+	int64_t deadline = test_now_ms() + 60000;
 	struct pollfd p = {.fd = library_event_fd(l), .events = POLLIN};
-	while (!r.got_end && now_ms() < deadline) {
+	while (!r.got_end && test_now_ms() < deadline) {
 		poll(&p, 1, 1000);
 		lib_event_t ev;
 		while (!r.got_end && library_poll_event(l, &ev)) {
@@ -561,11 +555,11 @@ static void test_scan_root_gone_midway_keeps_index(void) {
 		CHECK(library_scan_start(l));
 		bool moved = false, made = false, ended = false;
 		size_t progress_after = 0;
-		int64_t deadline = now_ms() + 60000;
+		int64_t deadline = test_now_ms() + 60000;
 		struct pollfd p = {.fd = library_event_fd(l), .events = POLLIN};
 		lib_event_t ev;
 		memset(&ev, 0, sizeof ev);
-		while (!ended && now_ms() < deadline) {
+		while (!ended && test_now_ms() < deadline) {
 			poll(&p, 1, 1000);
 			while (!ended && library_poll_event(l, &ev)) {
 				if (ev.type == LIB_SCAN_PROGRESS && moved)
@@ -605,9 +599,9 @@ static void test_scan_cancel_on_close(void) {
 	library_t *l = env_open(&e);
 	if (l) {
 		CHECK(library_scan_start(l));
-		int64_t t0 = now_ms();
+		int64_t t0 = test_now_ms();
 		library_close(l);
-		int64_t took = now_ms() - t0;
+		int64_t took = test_now_ms() - t0;
 		if (took >= 2000)
 			fprintf(stderr, "library_close took %lld ms\n", (long long)took);
 		CHECK(took < 2000);
@@ -2129,8 +2123,8 @@ static sem_t hook_reached;
 /* Holds the pass after its first COVERS_PROGRESS until it is cancelled. */
 static void hold_until_cancelled(const atomic_bool *cancel) {
 	sem_post(&hook_reached);
-	int64_t deadline = now_ms() + 10000;
-	while (!atomic_load(cancel) && now_ms() < deadline) {
+	int64_t deadline = test_now_ms() + 10000;
+	while (!atomic_load(cancel) && test_now_ms() < deadline) {
 		struct timespec ms = {.tv_nsec = 1000000};
 		nanosleep(&ms, NULL);
 	}
@@ -2154,10 +2148,10 @@ static void test_scan_cancel_during_covers_leaves_no_tmp(void) {
 		clock_gettime(CLOCK_REALTIME, &until);
 		until.tv_sec += 60;
 		CHECK(sem_timedwait(&hook_reached, &until) == 0);
-		int64_t t0 = now_ms();
+		int64_t t0 = test_now_ms();
 		library_close(l);
 		lib_covers_progress_hook = NULL;
-		CHECK(now_ms() - t0 < 2000);
+		CHECK(test_now_ms() - t0 < 2000);
 		CHECK(count_files(covers, ".tmp") == 0);
 		CHECK(count_files(covers, ".r1c") == 20);
 

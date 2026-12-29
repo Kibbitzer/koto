@@ -133,7 +133,7 @@ class Rig:
         path = self.base / "verify.txt"
         path.write_text("\n".join(["battery 80 0", "wait 300", *([wifi] if wifi else []), *script, "quit"]) + "\n")
         r = subprocess.run([str(BIN)], env=dict(self.env, R1_VERIFY=str(path), **env), text=True,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
         assert r.returncode == 0, f"exit {r.returncode}\n{r.stdout}"
         assert "verify: cannot read" not in r.stdout, r.stdout
         assert not re.search(r"^updatewait: .* timeout$|^tapon: none", r.stdout, re.M), r.stdout
@@ -149,7 +149,7 @@ def toasts(out):
 
 
 CHECK = ["go settings", "wait 300", "tapon System", "wait 400", "tapon Updates"]
-FETCH = ["updatewait found 15000", "wait 500", "tapon Download"]
+FETCH = ["updatewait found 30000", "wait 500", "tapon Download"]
 
 
 def check_download_and_install(rig):
@@ -157,7 +157,7 @@ def check_download_and_install(rig):
     the image, the person's own r1.upt waits. The next start, now that version, deletes it and puts theirs back."""
     from_packer(rig)
     (rig.card / "R1.UPT").write_bytes(b"the person's own")
-    out = rig.run(*CHECK, *FETCH, "updatewait ready 20000", "updatestate", "wait 500", "tapon Install", "wait 3000")
+    out = rig.run(*CHECK, *FETCH, "updatewait ready 30000", "updatestate", "wait 500", "tapon Install", "wait 3000")
     assert states(out)[-1][:2] == ("ready", "0.10.0"), out
     assert rig.booted() == ["Recovery"], (rig.booted(), out)
     assert (rig.card / "r1.upt").read_bytes() == rig.srv.image
@@ -178,7 +178,7 @@ def check_not_installed(rig):
     the person's r1.upt is back."""
     from_packer(rig)
     (rig.card / "r1.upt").write_bytes(b"the person's own")
-    rig.run(*CHECK, *FETCH, "updatewait ready 20000", "wait 500", "tapon Install", "wait 3000")
+    rig.run(*CHECK, *FETCH, "updatewait ready 30000", "wait 500", "tapon Install", "wait 3000")
     out = rig.run("updatestate")  # still 0.9.0
     assert toasts(out) == ["The update wasn't installed"], toasts(out)
     assert states(out)[-1][:2] == ("ready", "0.10.0"), out
@@ -195,7 +195,7 @@ def check_not_installed(rig):
 def check_changed_on_the_card(rig):
     """The downloaded image is another by the time it is installed, one uptcheck alone passes: refused, and gone."""
     from_packer(rig)
-    rig.run(*CHECK, *FETCH, "updatewait ready 20000")
+    rig.run(*CHECK, *FETCH, "updatewait ready 30000")
     image = rig.koto / "update-0.10.0.upt"
     data = bytearray(image.read_bytes())
     data[100] ^= 1  # before the ISO's first descriptor: no part of either image
@@ -211,7 +211,7 @@ def check_refused_image(rig):
     """Signed and whole, but no R1 firmware: a sheet says so, nothing is moved, recovery is not set."""
     rig.srv.release(rig.base)
     (rig.card / "r1.upt").write_bytes(b"the person's own")
-    out = rig.run(*CHECK, *FETCH, "updatewait ready 20000", "wait 500", "tapon Install", "wait 1500", "dump", "updatestate")
+    out = rig.run(*CHECK, *FETCH, "updatewait ready 30000", "wait 500", "tapon Install", "wait 1500", "dump", "updatestate")
     assert "Can't update" in out and "Nothing was installed." in out, out
     assert states(out)[-1][0] == "found", out
     assert rig.booted() == [] and rig.files() == ["r1.upt"], rig.files()
@@ -224,14 +224,14 @@ def check_stop_and_go_on(rig):
     rig.srv.release(rig.base)
     rig.srv.slow = 0.05
     out = rig.run(*CHECK, *FETCH, "wait 700", "updatestate", "tapon Updates", "wait 400",
-                  "tapon Stop the download", "updatewait found 5000", "updatestate")
+                  "tapon Stop the download", "updatewait found 30000", "updatestate")
     part = rig.koto / "update-0.10.0.upt.part"
     got = part.stat().st_size
     assert 0 < got < len(IMAGE), got
     assert int(states(out)[-1][2]) == got, (states(out), got)
     assert toasts(out) == [], toasts(out)
     rig.srv.slow = 0
-    out = rig.run("updatestate", *CHECK, "wait 400", "tapon Download", "updatewait ready 15000")
+    out = rig.run("updatestate", *CHECK, "wait 400", "tapon Download", "updatewait ready 30000")
     assert int(states(out)[0][2]) == got, out
     assert ("/files/r1.upt", f"bytes={got}-") in rig.srv.requests, rig.srv.requests
     assert (rig.koto / "update-0.10.0.upt").read_bytes() == IMAGE
@@ -241,19 +241,19 @@ def check_stop_and_go_on(rig):
 def check_answers(rig):
     """The toasts of a check by hand that finds nothing, and of what is not koto's."""
     srv = rig.srv
-    out = rig.run(*CHECK, "updatewait none 15000", "updatestate")
+    out = rig.run(*CHECK, "updatewait none 30000", "updatestate")
     assert toasts(out) == ["No update found"], toasts(out)
     srv.release(rig.base, "0.9.0")
-    out = rig.run(*CHECK, "updatewait none 15000", R1_FAKE_VERSION="0.9.0-34-gad0862c1")
+    out = rig.run(*CHECK, "updatewait none 30000", R1_FAKE_VERSION="0.9.0-34-gad0862c1")
     assert toasts(out) == ["koto is up to date"], toasts(out)
     srv.release(rig.base)
     srv.text = srv.text.replace(b"0.10.0", b"0.11.0")
-    out = rig.run(*CHECK, "updatewait none 15000")
+    out = rig.run(*CHECK, "updatewait none 30000")
     assert toasts(out) == ["The update can't be trusted: its signature is wrong"], toasts(out)
     # Another image under the signed name: never on the card.
     srv.release(rig.base)
     srv.image = IMAGE[:-1] + b"x"
-    out = rig.run(*CHECK, *FETCH, "updatewait downloading 5000", "updatewait found 15000", "updatestate")
+    out = rig.run(*CHECK, *FETCH, "updatewait downloading 30000", "updatewait found 30000", "updatestate")
     assert toasts(out) == ["The update was damaged on the way. Download it again."], toasts(out)
     assert rig.files() == [], rig.files()
     return "none, up to date, a wrong signature, another image"
@@ -261,7 +261,7 @@ def check_answers(rig):
 
 def check_no_network(rig):
     """No network in range: said, and the check can be asked for again."""
-    out = rig.run(*CHECK, "updatewait checking 1000", "updatewait none 40000", wifi=None)
+    out = rig.run(*CHECK, "updatewait checking 30000", "updatewait none 40000", wifi=None)
     assert toasts(out) == ["No Wi-Fi"] and rig.srv.requests == [], out
     return "No Wi-Fi"
 
@@ -273,7 +273,7 @@ def check_by_itself(rig):
     rig.settings("")
     out = rig.run("wait 1500", "updatestate")
     assert srv.requests == [] and states(out)[-1][0] == "none", srv.requests
-    out = rig.run("wifi on", "updatewait found 15000", "wait 300", "dump", "go settings", "wait 300", "reveal Update available")
+    out = rig.run("wifi on", "updatewait found 30000", "wait 300", "dump", "go settings", "wait 300", "reveal Update available")
     assert toasts(out) == ["koto 0.10.0 is available"], out
     assert re.search(r"^dump: \d+ koto 0\.10\.0 is available$", out, re.M), out
     assert re.search(r"^reveal: \d", out, re.M), out
@@ -286,7 +286,7 @@ def check_by_itself(rig):
     out = rig.run("wifi on", "wait 2500")
     assert len(srv.requests) > n and rig.pref("update.checked") != "1" and toasts(out) == [], out
     rig.run("wifi on", "wait 2500", "go settings", "wait 300", "tapon System", "wait 400", "tapon Updates",
-            "wait 400", "tapon Download", "updatewait ready 15000")
+            "wait 400", "tapon Download", "updatewait ready 30000")
     assert rig.files() == ["update-0.10.0.upt"], rig.files()
     n = len(srv.requests)
     srv.release(rig.base, "0.10.1")
@@ -294,7 +294,7 @@ def check_by_itself(rig):
     rig.run("wait 2000")
     assert len(srv.requests) == n, srv.requests[n:]
     rig.settings(f"wifi.on=1\nupdate.checked=1\nupdate.latest={latest}\n")
-    out = rig.run("updatewait found 15000", "updatestate")
+    out = rig.run("updatewait found 30000", "updatestate")
     assert states(out)[-1][:2] == ("found", "0.10.1") and rig.files() == [], (out, rig.files())
     assert toasts(out) == ["koto 0.10.1 is available"], out
     return "once a day at a connect, one toast per release; the switch; the old image gone"

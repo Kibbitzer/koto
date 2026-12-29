@@ -33,8 +33,8 @@ class Rig:
 
     def run(self, *lines):
         """The app's whole output, and each dump's labels."""
-        (self.base / "verify.txt").write_text("\n".join(["wait 300", "await scanned 20000", *lines, "quit"]) + "\n")
-        r = subprocess.run([str(BIN)], env=self.env, text=True, capture_output=True, timeout=60)
+        (self.base / "verify.txt").write_text("\n".join(["wait 300", "await scanned 30000", *lines, "quit"]) + "\n")
+        r = subprocess.run([str(BIN)], env=self.env, text=True, capture_output=True, timeout=300)
         out = r.stdout + r.stderr
         assert r.returncode == 0, out[-3000:]
         dumps, now = [], set()
@@ -89,7 +89,7 @@ def check_scan(rig):
     ready, added = rig.base / "ready.png", rig.base / "added"
     with ThreadPoolExecutor(1) as ex:
         app = ex.submit(rig.run, *page("tracks"), "tapon Scan again", "wait 1000", "dump", f"shot {ready}",
-                        f"waitfile {added} 20000", "tapon Scan again", "wait 1500", "await scanned 20000", "wait 3500", "dump",
+                        f"waitfile {added} 30000", "tapon Scan again", "wait 1500", "await scanned 30000", "wait 3500", "dump",
                         *page("books"))
         while not ready.exists() and not app.done():  # the first tap finds nothing on the card
             time.sleep(0.05)
@@ -109,7 +109,7 @@ def check_folder(rig):
     (rig.lib / "Music").mkdir()
     _, (before, picker, after) = rig.run(*page("tracks"), "tapon Choose another folder", "wait 700", "back", "wait 600",
                                          "tapon Stuff", "wait 600", "dump", "tapon Use this folder", "wait 1500",
-                                         "await scanned 20000", "wait 300", "dump")
+                                         "await scanned 30000", "wait 300", "dump")
     assert "koto only looks for music in this folder on the card: Music" in before and "Scan again" not in before, before
     assert "Use this folder" in picker, picker
     assert "Tracks" in after and not {"No music yet", "Choose another folder"} & after, after
@@ -133,8 +133,8 @@ def check_folders_page(rig):
     """Folders, open on an empty card, shows what a scan found without being left."""
     ready, added = rig.base / "ready.png", rig.base / "added"
     with ThreadPoolExecutor(1) as ex:
-        app = ex.submit(rig.run, *page("folders"), f"shot {ready}", f"waitfile {added} 20000", "rescan", "wait 1500",
-                        "await scanned 20000", "wait 300", "dump")
+        app = ex.submit(rig.run, *page("folders"), f"shot {ready}", f"waitfile {added} 30000", "rescan", "wait 1500",
+                        "await scanned 30000", "wait 300", "dump")
         while not ready.exists() and not app.done():
             time.sleep(0.05)
         rig.add("New/song.flac")

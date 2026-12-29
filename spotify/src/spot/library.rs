@@ -215,7 +215,8 @@ async fn do_pl_create(ctx: &Arc<Ctx>, payload: &[u8]) -> Result<(String, String)
     }
     if ctx.fake.is_some() {
         fake_account::check(ctx).map_err(|c| (c, String::new()))?;
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let ms = if ctx.fake_account.slow("edit") { 4000 } else { 300 };
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
         if ctx.fake_account.failing("edit") {
             return Err((ErrCode::Server, "create-fail".into()));
         }

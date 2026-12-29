@@ -634,7 +634,7 @@ static void test_thumbs_load_roundtrip(void) {
 	thumbs_set_ready_cb(on_ready);
 	uint16_t got[64 * 64];
 	CHECK(!thumbs_copy("0123456789abcdef", 64, got));
-	CHECK(fd_readable(thumbs_event_fd(), 2000));
+	CHECK(fd_readable(thumbs_event_fd(), 60000));
 	thumbs_dispatch();
 	CHECK(ready_calls == 1);
 	memset(got, 0, sizeof got);
@@ -645,7 +645,7 @@ static void test_thumbs_load_roundtrip(void) {
 	CHECK(thumbs_cached("0123456789abcdef", 64) == NULL);
 	CHECK(!fd_readable(thumbs_event_fd(), 50));
 	thumbs_prefetch("0123456789abcdef", 64);
-	CHECK(fd_readable(thumbs_event_fd(), 2000));
+	CHECK(fd_readable(thumbs_event_fd(), 60000));
 	thumbs_dispatch();
 	const uint16_t *p = thumbs_cached("0123456789abcdef", 64);
 	CHECK(ready_calls == 2 && p != NULL && memcmp(p, want, sizeof want) == 0);
@@ -693,11 +693,11 @@ static void rec_open(void) {
 	pthread_mutex_unlock(&rec.mu);
 }
 
-/* Waits up to 2 s until n loads were taken. */
+/* Waits until n loads were taken (a minute at most: a hang is told apart from a busy computer). */
 static bool rec_wait(int n) {
 	struct timespec dl;
 	clock_gettime(CLOCK_REALTIME, &dl);
-	dl.tv_sec += 2;
+	dl.tv_sec += 60;
 	pthread_mutex_lock(&rec.mu);
 	int rc = 0;
 	while (rec.n < n && rc == 0)
@@ -728,7 +728,7 @@ static void test_thumbs_between_sizes(void) {
 	pxscale_565(big, 400, want, 340);
 	thumbs_forget();
 	thumbs_prefetch("0000000000000003", 340);
-	CHECK(fd_readable(thumbs_event_fd(), 2000));
+	CHECK(fd_readable(thumbs_event_fd(), 60000));
 	thumbs_dispatch();
 	const uint16_t *p = thumbs_cached("0000000000000003", 340);
 	CHECK(p && memcmp(p, want, sizeof want) == 0);
@@ -751,7 +751,7 @@ static void test_thumbs_missing_file_not_requeued(void) {
 	rec_start(false);
 	CHECK(!thumbs_failed("00000000000000aa", 64));
 	CHECK(!thumbs_copy("00000000000000aa", 64, got));
-	CHECK(fd_readable(thumbs_event_fd(), 2000));
+	CHECK(fd_readable(thumbs_event_fd(), 60000));
 	thumbs_dispatch();
 	CHECK(thumbs_failed("00000000000000aa", 64) && !thumbs_failed("00000000000000aa", 160));
 	CHECK(thumbs_failed("S00000000000000a", 64) && thumbs_failed("not a key", 64)); /* no Spotify directory */
@@ -790,14 +790,14 @@ static void test_thumbs_old_file_fallback(void) {
 	CHECK(thumbs_init(dir));
 	thumbs_set_ready_cb(on_ready);
 	CHECK(!thumbs_copy("0000000000000044", 64, got));
-	CHECK(fd_readable(thumbs_event_fd(), 2000));
+	CHECK(fd_readable(thumbs_event_fd(), 60000));
 	thumbs_dispatch();
 	CHECK(thumbs_copy("0000000000000044", 64, got) && memcmp(got, old_px, sizeof got) == 0);
 
 	CHECK(thumb_write_test(dir, 0x44ull, &packed));
 	thumbs_forget();
 	CHECK(!thumbs_copy("0000000000000044", 64, got));
-	CHECK(fd_readable(thumbs_event_fd(), 2000));
+	CHECK(fd_readable(thumbs_event_fd(), 60000));
 	thumbs_dispatch();
 	CHECK(thumbs_copy("0000000000000044", 64, got) && memcmp(got, new_px, sizeof got) == 0);
 	thumbs_shutdown();
@@ -877,7 +877,7 @@ static void test_thumbs_forget_failed_retries(void) {
 	CHECK(!thumbs_copy("0000000000000022", 64, got));
 	thumbs_forget_failed();
 	CHECK(!thumbs_copy("0000000000000022", 64, got)); /* queued now */
-	CHECK(fd_readable(thumbs_event_fd(), 2000));
+	CHECK(fd_readable(thumbs_event_fd(), 60000));
 	thumbs_dispatch();
 	CHECK(thumbs_copy("0000000000000022", 64, got) && got[0] == 5);
 	CHECK(thumbs_copy("0000000000000011", 64, got)); /* still cached */

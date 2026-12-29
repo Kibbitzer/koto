@@ -226,8 +226,7 @@ static void test_playpoint_engine_device_failure(void) {
 	playpoint_start(&p, 1, 1500);
 	engine_cmd_t resume = {.type = CMD_RESUME};
 	CHECK(engine_cmd(e, &resume));
-	struct timespec t0, t;
-	clock_gettime(CLOCK_MONOTONIC, &t0);
+	int64_t t0 = test_now_ms();
 	bool stopped = false, errored = false;
 	while (!stopped) {
 		engine_event_t ev;
@@ -236,8 +235,7 @@ static void test_playpoint_engine_device_failure(void) {
 			errored |= ev.type == EV_ERROR;
 			stopped |= errored && ev.type == EV_STATE && ev.state == ENGINE_STOPPED;
 		}
-		clock_gettime(CLOCK_MONOTONIC, &t);
-		if (stopped || t.tv_sec - t0.tv_sec > 3) break;
+		if (stopped || test_now_ms() - t0 > 4000) break;
 		struct pollfd pf = {.fd = engine_event_fd(e), .events = POLLIN};
 		poll(&pf, 1, 100);
 	}

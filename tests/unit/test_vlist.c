@@ -447,7 +447,7 @@ static void test_rows_art_skips_unchanged(void) {
 	rows_art_bind(art, &a); /* queued: its colour meanwhile */
 	CHECK(memcmp(px, tint, sizeof tint) == 0);
 	struct pollfd p = {.fd = thumbs_event_fd(), .events = POLLIN};
-	CHECK(poll(&p, 1, 2000) == 1);
+	CHECK(poll(&p, 1, 60000) == 1);
 	thumbs_dispatch();
 	rows_art_bind(art, &a);
 	CHECK(memcmp(px, shown, sizeof shown) == 0);

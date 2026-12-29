@@ -22,17 +22,11 @@ static struct {
 	library_t *l;
 } env;
 
-static int64_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static bool scan_done(library_t *l) {
 	if (!library_scan_start(l)) return false;
 	struct pollfd p = {.fd = library_event_fd(l), .events = POLLIN};
-	int64_t deadline = now_ms() + 60000;
-	while (now_ms() < deadline) {
+	int64_t deadline = test_now_ms() + 60000;
+	while (test_now_ms() < deadline) {
 		poll(&p, 1, 1000);
 		lib_event_t ev;
 		while (library_poll_event(l, &ev)) {
@@ -351,7 +345,7 @@ static void test_library_search_long_input(void) {
 
 /* The next result, waiting at most 10 s. */
 static bool job_result(searchjob_t *j, lib_search_t *res, char *text, size_t cap, bool *ok) {
-	for (int64_t end = now_ms() + 10000; now_ms() < end; usleep(2000))
+	for (int64_t end = test_now_ms() + 10000; test_now_ms() < end; usleep(2000))
 		if (searchjob_take(j, res, text, cap, ok)) return true;
 	return false;
 }

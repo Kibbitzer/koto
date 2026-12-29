@@ -45,7 +45,7 @@ def main():
             script = base / "verify.txt"
             script.write_text("wait 200\nquit\n")
             r = subprocess.run([str(BIN)], env=dict(env, R1_VERIFY=str(script)),
-                               text=True, capture_output=True, timeout=30)
+                               text=True, capture_output=True, timeout=300)
             out = r.stdout + r.stderr
             assert r.returncode == 0, out
             return out

@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -269,7 +270,13 @@ static void on_changed(lv_event_t *e) {
 		lv_timer_reset(s.debounce);
 		return;
 	}
-	s.debounce = lv_timer_create(debounce_fired, DEBOUNCE_MS, NULL);
+	uint32_t ms = DEBOUNCE_MS;
+#ifdef R1_HOST
+	/* A host check puts a finger on a result in time, before the next results replace it. */
+	const char *slow = getenv("R1_SEARCH_DEBOUNCE_MS");
+	if (slow) ms = (uint32_t)atoi(slow);
+#endif
+	s.debounce = lv_timer_create(debounce_fired, ms, NULL);
 	lv_timer_set_repeat_count(s.debounce, 1);
 }
 

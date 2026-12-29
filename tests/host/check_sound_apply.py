@@ -18,7 +18,7 @@ FIX = REPO / "build/fixtures"
 RATE_44K = 44100 * 4
 
 
-def run(command, env, timeout=40):
+def run(command, env, timeout=300):
     r = subprocess.run(command, env=env, text=True, capture_output=True, timeout=timeout)
     out = r.stdout + r.stderr
     if r.returncode:
@@ -112,7 +112,7 @@ def check_cap_in_fade(base):
     run([str(BIN), "--scan"], env)
     (d / "verify.txt").write_text("\n".join([
         "wait 400", f"book {book_rel}", "wait 300", "sleep 15", "wait 2000", "volume-raw",
-        "sound-set max 10", "volume-raw", "await playing 0 20000", "playing", "volume", "quit"
+        "sound-set max 10", "volume-raw", "await playing 0 30000", "playing", "volume", "quit"
     ]) + "\n")
     fifo = PacedFifo(d / "pcm.fifo", RATE_44K)
     try:

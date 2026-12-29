@@ -31,10 +31,17 @@ end
 EOS
 }
 
-run() { # state_dir [args...]
-	local d=$1
-	shift
-	R1_STATE_DIR=$d timeout 3 "$bin" "$@" >"$tmp/log" 2>&1
+# Ended by SIGTERM 2 s of the app's time after the start (the script's wait; "playing" says it is over).
+printf '%s\n' 'wait 2000' 'playing' 'wait 600000' >"$tmp/verify.txt"
+run() { # state_dir
+	local i
+	R1_STATE_DIR=$1 R1_VERIFY=$tmp/verify.txt "$bin" >"$tmp/log" 2>&1 &
+	for ((i = 0; i < 600; i++)); do
+		grep -q '^playing: ' "$tmp/log" && break
+		sleep 0.1
+	done
+	kill "$!"
+	wait "$!"
 }
 
 check_same() { # name dir

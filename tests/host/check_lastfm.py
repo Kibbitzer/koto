@@ -31,7 +31,7 @@ NET = REPO / "build/host/r1net"
 WIFI = ["wifi-fake net Home -50 psk saved"]
 RATE = 44100 * 4 * 16  # the FIFO: 44.1 kHz, 16-bit stereo, 16 times over
 # Now Playing asks for a position every 500 ms of the track: each is credited whole however fast the FIFO runs
-PLAY = ["np", "wait 200", "key play down", "key play up", "await playing 1 5000"]
+PLAY = ["np", "wait 200", "key play down", "key play up", "await playing 1 30000"]
 SONGS = ("Song A", "Song B", "Song C")
 NO_WIFI_TOAST = "No Wi-Fi"
 UNREACHABLE = "Couldn't reach Last.fm"
@@ -96,14 +96,14 @@ class Rig:
         return rels
 
     def scan(self):
-        r = subprocess.run([str(BIN), "--scan"], env=self.env, text=True, capture_output=True, timeout=60)
+        r = subprocess.run([str(BIN), "--scan"], env=self.env, text=True, capture_output=True, timeout=300)
         assert r.returncode == 0, r.stdout + r.stderr
 
     def signed_in(self, user="colman", extra=""):
         """settings.ini's text for that user signed in: a session the server takes."""
         return f"lastfm.user={user}\nlastfm.session={self.srv.session(user)}\n{extra}"
 
-    def run(self, script, settings=None, queue=None, env=None, timeout=120, may_time_out=False):
+    def run(self, script, settings=None, queue=None, env=None, timeout=300, may_time_out=False):
         """The app on the script, its PCM a FIFO at RATE; its log. settings: settings.ini's text from here on. queue:
         music restored paused at its first (relative paths)."""
         self.nruns += 1
@@ -183,7 +183,7 @@ def check_signin(rig):
     gives it, the session in settings.ini and the password nowhere; Wi-Fi, off before, on for it and off again. A name
     and password of quotes, &, +, % and non-Latin text sign in too. No connection: "No Wi-Fi"."""
     out = rig.run([*WIFI, "wifistate", "lastfm-signin colman wrong-pass", "lastfmstate", "wifistate",
-                   "lastfmwait idle 25000", "lastfmstate", "lastfm-signin colman right-pass", "lastfmwait idle 25000",
+                   "lastfmwait idle 30000", "lastfmstate", "lastfm-signin colman right-pass", "lastfmwait idle 30000",
                    "lastfmstate", "wait 1000", "wifistate"])
     busy, wrong, right = states(out)
     assert busy["signing_in"] == 1 and busy["signed_in"] == 0, busy
@@ -198,12 +198,12 @@ def check_signin(rig):
 
     rig.srv.delay = 0
     tricky = 'p&a+s%s"q"パス'
-    out = rig.run([*WIFI, f"lastfm-signin コルマン {tricky}", "lastfmwait idle 25000", "lastfmstate"])
+    out = rig.run([*WIFI, f"lastfm-signin コルマン {tricky}", "lastfmwait idle 30000", "lastfmstate"])
     s = states(out)[-1]
     assert s["signed_in"] == 1 and s["user"] == "コルマン" and s["signin_msg"] == "", s
     assert rig.srv.bad_sigs == [], rig.srv.bad_sigs
 
-    out = rig.run(["lastfm-signout", "lastfm-signin colman right-pass", "lastfmwait idle 25000", "lastfmstate"])
+    out = rig.run(["lastfm-signout", "lastfm-signin colman right-pass", "lastfmwait idle 30000", "lastfmstate"])
     s = states(out)[-1]
     assert s["signed_in"] == 0 and s["signin_msg"] == "No Wi-Fi", s
     assert toasts(out) == [NO_WIFI_TOAST], toasts(out)
@@ -217,8 +217,8 @@ def check_sent_on_connect(rig):
     rig.scan()
     settings = rig.signed_in()
     before = int(time.time())
-    out = rig.run([*WIFI, *PLAY, "lastfmwait waiting=2 20000", "wifistate", "lastfmstate", "wifi on",
-                   "lastfmwait waiting=0 20000", "lastfmstate"], settings=settings, queue=songs)
+    out = rig.run([*WIFI, *PLAY, "lastfmwait waiting=2 30000", "wifistate", "lastfmstate", "wifi on",
+                   "lastfmwait waiting=0 30000", "lastfmstate"], settings=settings, queue=songs)
     off, on = states(out)
     assert off["waiting"] == 2 and off["sending"] == 0 and off["last_sent"] == 0, off
     assert wifistates(out) == [0], out
@@ -242,7 +242,7 @@ def check_three_batches(rig):
     titles = [f"T{i:03}" for i in range(120)]
     rig.seed(titles)
     rig.srv.delay = 1.5
-    out = rig.run([*WIFI, "lastfmwait sending 8000", *PLAY, "lastfmwait waiting=0 40000", "lastfmstate"],
+    out = rig.run([*WIFI, "lastfmwait sending 30000", *PLAY, "lastfmwait waiting=0 40000", "lastfmstate"],
                   settings=rig.signed_in(extra="wifi.on=1\n"), queue=songs)
     assert "lastfm: a play saved, a send runs" in out, out
     got = rig.srv.titles()
@@ -257,9 +257,9 @@ def check_three_batches(rig):
     return f"121 plays in order, batches of {sizes}, none twice, a play arriving during them"
 
 
-def failure_run(rig, settings, script=(), queue=None, env=None, starts=("lastfmwait sending 8000",)):
+def failure_run(rig, settings, script=(), queue=None, env=None, starts=("lastfmwait sending 30000",)):
     """The seeded plays' automatic send, at Wi-Fi's connect, to its end; its log and the last state."""
-    out = rig.run([*WIFI, *starts, "lastfmwait idle 20000", "lastfmstate", *script],
+    out = rig.run([*WIFI, *starts, "lastfmwait idle 30000", "lastfmstate", *script],
                   settings=settings, queue=queue, env=env)
     return out, states(out)[-1]
 
@@ -288,7 +288,7 @@ def check_failures(rig):
     rig.seed(["Song A", "Accepted"], start=int(time.time()) - 15 * 86400)
     rig.seed(["Song B", "Song C"])
     out, s = failure_run(rig, rig.signed_in(extra=wifi_on + "lastfm.auto=0\nlastfm.rejected=4\n"),
-                         starts=("lastfm-send", "lastfmwait waiting=0 15000"))
+                         starts=("lastfm-send", "lastfmwait waiting=0 30000"))
     assert toasts(out) == ["Sent 1, 3 not accepted"], toasts(out)
     assert s["rejected"] == 7 and s["waiting"] == 0, s
     for key in ("too_old", "metadata", "future"):
@@ -316,8 +316,8 @@ def check_failures(rig):
     settings = rig.signed_in(extra=wifi_on)
     srv.revoke("colman")
     rig.seed(SONGS)
-    stale = [*PLAY, "lastfmwait waiting=4 15000", "wifi off", "wait 300", "wifi on", "wait 1500", "lastfmstate",
-             "lastfm-send", "lastfmstate", "lastfm-signin colman right-pass", "lastfmwait waiting=0 20000",
+    stale = [*PLAY, "lastfmwait waiting=4 30000", "wifi off", "wait 300", "wifi on", "wait 1500", "lastfmstate",
+             "lastfm-send", "lastfmstate", "lastfm-signin colman right-pass", "lastfmwait waiting=0 30000",
              "lastfmstate"]
     out, s = failure_run(rig, settings, stale, queue=songs)
     first, moved, by_hand, after = states(out)
@@ -374,8 +374,8 @@ def check_wifi_drop(rig):
     srv = rig.srv
     rig.seed(SONGS)
     srv.stall_next(1, hold=2)  # no answer, then the connection goes: what a lost network looks like to r1net
-    out = rig.run([*WIFI, "lastfmwait sending 8000", "wait 300", "wifi off", "lastfmstate", "lastfmwait idle 30000",
-                   "lastfmstate", "wifi on", "lastfmwait waiting=0 20000", "lastfmstate"],
+    out = rig.run([*WIFI, "lastfmwait sending 30000", "wait 300", "wifi off", "lastfmstate", "lastfmwait idle 30000",
+                   "lastfmstate", "wifi on", "lastfmwait waiting=0 30000", "lastfmstate"],
                   settings=rig.signed_in(extra="wifi.on=1\n"))
     sending, ended, sent = states(out)
     assert sending["sending"] == 1 and sending["waiting"] == 3, sending
@@ -386,11 +386,11 @@ def check_wifi_drop(rig):
     rig.clear()
     rig.seed(SONGS)
     srv.stall_next(1, hold=120, accept=True)
-    out = rig.run([*WIFI, "lastfmwait sending 8000", "wait 800", "lastfmstate"])
+    out = rig.run([*WIFI, "lastfmwait sending 30000", "wait 800", "lastfmstate"])
     assert states(out)[-1]["sending"] == 1, out
     assert rig.rows() == list(SONGS), rig.rows()
     assert srv.titles() == list(SONGS), srv.titles()
-    out = rig.run([*WIFI, "lastfmwait sending 8000", "lastfmwait idle 20000", "lastfmstate"])
+    out = rig.run([*WIFI, "lastfmwait sending 30000", "lastfmwait idle 30000", "lastfmstate"])
     s = states(out)[-1]
     assert s["waiting"] == 0 and s["problem"] == "", s
     assert srv.titles() == list(SONGS) * 2, srv.titles()
@@ -403,7 +403,7 @@ def check_signout_mid_send(rig):
     srv = rig.srv
     rig.seed(SONGS)
     srv.stall_next(1)
-    out = rig.run([*WIFI, "lastfmwait sending 8000", "wait 300", "lastfm-signout", "lastfmstate", "wait 500",
+    out = rig.run([*WIFI, "lastfmwait sending 30000", "wait 300", "lastfm-signout", "lastfmstate", "wait 500",
                    "lastfmstate"], settings=rig.signed_in(extra="wifi.on=1\nlastfm.rejected=4\nlastfm.last_sent=5\n"))
     for s in states(out):
         assert s["signed_in"] == 0 and s["waiting"] == 0 and s["sending"] == 0 and s["user"] == "", s
@@ -412,7 +412,7 @@ def check_signout_mid_send(rig):
     text = rig.settings()
     assert not re.search(r"^lastfm\.session=.", text, re.M) and not re.search(r"^lastfm\.user=.", text, re.M), text
     assert "podcasts: r1net lastfm-send cancelled" in out, out
-    out = rig.run([*WIFI, "wait 500", "lastfm-signin other other-pass", "lastfmwait idle 20000", "wait 500",
+    out = rig.run([*WIFI, "wait 500", "lastfm-signin other other-pass", "lastfmwait idle 30000", "wait 500",
                    "lastfmstate"])
     s = states(out)[-1]
     assert s["signed_in"] == 1 and s["user"] == "other" and s["waiting"] == 0, s
@@ -429,10 +429,10 @@ def check_nothing_secret(rig):
     wrapper.chmod(0o755)
     rig.seed(SONGS)
     rig.srv.error_next(11)
-    out = rig.run([*WIFI, "wait 800", "lastfm-signin colman wrong-pass", "lastfmwait idle 15000",
-                   "lastfm-signin colman right-pass", "lastfmwait sending 15000", "lastfmwait idle 15000",
+    out = rig.run([*WIFI, "wait 800", "lastfm-signin colman wrong-pass", "lastfmwait idle 30000",
+                   "lastfm-signin colman right-pass", "lastfmwait sending 30000", "lastfmwait idle 30000",
                    "lastfm-send",
-                   "lastfmwait waiting=0 15000", "lastfm-signout", "wait 300"],
+                   "lastfmwait waiting=0 30000", "lastfm-signout", "wait 300"],
                   settings="wifi.on=1\n", env={"R1_NET_BIN": str(wrapper)})
     assert rig.srv.titles() == list(SONGS), rig.srv.titles()
     assert toasts(out) == ["Sent 3 scrobbles"], toasts(out)

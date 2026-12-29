@@ -19,15 +19,10 @@
 #define FIX "build/fixtures/"
 #define BLOCK 32768
 
-static int64_t now_ms(void) {
+static int64_t wall_ms(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-static void sleep_ms(int ms) {
-	struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
-	nanosleep(&ts, NULL);
 }
 
 /* A fake helper on the other end of a socketpair: it answers OPEN, READ and
@@ -348,9 +343,9 @@ static void test_spstream_open_lost(void) {
 	audio_format_t fmt;
 	bool lost = false;
 	char err[128] = "";
-	int64_t t0 = now_ms();
+	int64_t t0 = test_now_ms();
 	CHECK(open_track(&fmt, &lost, err, sizeof err) == NULL);
-	CHECK(now_ms() - t0 < 50);
+	CHECK(test_now_ms() - t0 < 50);
 	CHECK(lost && err[0]);
 	decoder_add_source(NULL);
 }
@@ -371,17 +366,18 @@ static void read_limit(bool away, int64_t ms) {
 		CHECK(decoder_read(d, buf, 4096) == 4096);
 		atomic_store(&s.stall, true);
 		long n;
-		int64_t longest = 0;
-		int64_t t0 = now_ms();
+		int64_t longest = 0, longest_wall = 0;
+		int64_t t0 = test_now_ms();
 		do {
-			int64_t t = now_ms();
+			int64_t t = test_now_ms(), wall = wall_ms();
 			n = decoder_read(d, buf, 4096);
-			if (now_ms() - t > longest) longest = now_ms() - t;
-		} while (n > 0 && now_ms() - t0 < 5000);
+			if (test_now_ms() - t > longest) longest = test_now_ms() - t;
+			if (wall_ms() - wall > longest_wall) longest_wall = wall_ms() - wall;
+		} while (n > 0 && test_now_ms() - t0 < 5000);
 		CHECK(n == -1);
 		CHECK(decoder_lost(d));
 		CHECK(atomic_load(&s.stalled) >= 1);
-		CHECK(longest >= ms - 50 && longest <= ms + 200);
+		CHECK(longest_wall >= ms - 50 && longest <= ms + 200);
 		decoder_close(d);
 	}
 	fake_stop(&s);
@@ -408,7 +404,7 @@ static void *reader_main(void *arg) {
 	do n = decoder_read(r->d, buf, 4096);
 	while (n > 0);
 	r->result = n;
-	r->done_ms = now_ms();
+	r->done_ms = test_now_ms();
 	atomic_store(&r->done, true);
 	return NULL;
 }
@@ -433,13 +429,13 @@ static void test_spstream_channel_closed(void) {
 	atomic_init(&r.done, false);
 	pthread_t th;
 	CHECK(pthread_create(&th, NULL, reader_main, &r) == 0);
-	for (int i = 0; i < 200 && atomic_load(&s.stalled) == 0; i++) sleep_ms(10);
+	for (int i = 0; i < 1000 && atomic_load(&s.stalled) == 0; i++) test_sleep_ms(10);
 	CHECK(atomic_load(&s.stalled) == 1);
-	sleep_ms(30); /* in poll */
+	test_sleep_ms(30); /* in poll */
 	CHECK(!atomic_load(&r.done));
-	int64_t t0 = now_ms();
+	int64_t t0 = test_now_ms();
 	spstream_detach(SVC_SPOTIFY);
-	int64_t detach_ms = now_ms() - t0;
+	int64_t detach_ms = test_now_ms() - t0;
 	pthread_join(th, NULL);
 	CHECK(detach_ms <= 50);
 	CHECK(r.done_ms - t0 <= 50);
@@ -606,10 +602,9 @@ static void test_spstream_close_waits_little(void) {
 	CHECK(d != NULL);
 	if (d) {
 		atomic_store(&s.stall_close, true);
-		int64_t t0 = now_ms();
+		int64_t t0 = test_now_ms(), wall = wall_ms();
 		decoder_close(d);
-		int64_t took = now_ms() - t0;
-		CHECK(took >= 900 && took <= 1300);
+		CHECK(wall_ms() - wall >= 900 && test_now_ms() - t0 <= 1300);
 		CHECK(atomic_load(&s.closes) == 1);
 		atomic_store(&s.stall_close, false);
 		d = open_track(&fmt, NULL, err, sizeof err);

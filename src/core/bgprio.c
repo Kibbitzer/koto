@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -29,6 +30,7 @@ static bool lower(void) {
 }
 
 void bgprio(const char *who) {
+	prctl(PR_SET_NAME, who, 0, 0, 0); /* as top shows it */
 	if (!lower()) fprintf(stderr, "%s: the worker keeps its priority: %s\n", who, strerror(errno));
 }
 

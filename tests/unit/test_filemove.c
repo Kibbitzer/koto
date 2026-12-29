@@ -72,19 +72,13 @@ static bool exists(const env_t *e, const char *rel) {
 	return lstat(p, &st) == 0;
 }
 
-static int64_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* A whole scan, its covers pass too: true when it ended in LIB_SCAN_DONE and nothing runs any more. */
 static bool scan(library_t *l) {
 	if (!library_scan_start(l)) return false;
 	bool done = false;
-	int64_t deadline = now_ms() + 60000;
+	int64_t deadline = test_now_ms() + 60000;
 	struct pollfd p = {.fd = library_event_fd(l), .events = POLLIN};
-	while ((library_scan_running(l) || !done) && now_ms() < deadline) {
+	while ((library_scan_running(l) || !done) && test_now_ms() < deadline) {
 		poll(&p, 1, 100);
 		lib_event_t ev;
 		while (library_poll_event(l, &ev))
@@ -1559,8 +1553,8 @@ static void test_filemove_follow_during_scan(void) {
 		CHECK(has_history(&e, "A/2.flac", true, 2) && reads(&e, LIST, "../A/1.flac\n") && !nothing_waits(&e));
 		CHECK(library_writer_commit(w));
 		library_writer_close(w);
-		int64_t end = now_ms() + 60000;
-		while (library_scan_running(e.lib) && now_ms() < end) usleep(1000);
+		int64_t end = test_now_ms() + 60000;
+		while (library_scan_running(e.lib) && test_now_ms() < end) usleep(1000);
 		lib_event_t ev;
 		while (library_poll_event(e.lib, &ev)) {}
 		CHECK(!follow(&e) && reads(&e, LIST, "../A/2.flac\n"));

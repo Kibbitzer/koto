@@ -13,8 +13,8 @@
  * SLEEP_REARMED and pauses on SLEEP_FIRE. */
 
 typedef enum { SLEEP_OFF, SLEEP_MINUTES, SLEEP_END_OF_CHAPTER, SLEEP_END_OF_QUEUE } sleep_kind_t;
-/* SLEEP_REARMED: an END_OF_QUEUE fade was undone (the end no longer plays, or is further off): the user's level
- * goes back. */
+/* SLEEP_REARMED: an END_OF_CHAPTER or END_OF_QUEUE fade was undone (the chapter or end no longer plays, or is
+ * further off than SLEEP_FADE_MS): the user's level goes back. */
 typedef enum { SLEEP_NONE, SLEEP_FADE_STEP, SLEEP_FIRE, SLEEP_REARMED } sleep_action_t;
 
 typedef struct {
@@ -56,7 +56,8 @@ void sleep_off(sleeptimer_t *t);
  * follows fade_ms between them); at end_ms returns SLEEP_FIRE and goes OFF.
  * For END_OF_CHAPTER: the fade starts SLEEP_FADE_MS before the chapter's end (chapter_left_ms) and FIRE comes
  * when chapter_left_ms reaches 0 or the playing chapter is past t->chapter. Its first tick inside the fade
- * returns SLEEP_FADE_STEP even at level 10 (full volume), so the glue knows the fade has begun.
+ * returns SLEEP_FADE_STEP even at level 15 (full volume), so the glue knows the fade has begun; once begun,
+ * a tick before t->chapter or with chapter_left_ms > SLEEP_FADE_MS resets the fade and returns SLEEP_REARMED.
  * For END_OF_QUEUE: the same over chapter_left_ms as the end's left (UINT64_MAX while it is not playing);
  * playing_chapter is not read. The glue calls sleep_queue_tick, which decides that left. */
 sleep_action_t sleep_tick(sleeptimer_t *t, uint64_t now_ms, size_t playing_chapter, uint64_t chapter_left_ms);
@@ -80,6 +81,9 @@ sleep_action_t sleep_queue_tick(sleeptimer_t *t, uint64_t now_ms, const sleep_qu
 bool sleep_extend(sleeptimer_t *t, uint64_t now_ms);
 
 void sleep_chapter_moved(sleeptimer_t *t, size_t new_chapter); /* END_OF_CHAPTER re-arms to it */
+/* Re-arms an END_OF_CHAPTER or END_OF_QUEUE fade so an explicit seek or track
+ * move can raise the fade level once without later position jitter doing so. */
+void sleep_fade_reset(sleeptimer_t *t);
 /* A button's step: the minutes to set with left_ms to go (0: off): 15 more, to 60 at the most; 0, off, from 60. A part
  * of a minute counts as one, so that steps in a row are 15, 30, 45, 60, off. */
 int sleep_step_minutes(uint64_t left_ms, uint64_t minute_ms);

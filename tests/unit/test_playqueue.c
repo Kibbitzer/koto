@@ -546,6 +546,9 @@ static void test_pq_next_order(void) {
 	CHECK(order_is(&q, (size_t[]){0, 1, 3, 2}, 4));
 	pq_set_repeat(&q, REPEAT_ALL);
 	CHECK(pq_jump(&q, 3) && pq_advance(&q, false) == 0 && pq_next_pos(&q) == 1); /* a wrap forgets */
+	CHECK(pq_insert_next(&q, 4, 1) && pq_back(&q) == 2); /* backwards wrap forgets too */
+	CHECK(pq_jump(&q, 0) && pq_insert_next(&q, 5, 1));
+	CHECK(pq_peek(&q) == 5);
 	pq_free(&q);
 }
 
@@ -628,6 +631,24 @@ static void test_pq_next_shuffle(void) {
 	pq_free(&q);
 }
 
+/* The engine can reach the last Play next track before the shuffle
+ * command arrives. Both copies must agree even after Previous. */
+static void test_pq_shuffle_at_last_play_next(void) {
+	playqueue_t app, ahead;
+	pq_init(&app, 40, 10);
+	CHECK(pq_insert_next(&app, 40, 1));
+	pq_copy(&ahead, &app);
+	CHECK(pq_advance(&ahead, false) == 40);
+	pq_set_shuffle(&ahead, true, 7, 10);
+	pq_set_shuffle(&app, true, 7, 10);
+	CHECK(pq_advance(&app, false) == 40);
+	CHECK(order_is(&ahead, app.order, app.n) && ahead.pos == app.pos && pq_peek(&ahead) == pq_peek(&app));
+	CHECK(pq_back(&ahead) == 10 && pq_back(&app) == 10);
+	CHECK(pq_next_pos(&ahead) == pq_next_pos(&app));
+	pq_free(&ahead);
+	pq_free(&app);
+}
+
 /* Undo: a batch goes by its track numbers, wherever it is; the current track and the rest stay in order. */
 static void test_pq_remove_tracks(void) {
 	playqueue_t q;
@@ -657,6 +678,7 @@ void run_playqueue_tests(void) {
 	RUN(test_pq_next_order);
 	RUN(test_pq_next_edits);
 	RUN(test_pq_next_shuffle);
+	RUN(test_pq_shuffle_at_last_play_next);
 	RUN(test_peek_matches_advance);
 	RUN(test_linear_advance_to_end);
 	RUN(test_repeat_all_wraps);

@@ -91,6 +91,7 @@ long pq_back(playqueue_t *q) {
 		q->pos--;
 	} else if (q->repeat == REPEAT_ALL) {
 		q->pos = q->n - 1;
+		q->next_at = q->next_end = 0;
 	}
 	return (long)q->order[q->pos];
 }
@@ -301,7 +302,9 @@ static void lined_free(lined_t *l) {
 /* The lined up tracks from position `from` on, but for `but`. None when out of memory: they are then as any other. */
 static lined_t lined_take(const playqueue_t *q, size_t from, size_t but) {
 	lined_t l = {0};
-	if (!next_live(q) || q->pos + 1 == q->next_end) return l;
+	/* With an earlier shuffle anchor, from includes the current track.
+	 * It can be the last one lined up, already playing in the engine. */
+	if (!next_live(q) || q->next_at == q->next_end || from >= q->next_end) return l;
 	size_t max = 0;
 	for (size_t i = 0; i < q->n; i++)
 		if (q->list[i] > max) max = q->list[i];
@@ -348,6 +351,9 @@ void pq_set_shuffle(playqueue_t *q, bool on, uint32_t seed, size_t first) {
 	if (find_in(q->list, q->n, first) == q->n) first = cur;
 	/* The anchor first, then the tracks lined up (behind the current one, when that is not the anchor), every other
 	 * track after them in list order, then Fisher-Yates over those. */
+	/* Previous must still find a Play next track that started while
+	 * the shuffle command was on its way from the app. */
+	bool cur_lined = first != cur && q->pos >= q->next_at && q->pos < q->next_end;
 	lined_t l = lined_take(q, first == cur ? q->pos + 1 : q->pos, first);
 	q->order[k++] = first;
 	for (size_t m = 0; m < l.n; m++) q->order[k++] = l.track[m];
@@ -362,7 +368,7 @@ void pq_set_shuffle(playqueue_t *q, bool on, uint32_t seed, size_t first) {
 		q->order[j] = t;
 	}
 	q->pos = pq_find(q, cur);
-	q->next_at = l.n ? q->pos + 1 : 0;
+	q->next_at = l.n ? q->pos + (cur_lined ? 0 : 1) : 0;
 	q->next_end = l.n ? base : 0;
 	lined_free(&l);
 }

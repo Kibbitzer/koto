@@ -155,7 +155,7 @@ typedef struct {
 
 	/* The queue is the book with this key (lib_book_t.key), "" for any other
 	 * queue. Its place goes to user.db at the state file's save moments, but
-	 * only once it has played since it was queued or restored (book_played):
+	 * once played or deliberately repositioned since it was queued or restored (book_played):
 	 * a book restored at start-up, or one that has played to its end, is not
 	 * rewritten by the saves that follow. */
 	char book[512];
@@ -169,16 +169,15 @@ typedef struct {
 	 * episode playing (episode_of): the key follows it at each track change (episode_leave, episode_follow), and
 	 * its place and paused_at are its episodes row's. ep and ep_show: the key's row, as read when it became the
 	 * key (ep.id 0: none), and the show's. ep_at: the index in paths of the key's file, the one playing (set when
-	 * the queue is made or restored, and at each EV_TRACK). ep_moved: the player itself sent the queue to another
-	 * track (CMD_NEXT, CMD_PREV, CMD_JUMP), whose EV_TRACK has not come: the episode left had its place saved at
-	 * the send, where one the engine moved on from by itself played out. qeps: the rows of the queue's files as
-	 * read when it was made, for their titles (player_episode_queued). */
+	 * the queue is made or restored, and at each EV_TRACK). ep_move_seq: the move sequence of the latest
+	 * CMD_NEXT/CMD_PREV/CMD_JUMP sent in a show queue whose EV_TRACK has not yet caught up (0 when settled):
+	 * the episode left had its place saved at the send, where one the engine moved on from by itself played out.
+	 * qeps: the rows of the queue's files as read when it was made, for their titles (player_episode_queued). */
 	ud_episode_t ep;
 	ud_show_t ep_show;
 	bool ep_stranger; /* the key's row was found to be another file's (logged once a queue) */
 	size_t ep_at;
-	bool ep_moved;
-	bool ep_moved_back; /* that move was a Previous, which may restart the same one (its EV_TRACK the same file's) */
+	uint64_t ep_move_seq; /* nonzero while a show-queue move command is unacknowledged */
 	bool ep_unheard; /* the sleep timer's end of an episode put the next one back unheard: no rewind for its pause */
 	bool ep_fresh; /* the queue moved on by itself to the episode playing, and no event has come since */
 	uint64_t ep_start_ms; /* where episode_follow started the episode playing (its place, or 0) */
@@ -616,7 +615,7 @@ static void save_book(bool stopped) {
 	if (!ep && !library_rel(app.lib, app.paths[i], b.file, sizeof b.file)) return;
 	ud_episode_t row;
 	/* Moved by the player: saved at the send (episode_moving); the place may be the next file's already. */
-	if (ep && app.ep_moved) return;
+	if (ep && app.ep_move_seq) return;
 	if (ep && !episode_row(ep, &row)) return; /* its row gone, or another's */
 	int64_t now = (int64_t)time(NULL);
 	b.pos_ms = app.book_ended ? file_ms : app.pt.pos_ms;
@@ -646,8 +645,7 @@ static void leave_book(bool same) {
 	app.book_ended = false;
 	app.mark_guard = false;
 	app.rewind_next_ms = 0;
-	app.ep_moved = false;
-	app.ep_moved_back = false;
+	app.ep_move_seq = 0;
 	qeps_take(NULL, 0);
 }
 
@@ -791,6 +789,7 @@ static void queue_started(size_t index) {
 	app.queued = true;
 	app.restoring = false;
 	app.book_ended = false;
+	app.seek_pending = false;
 	playpoint_start(&app.pt, index, 0);
 }
 
@@ -996,16 +995,17 @@ static void seek_sent(uint64_t ms);
 
 /* The player itself just sent a show queue to another track (CMD_NEXT, CMD_PREV, CMD_JUMP): the episode left keeps
  * its place, saved now while the place is still its, and is not marked played at the EV_TRACK. */
-static void episode_moving(bool back) {
+static void episode_moving(void) {
 	if (!episode_of(app.book)) return;
-	/* The place heard now: positions come 5 s apart with the screen off. */
-	size_t file;
-	uint64_t ms;
-	if (book_place_now(&file, &ms) && file == app.pt.index && app.pt.current == (long)file)
-		app.pt.pos_ms = app.track_ms && ms > app.track_ms ? app.track_ms : ms;
-	save_book(true);
-	app.ep_moved = true;
-	app.ep_moved_back = back;
+	if (!app.ep_move_seq) {
+		/* The place heard now: positions come 5 s apart with the screen off. */
+		size_t file;
+		uint64_t ms;
+		if (book_place_now(&file, &ms) && file == app.pt.index && app.pt.current == (long)file)
+			app.pt.pos_ms = app.track_ms && ms > app.track_ms ? app.track_ms : ms;
+		save_book(true);
+	}
+	app.ep_move_seq = engine_move_seq(app.engine);
 }
 
 /* An EV_TRACK in a show queue for another file than the key's (before playpoint_event: the place is still the
@@ -1015,9 +1015,9 @@ static void episode_moving(bool back) {
  * yet: its time is that one's, and nothing of it is saved (true: the caller credits it once the key is back). */
 static bool episode_leave(long index) {
 	if (!episode_of(app.book) || index < 0 || (size_t)index == app.ep_at) return false;
-	if (!app.ep_moved && pq_find(&app.q, (size_t)index) < pq_find(&app.q, app.ep_at)) return true;
+	if (!app.ep_move_seq && pq_find(&app.q, (size_t)index) < pq_find(&app.q, app.ep_at)) return true;
 	listen_flush();
-	if (app.ep_moved) return false;
+	if (app.ep_move_seq) return false;
 	size_t file;
 	uint64_t ms;
 	bool at_end = true;
@@ -1030,15 +1030,15 @@ static bool episode_leave(long index) {
 
 /* The rest of that EV_TRACK (after playpoint_event): the key, ep and the bookmarks move to the episode of the new file
  * (its row by file). One starting at 0 with a place (left part-way, not played) goes there, rewound for its pause. No
- * row (deleted, or its id used again): the key stays, and the stranger rule refuses every save. An EV_TRACK of
- * another file answers ep_moved; one of the same file only a Previous's (a restart), not a re-announce. */
+ * row (deleted, or its id used again): the key stays, and the stranger rule refuses every save. ep_move_seq clears
+ * once EV_TRACK's move_seq has caught up to the latest move command sent (whether batched or separate). */
 static void episode_follow(const engine_event_t *ev) {
-	bool moved = app.ep_moved;
+	bool moved = app.ep_move_seq != 0;
 	if (!episode_of(app.book) || ev->index < 0 || (size_t)ev->index >= app.n || (size_t)ev->index == app.ep_at) {
-		if (app.ep_moved_back) app.ep_moved = app.ep_moved_back = false;
+		if (app.ep_move_seq && ev->move_seq >= app.ep_move_seq) app.ep_move_seq = 0;
 		return;
 	}
-	app.ep_moved = app.ep_moved_back = false;
+	if (ev->move_seq >= app.ep_move_seq) app.ep_move_seq = 0;
 	app.ep_at = (size_t)ev->index;
 	app.ep_fresh = !moved;
 	app.book_ended = false;
@@ -1117,8 +1117,11 @@ static void handle_event(const engine_event_t *ev) {
 	if (ev->type == EV_STATE || ev->type == EV_TRACK || ev->type == EV_POSITION) app.heard_at = wall_ms();
 	if (ev->speed_x100) app.heard_speed = ev->speed_x100;
 	if (app.seek_pending && ev->index == app.seek_index) {
-		if (ev->type == EV_STATE && app.pt.current == ev->index) app.pt.pos_ms = app.seek_ms;
+		if ((ev->type == EV_STATE || (ev->type == EV_TRACK && app.restoring)) && app.pt.current == ev->index)
+			app.pt.pos_ms = app.seek_ms;
 		else if (ev->type == EV_TRACK || ev->type == EV_POSITION) app.seek_pending = false;
+	} else if (app.seek_pending && ev->type == EV_TRACK) {
+		app.seek_pending = false;
 	}
 	if (ev->type == EV_QUEUE_END) app.seek_pending = false;
 	start_event(ev);
@@ -1189,6 +1192,8 @@ static void handle_event(const engine_event_t *ev) {
 		playcount_track(&app.pc, ev->index, ev->ms, ev->duration_ms, wall_ms());
 		if (went_back) listen_flush();
 		listen_sync(app.state == ENGINE_PLAYING);
+		/* Repeat All can wrap without an EV_QUEUE. Keep newer local edits. */
+		if (ev->next_cleared && ev->seq == app.q_sent) app.q.next_at = app.q.next_end = 0;
 		q_sync_pos();
 		undo_check();
 		if (app.current >= 0 && spotify_path(app.paths[app.current])) {
@@ -1207,7 +1212,7 @@ static void handle_event(const engine_event_t *ev) {
 			}
 			/* Loaded paused at a place (a restore's, or back in the track before after a pause in its tail): Now
 			 * Playing and the lock screen show it (no EV_POSITION comes until a play), not 0:00. */
-			if (ev->index == app.current && ev->state != ENGINE_PLAYING) ui_position(ev->ms);
+			if (ev->index == app.current && ev->state != ENGINE_PLAYING) ui_position(app.pt.pos_ms);
 		}
 		save_soon();
 		if (episode_of(app.book)) book_track_length((size_t)ev->index, ev->duration_ms); /* (index checked there) */
@@ -1286,7 +1291,7 @@ static void handle_event(const engine_event_t *ev) {
 			if (ends) app.book_ended = true;
 			else if (!app.pt.failed) app.book_played = false;
 		}
-		app.ep_moved = app.ep_moved_back = false; /* (Next on the last one: its place saved at the send) */
+		app.ep_move_seq = 0; /* (Next on the last one: its place saved at the send) */
 		app.save_due = true;
 		park_engine();
 		break;
@@ -1296,7 +1301,7 @@ static void handle_event(const engine_event_t *ev) {
 	/* The sleep timer follows any queue's play (a book's place first, above), and an ambient off: the level it
 	 * holds down after a fire comes back once neither plays. */
 	if (ev->type == EV_STATE || ev->type == EV_TRACK || ev->type == EV_POSITION || ev->type == EV_AMBIENT)
-		sleep_event();
+		sleep_event(ev->type == EV_TRACK);
 	else if (ev->type == EV_QUEUE_END) sleep_ended();
 }
 
@@ -1446,6 +1451,14 @@ static void take_paths(char **paths, size_t n) {
 	app.sp_stopping = false;
 }
 
+/* Whether paths are the queue's files, in the same order. */
+static bool same_paths(char *const *paths, size_t n) {
+	if (n != app.n || !app.paths) return false;
+	for (size_t i = 0; i < n; i++)
+		if (strcmp(paths[i], app.paths[i]) != 0) return false;
+	return true;
+}
+
 /* Back to the saved place after an error stop: restored there (paused, as at
  * start-up) and resumed. Until its EV_TRACK, Play toggles (queued behind). */
 static bool restore_saved(bool resume) {
@@ -1464,11 +1477,15 @@ static bool restore_saved(bool resume) {
 		ui_toast(tr("Busy"));
 		return false;
 	}
+	bool changed = episode_of(app.book) && !same_paths(s.paths, s.n);
 	q_restored(s.n, s.index, s.shuffle, s.seed, s.shuffle_first, s.order, repeat);
 	free(s.order);
 	take_paths(s.paths, s.n);
+	app.ep_move_seq = 0; /* the restore supersedes any unacknowledged skip */
 	app.ep_at = s.index; /* (a show queue's key is the episode of the track saved) */
+	app.seek_pending = false;
 	playpoint_start(&app.pt, s.index, pos);
+	if (changed) book_files_changed(true);
 	crossfade_sync();
 	repeat_sync();
 	app.restoring = true;
@@ -1518,7 +1535,10 @@ static void do_playpause(void) {
 			uint64_t to = resume_point(app.pt.pos_ms);
 			if (to != app.pt.pos_ms) {
 				engine_cmd_t seek = {.type = CMD_SEEK, .ms = to};
-				if (engine_cmd(app.engine, &seek)) app.pt.pos_ms = to;
+				if (engine_cmd(app.engine, &seek)) {
+					seek_sent(to);
+					app.pt.pos_ms = to;
+				}
 			}
 		}
 		bool pausing = app.state == ENGINE_PLAYING;
@@ -1846,8 +1866,14 @@ static void skip_streamed(bool next, bool always) {
 static void skip(bool next, bool always) {
 	if (episode_of(app.book)) {
 		if (app.state == ENGINE_STOPPED && player_output_blocked(true)) return;
+		/* Stopped on the last episode, Next produces no engine event to
+		 * acknowledge a move. Keep the current episode eligible for saves. */
+		if (next && app.state == ENGINE_STOPPED && !app.restoring && !app.ep_move_seq) {
+			q_sync_pos();
+			if (app.q.pos + 1 >= app.q.n) return;
+		}
 		if (send_skip(next, always)) {
-			episode_moving(!next);
+			episode_moving();
 			sleep_moved();
 		}
 		return;
@@ -2088,14 +2114,6 @@ static uint64_t sleep_rewound(const char *key, uint64_t saved_ms, uint64_t pos) 
 	return pos;
 }
 
-/* Whether paths are the queue's files, in the same order. */
-static bool same_paths(char *const *paths, size_t n) {
-	if (n != app.n || !app.paths) return false;
-	for (size_t i = 0; i < n; i++)
-		if (strcmp(paths[i], app.paths[i]) != 0) return false;
-	return true;
-}
-
 /* The book key (label its queue's) becomes the queue: paths (owned; taken, or freed when refused), unshuffled,
  * restored at file index, pos, and playing. rows: a show queue's episodes, n_rows of them (owned like paths: qeps),
  * NULL for a book. False when the engine refused it (toasted). */
@@ -2291,6 +2309,20 @@ static void book_place(const userdata_book_t *saved, size_t *index, uint64_t *po
 	folder_free(rels, app.n);
 }
 
+/* The mark replaces the saved place even if the engine is stopped and
+ * Play would restore the queue directly, bypassing the library row. */
+static void marked_place(size_t file) {
+	app.book_played = app.book_ended = false;
+	if (app.state == ENGINE_STOPPED && !app.restoring && app.pt.resumable) {
+		app.pt.index = file;
+		app.pt.pos_ms = 0;
+		app.paused_at = 0;
+		app.rewind_next_ms = 0;
+		ui_position(0);
+		save_soon();
+	}
+}
+
 /* A book's hold sheet: Mark as finished (finished) or Start again. The book
  * loaded is paused at the start of its first file (a stopped queue is left:
  * its next Play starts from the saved place, the start for both) and has not
@@ -2319,8 +2351,7 @@ static void act_book_mark(const char *key, bool finished) {
 			sleep_book_moved(0);
 			if (resuming) app.mark_guard = true;
 		}
-		app.book_played = false;
-		app.book_ended = false;
+		marked_place(0);
 	}
 	if (userdata_book_put(app.ud, key, &b)) ui_book_saved();
 	else fprintf(stderr, "koto: cannot save the place in %s\n", key);
@@ -2341,8 +2372,7 @@ static void act_episode_mark(int64_t id, bool played) {
 			sleep_book_moved(pq_find(&app.q, app.ep_at)); /* (its chapter for the timer: book_sleep_place) */
 			if (resuming) app.mark_guard = true;
 		}
-		app.book_played = false;
-		app.book_ended = false;
+		marked_place(app.ep_at);
 		if (app.ep.id == id) app.ep.played = played;
 	}
 	if (userdata_episode_set_played(app.ud, id, played, (int64_t)time(NULL))) ui_book_saved();
@@ -2351,15 +2381,15 @@ static void act_episode_mark(int64_t id, bool played) {
 
 /* ---- Now Playing and the Queue's actions ------------------------------------ */
 
-/* The place after a seek to ms in the track loaded (pt.index): paused, no
- * event tells it; playing, the next one does. A pause in flight does not
- * take it back (seek_pending). */
+/* The place after a seek to ms in the track loaded (pt.index), or behind a
+ * restore of it: paused, no event tells it; playing, the next one does. A
+ * pause or restore event in flight does not take it back (seek_pending). */
 static void seek_sent(uint64_t ms) {
-	if (app.pt.current < 0 || (size_t)app.pt.current != app.pt.index) return;
+	if ((app.pt.current < 0 || (size_t)app.pt.current != app.pt.index) && !app.restoring) return;
 	app.pt.pos_ms = ms;
 	app.heard_at = wall_ms();
 	app.seek_pending = true;
-	app.seek_index = app.pt.current;
+	app.seek_index = (long)app.pt.index;
 	app.seek_ms = ms;
 }
 
@@ -2385,11 +2415,21 @@ static bool book_back(size_t file, uint64_t ms) {
 	return false;
 }
 
+/* An explicit choice supersedes both automatic rewinds. Paused seeks
+ * have no position event, so persist them even on a freshly restored queue. */
+static void place_chosen(void) {
+	app.rewind_next_ms = 0;
+	if (!app.book[0]) return;
+	app.paused_at = app.state == ENGINE_PLAYING ? 0 : (int64_t)time(NULL);
+	app.book_played = true;
+	save_soon();
+}
+
 static void act_seek(uint64_t ms) {
 	size_t end_file;
 	uint64_t end_ms;
 	if (player_book_end(&end_file, &end_ms)) {
-		book_back(end_file, ms);
+		if (book_back(end_file, ms)) place_chosen();
 		return;
 	}
 	/* Stopped on a place to go back to (the track a queue ended on, an error's): the engine has nothing loaded to
@@ -2397,18 +2437,19 @@ static void act_seek(uint64_t ms) {
 	if (app.state == ENGINE_STOPPED && !app.restoring && app.pt.resumable && app.current >= 0 &&
 		(size_t)app.current == app.pt.index) {
 		app.pt.pos_ms = ms;
-		app.rewind_next_ms = 0;
-		save_soon();
+		if (app.book[0]) place_chosen();
+		else save_soon();
 		return;
 	}
+	if (app.state == ENGINE_STOPPED && !app.restoring && !app.open_pending) return;
 	engine_cmd_t c = {.type = CMD_SEEK, .ms = ms};
 	if (!engine_cmd(app.engine, &c)) {
 		ui_toast(tr("Busy"));
 		return;
 	}
 	seek_sent(ms);
-	app.rewind_next_ms = 0; /* the person chose the place */
-	sleep_moved();
+	place_chosen();
+	sleep_seeked();
 }
 
 static void act_next(void) {
@@ -2512,7 +2553,7 @@ static bool act_queue_jump(size_t pos) {
 	}
 	pq_jump(&app.q, pos); /* not counted: no EV_QUEUE; its EV_TRACK follows */
 	track_asked(app.q.order[pos], true);
-	if (app.q.order[pos] != app.ep_at) episode_moving(false);
+	if (app.q.order[pos] != app.ep_at || app.ep_move_seq) episode_moving();
 	sleep_moved();
 	return true;
 }
@@ -2676,7 +2717,7 @@ static void act_episode_queue(int64_t id, bool next) {
 	}
 	snprintf(path, len, "%s/%s", root, e.file);
 	const char *one = path;
-	if (queue_insert(&one, 1, next, e.title)) book_files_added();
+	if (queue_insert(&one, 1, next, e.title)) book_files_changed(false);
 	free(path);
 }
 
@@ -3027,10 +3068,17 @@ static void queue_paths_moved(void *ctx, const char *from, const char *to) {
 	bool any = repath_paths(app.paths, app.n, from, to);
 	if (app.loaded.paths != app.paths) repath_paths(app.loaded.paths, app.loaded.n, from, to);
 	char old_rel[FILEOP_PATH_MAX], new_rel[FILEOP_PATH_MAX], book[sizeof app.book];
-	bool book_moved = app.book[0] && library_rel(app.lib, from, old_rel, sizeof old_rel) &&
-					  library_rel(app.lib, to, new_rel, sizeof new_rel) &&
-					  fs_repath(app.book, old_rel, new_rel, book, sizeof book);
+	bool relative = app.book[0] && library_rel(app.lib, from, old_rel, sizeof old_rel) &&
+					library_rel(app.lib, to, new_rel, sizeof new_rel);
+	bool book_moved = relative && book_queue() && fs_repath(app.book, old_rel, new_rel, book, sizeof book);
 	if (book_moved) strcpy(app.book, book);
+	if (relative && episode_of(app.book)) {
+		/* Keep the file-to-episode lookup in step with the renamed queue and user.db. */
+		char path[sizeof app.ep.file];
+		for (size_t i = 0; i < app.n_qeps; i++)
+			if (fs_repath(app.qeps[i].file, old_rel, new_rel, path, sizeof path)) strcpy(app.qeps[i].file, path);
+		if (fs_repath(app.ep.file, old_rel, new_rel, path, sizeof path)) strcpy(app.ep.file, path);
+	}
 	if (any) {
 		app.paths_gen++; /* strings were replaced: queue_key hashes again */
 		const char *prefixes[] = {from, to};
@@ -3788,7 +3836,11 @@ bool player_goto(size_t file, uint64_t ms) {
 	if (!app.book[0] || file >= app.n) return false;
 	size_t end_file;
 	uint64_t end_ms;
-	if (player_book_end(&end_file, &end_ms)) return book_back(file, ms);
+	if (player_book_end(&end_file, &end_ms)) {
+		if (!book_back(file, ms)) return false;
+		place_chosen();
+		return true;
+	}
 	/* The file loaded, or the one a restore is opening: commands run in order. */
 	bool here = file == app.pt.index && (app.pt.current >= 0 || app.restoring);
 	if (here) {
@@ -3797,8 +3849,7 @@ bool player_goto(size_t file, uint64_t ms) {
 			ui_toast(tr("Busy"));
 			return false;
 		}
-		if (app.pt.current >= 0) seek_sent(ms);
-		else app.pt.pos_ms = ms; /* behind a restore: its EV_TRACK brings the place */
+		seek_sent(ms);
 		/* Paused, no event tells it. (A book's comes with its chapter's: book_now_playing.) */
 		if (episode_of(app.book)) ui_position(ms);
 	} else {
@@ -3810,12 +3861,12 @@ bool player_goto(size_t file, uint64_t ms) {
 			return false;
 		}
 		pq_jump(&app.q, pos);
-		if (file != app.ep_at) episode_moving(false); /* before the place becomes the file's */
+		if (file != app.ep_at || app.ep_move_seq) episode_moving(); /* before the place becomes the file's */
 		/* Positions of the file before are ignored until its EV_TRACK. */
 		playpoint_start(&app.pt, file, ms);
 		app.seek_pending = false;
 	}
-	app.rewind_next_ms = 0; /* the person chose the place */
+	place_chosen();
 	printf("book: to file %zu at %llu ms\n", file, (unsigned long long)ms);
 	fflush(stdout);
 	return true;

@@ -48,8 +48,7 @@ static struct {
 	size_t place_file;
 	uint64_t place_ms, place_at;
 	bool place_playing;
-	/* The book's bookmarks, in book order: the queue's key and each one's place. */
-	char key[512];
+	/* The book's bookmarks, in book order. */
 	struct bookmark {
 		int64_t id;
 		size_t file;
@@ -291,12 +290,11 @@ static void bookmark_row(void *ctx, const ud_bookmark_t *row) {
  * while the key's row is the playing file's. */
 static void bookmarks_load(void) {
 	userdata_t *ud = ui_userdata();
-	snprintf(b.key, sizeof b.key, "%s", player_book_key());
 	ud_episode_t *ep = b.episode ? malloc(sizeof *ep) : NULL;
 	bool stranger = b.episode && (!ep || !player_episode_row(ep));
 	free(ep);
 	if (stranger) return;
-	if (ud && !userdata_bookmark_each(ud, b.key, bookmark_row, NULL))
+	if (ud && !userdata_bookmark_each(ud, player_book_key(), bookmark_row, NULL))
 		fprintf(stderr, "koto: cannot read the bookmarks\n");
 	bookmarks_sort();
 }
@@ -364,14 +362,37 @@ void book_episode_changed(void) {
 	place_reset();
 }
 
-void book_files_added(void) {
+static void update_times(void) {
+	uint64_t at = 0;
+	for (size_t i = 0; i < b.ch.n; i++) {
+		b.ch.ch[i].book_ms = at;
+		at += b.ch.ch[i].dur_ms;
+	}
+	b.ch.total_ms = at;
+}
+
+void book_files_changed(bool renumbered) {
 	if (!b.active || !b.episode) return;
-	size_t had = b.ch.n;
+	chapters_t old = b.ch;
 	bool *known = b.known;
+	b.ch = (chapters_t){0};
 	b.known = NULL;
-	chapters_free(&b.ch);
-	build(); /* every file's chapter again, the new ones' from their rows */
-	for (size_t i = 0; known && b.known && i < had && i < b.ch.n; i++) b.known[i] = known[i];
+	build();
+	if (renumbered) {
+		/* The next EV_TRACK supplies the new current file's exact length. */
+		bookmarks_free();
+		bookmarks_load();
+	} else {
+		/* An append keeps file indices. Preserve measured lengths along with
+		 * their flags, since a feed's duration can be only an estimate. */
+		for (size_t i = 0; known && b.known && i < old.n && i < b.ch.n; i++) {
+			if (!known[i]) continue;
+			b.known[i] = true;
+			b.ch.ch[i].dur_ms = old.ch[i].dur_ms;
+		}
+		update_times();
+	}
+	chapters_free(&old);
 	free(known);
 	place_reset();
 }
@@ -382,12 +403,7 @@ void book_track_length(size_t file, uint64_t ms) {
 	if (b.known) b.known[file] = true;
 	if (b.ch.ch[file].dur_ms == ms) return;
 	b.ch.ch[file].dur_ms = ms;
-	uint64_t at = 0;
-	for (size_t i = 0; i < b.ch.n; i++) {
-		b.ch.ch[i].book_ms = at;
-		at += b.ch.ch[i].dur_ms;
-	}
-	b.ch.total_ms = at;
+	update_times();
 }
 
 void book_left(void) {
@@ -519,7 +535,7 @@ ui_bookmark_result_t book_bookmark_add(uint64_t *chapter_ms) {
 	player_book_paths(&paths, &n);
 	if (!b.episode && (file >= n || !library_rel(ui_library(), paths[file], rel, sizeof rel))) return UI_BOOKMARK_FAILED;
 	int64_t now = (int64_t)time(NULL);
-	if (!userdata_bookmark_add(ud, b.key, rel, ms, now)) return UI_BOOKMARK_FAILED;
+	if (!userdata_bookmark_add(ud, player_book_key(), rel, ms, now)) return UI_BOOKMARK_FAILED;
 	/* The row's id is the database's: the list is read again. */
 	bookmarks_free();
 	bookmarks_load();

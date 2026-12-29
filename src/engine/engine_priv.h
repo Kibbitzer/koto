@@ -52,6 +52,7 @@ typedef struct {
 	engine_cmd_t cmd;
 	play_req_t *play; /* ITEM_PLAY, and ITEM_CMD's CMD_INSERT: owned by the queue until popped */
 	int64_t at;       /* when it was posted (now_us) */
+	uint64_t move_seq; /* CMD_NEXT, CMD_PREV, CMD_JUMP: its sequence number */
 } item_t;
 
 /* Side store for events that did not fit in the queue. */
@@ -86,6 +87,7 @@ struct engine {
 	atomic_bool quit;
 	atomic_int stops;        /* CMD_STOPs queued, not yet handled */
 	atomic_int posted, gen;  /* queues asked for (engine_play, engine_restore), and those the engine thread has taken */
+	uint64_t move_posted;    /* caller thread: CMD_NEXT, CMD_PREV and CMD_JUMP accepted */
 	atomic_bool position_queued; /* an EV_POSITION is waiting in evq */
 	pthread_mutex_t held_mu;     /* guards held, nheld, held_seq */
 	held_t held[HELD_KINDS];
@@ -147,6 +149,7 @@ struct engine {
 	bool dop_refused;     /* the output refused DoP since it last closed: DSD loads as PCM (R8) */
 
 	uint64_t queue_seq; /* EV_QUEUEs sent */
+	uint64_t move_seq;  /* last CMD_NEXT, CMD_PREV or CMD_JUMP handled */
 	bool positions_on;
 	uint64_t position_every; /* ms of track time between EV_POSITIONs */
 	uint64_t next_position_ms;

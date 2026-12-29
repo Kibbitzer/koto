@@ -66,7 +66,8 @@ static struct {
 	bool restore_pending; /* fired: the volume goes back once playback stops */
 	lv_timer_t *restore_timer; /* Bluetooth: the volume goes back when it is due (SLEEP_BT_TAIL_MS) */
 	bool fire_retry;      /* fired, but the pause was refused: tried again each tick */
-	bool moved;           /* sleep_moved, at moved_at */
+	bool moved;           /* sleep_moved / sleep_seeked, at moved_at */
+	bool fade_moved;      /* one-shot: next EV_TRACK within SLEEP_MOVED_MS may reset fade */
 	uint64_t moved_at;
 	uint64_t shown_min;   /* a minutes timer's minutes left as last told (ui_sleep_changed) */
 	/* The queue's place last read, when, and whether it was playing. */
@@ -129,10 +130,15 @@ static void fade_to(int permille) {
 }
 
 static void timers_sync(void);
+static void unfade(void);
 
 /* The fade where the timer has it, once it has begun; logged every tenth of the way. */
 static void fade_follow(void) {
-	if (s.t.kind == SLEEP_OFF || s.t.fade_ms >= SLEEP_FADE_MS) return;
+	if (s.t.kind == SLEEP_OFF) return;
+	if (s.t.fade_ms >= SLEEP_FADE_MS) {
+		if (s.faded) unfade();
+		return;
+	}
 	int p = (int)(s.t.fade_ms * 1000 / SLEEP_FADE_MS);
 	if (s.faded && p == s.fade_at) return;
 	bool tell = !s.faded || p / 100 != s.fade_at / 100;
@@ -210,6 +216,8 @@ static void at_end_sync(const sleep_queue_t *q) {
 static void stop(void) {
 	sleep_off(&s.t);
 	s.fire_retry = false;
+	s.moved = false;
+	s.fade_moved = false;
 	unfade();
 	timers_sync();
 }
@@ -264,21 +272,17 @@ static void run(bool at_end) {
 		return;
 	}
 	if (s.t.kind == SLEEP_OFF) return;
+	uint64_t now = mono_ms();
 	sleep_action_t a;
 	if (s.t.kind == SLEEP_END_OF_CHAPTER) {
 		size_t i = 0;
 		uint64_t left = UINT64_MAX;
 		book_sleep_place(&i, &left); /* false (no chapters): chapter 0, its left not known */
-		if (s.faded && (i < s.t.chapter || (i == s.t.chapter && left > SLEEP_FADE_MS))) {
-			/* A seek back out of the fade: armed again, at the user's level. */
-			sleep_chapter_moved(&s.t, s.t.chapter);
-			unfade();
-		}
-		a = sleep_tick(&s.t, mono_ms(), i, left);
+		a = sleep_tick(&s.t, now, i, left);
 	} else {
 		sleep_queue_t q = queue_now();
 		if (at_end && !q.moved && q.pos < q.n && q.pos == sleep_queue_end(q.pos, q.n, q.repeat)) q.left_ms = 0;
-		a = sleep_queue_tick(&s.t, mono_ms(), &q);
+		a = sleep_queue_tick(&s.t, now, &q);
 		at_end_sync(&q);
 	}
 	switch (a) {
@@ -323,9 +327,13 @@ static void restore_after_stop(void) {
 	else unfade();
 }
 
-void sleep_event(void) {
+void sleep_event(bool track) {
 	if (s.restore_pending && !player_playing() && !ambient_playing()) restore_after_stop();
 	else if (s.restore_timer && (player_playing() || ambient_playing())) unfade(); /* playing again: the level now */
+	if (track && s.fade_moved) {
+		s.fade_moved = false;
+		if (mono_ms() - s.moved_at < SLEEP_MOVED_MS) sleep_fade_reset(&s.t);
+	}
 	place_reset();
 	run(false);
 }
@@ -350,7 +358,17 @@ void sleep_ended(void) {
 
 void sleep_moved(void) {
 	s.moved = true;
+	s.fade_moved = true;
 	s.moved_at = mono_ms();
+}
+
+void sleep_seeked(void) {
+	s.moved = true;
+	s.fade_moved = false;
+	s.moved_at = mono_ms();
+	sleep_fade_reset(&s.t);
+	place_reset();
+	run(false);
 }
 
 bool sleep_key(key_action_t a) {
@@ -378,11 +396,11 @@ void sleep_book_left(void) {
 }
 
 void sleep_book_moved(size_t chapter) {
-	sleep_moved();
-	if (s.t.kind == SLEEP_END_OF_CHAPTER && chapter != s.t.chapter) {
-		sleep_chapter_moved(&s.t, chapter);
-		unfade();
-	}
+	s.moved = true;
+	s.fade_moved = false;
+	s.moved_at = mono_ms();
+	if (s.t.kind == SLEEP_END_OF_CHAPTER) sleep_chapter_moved(&s.t, chapter);
+	place_reset();
 	run(false);
 }
 

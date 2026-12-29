@@ -12,17 +12,21 @@
 /* Called by player.c. */
 /* After each state, track, position and ambient event (any queue, after
  * book_position): the place read afresh and the timer ticks; once the engine
- * has stopped after a fire's pause and ambient is off, the user's level back. */
-void sleep_event(void);
+ * has stopped after a fire's pause and ambient is off, the user's level back.
+ * track: true for EV_TRACK (consumes a pending move's fade reset). */
+void sleep_event(bool track);
 /* The queue ended (EV_QUEUE_END): an end-of-queue timer stops, the level
  * back; a book's queue stops any timer (the book played to its end). A
  * minutes timer on music runs on, and on a book while ambient plays. A timer
  * that stops with ambient playing turns it off, the level back only after. */
 void sleep_ended(void);
-/* The person moved the place: a skip, a jump in the queue, a seek or a new
- * queue sent. For a few seconds a change of track is theirs, not the queue
- * wrapping past its end. */
+/* The person moved the place: a skip, a jump in the queue or a new queue sent.
+ * For a few seconds a change of track is theirs, not the queue wrapping past
+ * its end; the next EV_TRACK resets an active fade once. */
 void sleep_moved(void);
+/* The person sought within the loaded track (its position already updated):
+ * resets an active fade once and ticks immediately (paused seeks emit no event). */
+void sleep_seeked(void);
 /* A key: in a minutes timer's last minute it extends it (true) and toasts; the key still does its own job. */
 bool sleep_key(key_action_t a);
 /* The app quits: the timer stops, the volume back at the user's. */

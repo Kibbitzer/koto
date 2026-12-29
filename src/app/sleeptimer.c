@@ -63,9 +63,14 @@ sleep_action_t sleep_tick(sleeptimer_t *t, uint64_t now_ms, size_t playing_chapt
 			sleep_off(t);
 			return SLEEP_FIRE;
 		}
-		/* Before the armed chapter (a seek back): nothing to fade. */
-		if (playing_chapter < t->chapter) return SLEEP_NONE;
-		return chapter_left_ms <= SLEEP_FADE_MS ? fade(t, chapter_left_ms) : SLEEP_NONE;
+		/* Before the armed chapter or further from its end than the fade: undo any fade. */
+		if (playing_chapter < t->chapter || chapter_left_ms > SLEEP_FADE_MS) {
+			if (t->fade_level > SLEEP_FADE_STEPS) return SLEEP_NONE;
+			t->fade_level = ARMED;
+			t->fade_ms = SLEEP_FADE_MS;
+			return SLEEP_REARMED;
+		}
+		return fade(t, chapter_left_ms);
 	case SLEEP_END_OF_QUEUE:
 		if (chapter_left_ms == 0) {
 			sleep_off(t);
@@ -124,6 +129,12 @@ bool sleep_extend(sleeptimer_t *t, uint64_t now_ms) {
 void sleep_chapter_moved(sleeptimer_t *t, size_t new_chapter) {
 	if (t->kind != SLEEP_END_OF_CHAPTER) return;
 	t->chapter = new_chapter;
+	t->fade_level = ARMED;
+	t->fade_ms = SLEEP_FADE_MS;
+}
+
+void sleep_fade_reset(sleeptimer_t *t) {
+	if (t->kind != SLEEP_END_OF_CHAPTER && t->kind != SLEEP_END_OF_QUEUE) return;
 	t->fade_level = ARMED;
 	t->fade_ms = SLEEP_FADE_MS;
 }

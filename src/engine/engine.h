@@ -248,6 +248,8 @@ typedef struct { engine_event_type_t type; engine_state_t state; long index; uin
 				 uint64_t duration_ms; out_format_t format; float gain_db; bool bit_perfect; bool played_out; bool dsd;
 				 uint64_t seq; uint8_t factor; uint8_t depth_bits; bool ambient; bool opening;
 				 uint16_t speed_x100;
+				 uint64_t move_seq; /* EV_TRACK: last CMD_NEXT, CMD_PREV or CMD_JUMP handled */
+				 bool next_cleared; /* EV_TRACK: no Play next block at queue edit seq */
 				 int gen; /* engine_event_stale */ char message[128]; } engine_event_t;
 
 /* pause_close_ms: how long the output stays open after a pause, CMD_STOP or
@@ -273,6 +275,10 @@ void engine_destroy(engine_t *e);
  * carry over. Returns false if the command queue is full or memory runs out.
  * Never blocks. */
 bool engine_play(engine_t *e, const char *const *paths, size_t n, size_t start);
+
+/* Number of CMD_NEXT, CMD_PREV and CMD_JUMP commands accepted so far (matched
+ * against EV_TRACK's move_seq). */
+uint64_t engine_move_seq(engine_t *e);
 
 /* Whether the event is of a queue replaced since: sent before the engine had
  * the last engine_play or engine_restore accepted, so its index is not one of

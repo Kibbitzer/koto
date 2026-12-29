@@ -4328,6 +4328,52 @@ static void test_engine_insert_after_preload(void) {
 	free(cc.pcm);
 }
 
+/* Previous wraps without a queue edit. The UI needs to drop the old
+ * Play next block, but only if it still has this version of the queue. */
+static void test_engine_previous_wrap_clears_next(void) {
+	const char *paths[] = {FIX "album_1.flac", FIX "album_2.flac"}, *next[] = {FIX "album_3.flac"};
+	ctx_t c;
+	ctx_init(&c, NULL);
+	CHECK(restore(&c, paths, 2, 0, 0));
+	CHECK(cmd(&c, CMD_SET_REPEAT, 0, REPEAT_ALL));
+	CHECK(insert(&c, next, 1, true, 1, 2));
+	CHECK(wait_queue(&c, 2, 2000));
+	CHECK(cmd(&c, CMD_PREV, 0, 0));
+	engine_event_t ev = {0};
+	CHECK(wait_for(&c, EV_TRACK, 2000, &ev));
+	CHECK(ev.index == 1 && ev.seq == 2 && ev.next_cleared);
+	ctx_free(&c);
+}
+
+/* EV_TRACK carries move_seq so the UI can match replies to bursts of skips/jumps. */
+static void test_engine_move_seq(void) {
+	const char *paths[] = {FIX "album_1.flac", FIX "album_2.flac", FIX "album_3.flac"};
+	ctx_t c;
+	ctx_init(&c, NULL);
+	CHECK(engine_move_seq(c.e) == 0);
+	CHECK(restore(&c, paths, 3, 1, 0));
+	engine_event_t ev = {0};
+	CHECK(wait_for(&c, EV_TRACK, 2000, &ev));
+	CHECK(ev.index == 1 && ev.move_seq == 0);
+	CHECK(cmd(&c, CMD_PREV, 0, 0));
+	uint64_t s1 = engine_move_seq(c.e);
+	CHECK(s1 == 1);
+	CHECK(wait_for(&c, EV_TRACK, 2000, &ev));
+	CHECK(ev.index == 0 && ev.move_seq == s1);
+	CHECK(cmd(&c, CMD_NEXT, 0, 0));
+	uint64_t s2 = engine_move_seq(c.e);
+	CHECK(s2 == 2);
+	CHECK(wait_for(&c, EV_TRACK, 2000, &ev));
+	CHECK(ev.index == 1 && ev.move_seq == s2);
+	engine_cmd_t j = {.type = CMD_JUMP, .pos = 2, .value = 1};
+	CHECK(engine_cmd(c.e, &j));
+	uint64_t s3 = engine_move_seq(c.e);
+	CHECK(s3 == 3);
+	CHECK(wait_for(&c, EV_TRACK, 2000, &ev));
+	CHECK(ev.index == 2 && ev.move_seq == s3);
+	ctx_free(&c);
+}
+
 /* Play next under REPEAT_ALL across the wrap: album_2 (position 1, the
  * last) plays out into album_1 (position 0), already opened by the gapless
  * switch, while the caller still sees position 1 and so asks for position 2,
@@ -5126,7 +5172,9 @@ static void test_reopen_stopped_and_released(void) {
 	CHECK(play(&c, paths, 1, 0));
 	CHECK(wait_for(&c, EV_QUEUE_END, 5000, NULL));
 	CHECK(output_capture_closes(c.out) == 0);
-	drain(&c);
+	/* queue_end emits the stopped state separately. Wait for it before
+	 * counting events so it cannot be mistaken for the release's reply. */
+	CHECK(wait_for_state(&c, EV_STATE, ENGINE_STOPPED, 2000, NULL));
 	int events = c.nseq;
 	CHECK(cmd(&c, CMD_REOPEN, 0, 0));
 	CHECK(wait_closes(c.out, 1, AT_ONCE_MS));
@@ -8233,6 +8281,8 @@ void run_engine_tests(void) {
 	RUN(test_engine_insert_numbering);
 	RUN(test_engine_insert_next_after_tail_pause);
 	RUN(test_engine_repath);
+	RUN(test_engine_previous_wrap_clears_next);
+	RUN(test_engine_move_seq);
 	RUN(test_engine_insert_next_after_wrap);
 	RUN(test_engine_restore_with_order);
 	RUN(test_engine_shuffle_anchor);

@@ -1263,6 +1263,7 @@ static void handle_cmd(engine_t *e, const engine_cmd_t *c, play_req_t *r) {
 static void handle_item(engine_t *e, item_t *it) {
 	e->item_at = it->at;
 	if (it->kind == ITEM_CMD) {
+		if (it->move_seq) e->move_seq = it->move_seq;
 		handle_cmd(e, &it->cmd, it->play);
 	} else if (it->kind == ITEM_PLAY) {
 		atomic_fetch_add(&e->gen, 1);
@@ -1468,6 +1469,10 @@ bool engine_event_stale(engine_t *e, const engine_event_t *ev) {
 	return ev->gen != atomic_load(&e->posted);
 }
 
+uint64_t engine_move_seq(engine_t *e) {
+	return e->move_posted;
+}
+
 bool engine_event_dead(engine_t *e, const engine_event_t *ev) {
 	bool of_queue = ev->type == EV_TRACK || ev->type == EV_POSITION || ev->type == EV_ERROR || ev->type == EV_QUEUE_END;
 	return of_queue && engine_event_stale(e, ev);
@@ -1574,7 +1579,12 @@ bool engine_cmd(engine_t *e, const engine_cmd_t *c) {
 								  !(it.play = new_req(c->paths, 2, 0))))
 		return false;
 	if (c->type == CMD_STOP) atomic_fetch_add(&e->stops, 1); /* before the push: the engine thread may take it at once */
-	if (msgq_push(e->cmdq, &it)) return true;
+	bool move = c->type == CMD_NEXT || c->type == CMD_PREV || c->type == CMD_JUMP;
+	if (move) it.move_seq = e->move_posted + 1;
+	if (msgq_push(e->cmdq, &it)) {
+		if (move) e->move_posted = it.move_seq;
+		return true;
+	}
 	if (c->type == CMD_STOP) atomic_fetch_sub(&e->stops, 1);
 	free_req(it.play);
 	return false;

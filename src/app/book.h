@@ -22,9 +22,8 @@ void book_queued(void);
  * episode is another show's (Play next / Add to queue mix shows): that
  * show's speed then. */
 void book_episode_changed(void);
-/* Files were added to the show queue (an episode's Play next / Add to
- * queue): the chapters are built again, one more per file. */
-void book_files_added(void);
+/* Rebuild episode chapters after an append or a restore that renumbered files. */
+void book_files_changed(bool renumbered);
 /* A show queue's file loaded with its length from the engine (EV_TRACK's
  * duration_ms; 0 not known): its chapter's length is that, in place of its
  * row's. */

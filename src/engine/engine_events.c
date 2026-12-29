@@ -17,6 +17,11 @@ engine_event_t make_event(engine_t *e, engine_event_type_t type) {
 	memset(&ev, 0, sizeof ev);
 	ev.type = type;
 	ev.index = e->index;
+	if (type == EV_TRACK) {
+		ev.seq = e->queue_seq;
+		ev.move_seq = e->move_seq;
+		ev.next_cleared = e->pq.next_end == 0;
+	}
 	ev.gen = atomic_load(&e->gen);
 	return ev;
 }

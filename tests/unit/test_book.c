@@ -220,6 +220,33 @@ static void test_sleep_queue_repeat_one(void) {
 	CHECK(qtick(&t, 2, 2, 3, REPEAT_ONE, 9000, false) == SLEEP_FADE_STEP && t.fade_level == 9);
 }
 
+static void test_sleep_seek_in_fade(void) {
+	sleeptimer_t t = {0};
+	sleep_set_chapter_end(&t, 2);
+	CHECK(sleep_tick(&t, 0, 2, 2000) == SLEEP_FADE_STEP);
+	CHECK(sleep_tick(&t, 0, 2, 16000) == SLEEP_REARMED && t.fade_ms == SLEEP_FADE_MS);
+	CHECK(sleep_tick(&t, 0, 2, 12000) == SLEEP_FADE_STEP && t.fade_level == 12);
+	CHECK(sleep_tick(&t, 0, 1, 2000) == SLEEP_REARMED && t.fade_ms == SLEEP_FADE_MS);
+	CHECK(sleep_tick(&t, 0, 1, 1000) == SLEEP_NONE);
+
+	sleep_set_queue_end(&t);
+	CHECK(qtick(&t, 2, 2, 3, REPEAT_OFF, 2000, false) == SLEEP_FADE_STEP);
+	/* Timing jitter must not raise the fade level even during the post-move window. */
+	CHECK(qtick(&t, 2, 2, 3, REPEAT_OFF, 8000, false) == SLEEP_NONE && t.fade_ms == 2000);
+	CHECK(qtick(&t, 2, 2, 3, REPEAT_OFF, 8000, true) == SLEEP_NONE && t.fade_ms == 2000);
+	/* An explicit seek/move resets the fade once so the new position takes effect. */
+	sleep_fade_reset(&t);
+	CHECK(qtick(&t, 2, 2, 3, REPEAT_OFF, 8000, true) == SLEEP_FADE_STEP && t.fade_ms == 8000);
+	CHECK(qtick(&t, 2, 2, 3, REPEAT_OFF, 9000, true) == SLEEP_NONE && t.fade_ms == 8000);
+	sleep_fade_reset(&t);
+	CHECK(qtick(&t, 2, 2, 3, REPEAT_OFF, 15000, true) == SLEEP_FADE_STEP && t.fade_ms == 15000);
+	/* Minutes timers are wall-clock based and ignore track-position fade resets. */
+	sleep_set_minutes(&t, 1, 0, 60000);
+	CHECK(sleep_tick(&t, 58000, 0, 0) == SLEEP_FADE_STEP && t.fade_ms == 2000);
+	sleep_fade_reset(&t);
+	CHECK(t.fade_ms == 2000);
+}
+
 /* Tracks added after the last one: the end moves to the new last, the fade undone until it. */
 static void test_sleep_queue_added(void) {
 	sleeptimer_t t = {0};
@@ -615,6 +642,7 @@ void run_sleeptimer_tests(void) {
 	RUN(test_sleep_step);
 	RUN(test_sleep_extend);
 	RUN(test_sleep_chapter);
+	RUN(test_sleep_seek_in_fade);
 	RUN(test_sleep_queue_repeat_off);
 	RUN(test_sleep_queue_repeat_all);
 	RUN(test_sleep_queue_repeat_one);

@@ -10,6 +10,7 @@ logged "podcasts: toast: <text>"), the `pod`/`podwait` answers, `wifistate`, use
 files. `check_podcasts.py case_download ...` runs only those named.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import os
 from pathlib import Path
 import re
@@ -292,6 +293,96 @@ def case_resume_button(rig):
     return "show header resumes the episode begun last and pauses it; Play latest with none; the subscription in the bar"
 
 
+def case_sleep_seek(rig):
+    """Paused, scrub back within the fade, then back to its exact boundary."""
+    fork_show(rig.srv)
+    rig.subscribe("fork")
+    ep = rig.episode_id("f3")
+    fifo = PacedFifo(rig.base / "pcm", 44100 * 4)
+    try:
+        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 20000", f"episode {ep}",
+                       "await playing 1 5000", "wait 700", "key play down", "wait 60", "key play up",
+                       "await playing 0 5000", "wait 300", "seek 58000", "sleep -1", "wait 400",
+                       "seek 50000", "wait 400", "seek 45000", "wait 400", "npstate"],
+                      env={"R1_PCM": fifo.pcm})
+    finally:
+        fifo.close()
+    assert "await: timed out" not in out and "sleep=chapter" in out, out
+    changes = re.findall(r"^sleep: (fade|volume) (\d+)$", out, re.M)
+    assert len(changes) >= 3 and changes[:2] == [("fade", "133"), ("fade", "666")] and changes[2][0] == "volume", out
+    return "a paused seek follows the new fade level and restores volume at 15 seconds"
+
+
+def case_resume_seek(rig):
+    """A paused seek on a restored queue replaces the old pause and saved place."""
+    fork_show(rig.srv)
+    rig.subscribe("fork")
+    ep = rig.episode_id("f3")
+    fifo = PacedFifo(rig.base / "pcm", 44100 * 4)
+    try:
+        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 20000", f"episode {ep}",
+                       "await playing 1 5000", "wait 800", "key play down", "wait 60", "key play up",
+                       "await playing 0 5000", "wait 300"], env={"R1_PCM": fifo.pcm})
+    finally:
+        fifo.close()
+    assert "await: timed out" not in out, out
+    with closing(sqlite3.connect(rig.base / "db/user.db")) as db:
+        with db:
+            db.execute("UPDATE episodes SET paused_at = 1 WHERE id = ?", (ep,))
+    # Seek immediately during startup restore (before EV_TRACK arrives), then confirm the new place sticks.
+    out = rig.run(["seek 18000", "wait 1400"])
+    place = rig.db("SELECT pos_ms, paused_at FROM episodes WHERE id = ?", ep)[0]
+    assert place[0] == 18000 and place[1] > 1, (place, out)
+    with closing(sqlite3.connect(rig.base / "db/user.db")) as db:
+        with db:
+            db.execute("UPDATE episodes SET paused_at = 1 WHERE id = ?", (ep,))
+    out = rig.run(["wait 600", "seek 25000", "wait 1400"])
+    place = rig.db("SELECT pos_ms, paused_at FROM episodes WHERE id = ?", ep)[0]
+    assert place[0] == 25000 and place[1] > 1, (place, out)
+    with closing(sqlite3.connect(rig.base / "db/user.db")) as db:
+        with db:
+            db.execute("UPDATE episodes SET paused_at = 1 WHERE id = ?", (ep,))
+    fifo = PacedFifo(rig.base / "pcm2", 44100 * 4)
+    try:
+        out = rig.run(["wait 600", "book-skip 10000", "wait 200", "key play down", "wait 60", "key play up",
+                       "await playing 1 5000", "wait 800"], env={"R1_PCM": fifo.pcm})
+    finally:
+        fifo.close()
+    assert "await: timed out" not in out and "resume rewound" not in out, out
+    pos = rig.db("SELECT pos_ms FROM episodes WHERE id = ?", ep)[0][0]
+    assert 35000 <= pos < 40000, (pos, out)
+    return "paused seek replaces the saved place and resume respects a manual skip"
+
+
+def replay_after_end(rig, reset):
+    fork_show(rig.srv)
+    rig.subscribe("fork")
+    ep = rig.episode_id("f3")
+    action = ["seek 25000", f"episode-mark {ep} 0"] if reset else ["key next down", "wait 60", "key next up"]
+    fifo = PacedFifo(rig.base / "pcm", 44100 * 4)
+    try:
+        out = rig.run([*WIFI, f"pod download {ep}", "podwait idle 20000", f"episode {ep}",
+                       "await playing 1 5000", "wait 600", "seek 58500", "await playing 0 10000",
+                       "wait 400", *action, "wait 600",
+                       "key play down", "wait 60", "key play up", "await playing 1 5000", "wait 1600",
+                       "key play down", "wait 60", "key play up", "await playing 0 5000", "wait 400"],
+                      settings="book.next_forward=0\n", env={"R1_PCM": fifo.pcm})
+    finally:
+        fifo.close()
+    assert "await: timed out" not in out, out
+    pos, played = rig.db("SELECT pos_ms, played FROM episodes WHERE id = ?", ep)[0]
+    assert 0 < pos < 5000 and not played, (pos, played, out)
+    return "replay starts at zero and saves progress"
+
+
+def case_replay_after_end(rig):
+    return replay_after_end(rig, False)
+
+
+def case_mark_after_end(rig):
+    return replay_after_end(rig, True)
+
+
 def case_next_forward(rig):
     """Next with book.next_forward on: 30 s on in the episode, not to the next one."""
     fork_show(rig.srv, [rig.srv.episode("f4", "Whisks", T0 + 3 * DAY)])
@@ -452,7 +543,7 @@ def with_rig(case):
 
 
 def main():
-    cases = [with_rig(c) for c in (case_subscribe_via_search, case_crash_leftovers, case_refresh_new, case_latest_button, case_resume_button, case_next_forward, case_download,
+    cases = [with_rig(c) for c in (case_subscribe_via_search, case_crash_leftovers, case_refresh_new, case_latest_button, case_resume_button, case_sleep_seek, case_resume_seek, case_replay_after_end, case_mark_after_end, case_next_forward, case_download,
                                   case_cancel, case_space, case_import, case_unsubscribe)]
     if sys.argv[1:]:
         cases = [c for c in cases if c.__name__ in sys.argv[1:]]

@@ -1,6 +1,9 @@
 # Changes
 
-## 0.9.3 (beta, unreleased)
+## 0.9.3 (beta)
+
+**Updating from 0.9.1 or 0.9.2?** Join Wi-Fi and open **Settings > System > Updates**. From 0.9.0,
+copy `r1.upt` to the top level of the SD card and choose **Settings > System > Update from SD card**.
 
 ### Button actions
 - **Volume up**, **Volume down** and **Power** can have a double press too. A single press of
@@ -19,6 +22,8 @@
   artist's popular songs. **Swipe tracks in lists** turns it off here too.
 - After a restart, Now Playing shows the length of the song you left off on, and you can move
   its place before you press Play.
+- Spotify's sign-in page is shorter, and shows the devices icon to tap on your phone and the name
+  to choose, **HiBy R1**.
 - Lists of artists no longer say "Artist" under every name.
 - A list that fails to load is tried again by itself before the page says so, and a list opened
   while Wi-Fi is still connecting waits for it. The page says "No connection" or "Wi-Fi is off" when
@@ -83,12 +88,13 @@
 - **Full cover** and **Big clock** are centred, as **Cover** is. In Big clock the small cover and the
   song sit together in the middle, and a song without a cover no longer leaves a gap beside its title.
 - Big clock always shows two digits for the hour, and no AM or PM.
-- Big clock's digits stand in two even columns, and its minutes are white under hours in your
-  clock colour (or a soft grey where the hours are white).
+- Big clock's digits stand in two even columns. With a single clock colour, its minutes are white
+  under hours in that colour (or a soft grey where the hours are white).
 - The **Bold**, **Rounded** and **Tall** clock faces have new digits, with a wider 1 that no longer
   leaves a gap in the time.
-- **Cover gradient**, under **Customise > Colour**, fades the time between two colours of the cover, so it
-  changes with every album.
+- The time now fades between two colours of the cover, so it changes with every album. This is
+  **Cover gradient**, the new default. For one colour as before, choose **Cover tint** under
+  **Customise > Colour**. A colour you chose yourself stays.
 - Give the clock any colour: pick **Custom** under **Customise > Colour** and turn the wheel. The
   clock follows your finger, and every hue is kept bright enough to read over the cover.
 
@@ -100,6 +106,9 @@
   time you open them, once koto's copy is 2 minutes old, not 10. The number of Liked Songs on the Spotify page keeps up too.
 - A song you like, unlike or take out of a playlist while koto is updating that list stays the way you left it.
 - Refresh on the Spotify and TIDAL pages tries again by itself before it says "Couldn't refresh".
+- Back, the time and the volume stay easy to read as the covers at the top of Favourites, Liked Songs and
+  TIDAL's Tracks scroll under them.
+- The lock screen's **Customise** page keeps up when the song changes while it is open.
 - The round pictures under **Fans also like** on an artist's page no longer have a faint box
   around them when the background covers the whole page.
 - Playing a track with a very long title over Bluetooth could crash koto.

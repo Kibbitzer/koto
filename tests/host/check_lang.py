@@ -155,7 +155,7 @@ def page_script(page, rig):
     if page == "home":
         return ["go home", "wait 500", "dumpall"]
     if page == "np":
-        return ["go tracks", "wait 400", "tapon Come Together", "await playing 1 30000", "np", "wait 800", "dumpall"]
+        return ["go tracks", "wait 400", "tapon Come Together", "wait 1000", "np", "wait 800", "dumpall"]
     if page == "cpanel":
         return ["panel open", "wait 800", "dumpall"]
     if page == "lock":

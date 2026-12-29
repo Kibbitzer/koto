@@ -168,16 +168,17 @@ class Rig:
 
     def run_streamed(self, script, sender):
         """Like run, but koto's output is read line by line as it comes; sender(rig, seen) gets seen(text, secs),
-        which waits for that many lines containing text (AssertionError if they never show up)."""
+        which waits for that many lines containing text (AssertionError if they never show up),
+        or with None for the end of the output."""
         path = self.state / "verify.txt"
         path.write_text("\n".join(["wait 400", *script, "quit"]) + "\n")
-        lines, cond = [], threading.Condition()
+        lines, ended, cond = [], [], threading.Condition()
         result, error = {}, []
 
         def seen(text, secs=60, times=1):
             end = time.monotonic() + secs
             with cond:
-                while sum(text in ln for ln in lines) < times:
+                while not ended if text is None else sum(text in ln for ln in lines) < times:
                     left = end - time.monotonic()
                     if left <= 0:
                         raise AssertionError(f"never saw {text!r} in koto's output")
@@ -191,6 +192,9 @@ class Rig:
                 with cond:
                     lines.append(ln)
                     cond.notify_all()
+            with cond:
+                ended.append(True)
+                cond.notify_all()
 
         def side():
             try:
@@ -329,7 +333,7 @@ def case_quit_mid_upload(rig):
             if sent >= 64 * 1024:
                 seen.extend(parts(rig.card))
         return rig.upload(reply, "f1", big, chunk=8192, pause=0.02, during=during,
-                          until=lambda: logged("btstack: off"))
+                          until=lambda: logged(None))  # until koto has gone, and the helper before it
 
     log, status = rig.run_streamed([*OPEN, "sheettap Accept", "lswait receiving 30000", "wait 1200"], sender)  # then quit
     assert seen, "no part while the upload ran"

@@ -949,7 +949,7 @@ def check_lists(rig):
 
 def check_play_album_gapless(rig):
     out, _ = rig.play("album", [*PAGE, *listed(f"album:{A01}"), f"spplay album:{A01} 0", "await playing 1 30000",
-                                "await playing 0 30000", "playing"])
+                                "await playing 0 30000", "playing"], paced=True)
     assert tracks(out) == [0, 1, 2], f"album: the tracks in order {tracks(out)}\n{out}"
     opens = len(re.findall(r"^alsa: \S+ \d+ Hz", out, re.M))
     assert opens == 1, f"album: {opens} output opens for the whole album (gapless wants 1)\n{out}"

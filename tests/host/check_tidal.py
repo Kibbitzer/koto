@@ -300,7 +300,7 @@ def check_mixes(rig):
     picture."""
     server = Tidal()
     out, _ = rig.play("mixes", [*TIDAL_PAGE, "wait 600", "tapon Mixes & Radio", "wait 1500", "dump", "tapon My Mix 2", "wait 1200",
-                                "dump", "tapon Play", "await playing 1 30000", "queue"], env=server.env(), setup=save_account)
+                                "dump", "tapon Play", "await playing 1 30000", "queue"], env=server.env(), setup=save_account, paced=True)
     page, one = dumps(out)[:2]
     assert [t for t in page if t.startswith("My ")] == ["My Mix 2", "My Mix 1"] and "Ann and more" in page, f"mixes: {page}\n{out}"
     assert "My Mix 2" in one and "2 songs" in one and "Song 103" in one, f"mixes: the opened one {one}\n{out}"
@@ -314,7 +314,7 @@ def check_quality_and_encrypted(rig):
     """High asks for AAC, which plays; an encrypted file is never played, and is passed over."""
     server = Tidal()
     out, d = rig.play("quality", [*TIDAL_PAGE, "wait 600", "spquality 320", *listed("tidal:liked"), "spplay tidal:liked 1",
-                                  "await playing 1 30000", "await playing 0 30000", "spstate"], env=server.env(), setup=save_account)
+                                  "await playing 1 30000", "await playing 0 30000", "spstate"], env=server.env(), setup=save_account, paced=True)
     assert setting(d, "tidal.quality") == "320" and setting(d, "spotify.quality") != "320", f"quality: the pref\n{out}"
     assert set(server.qualities) == {"HIGH"}, f"quality: asked for {server.qualities}\n{out}"
     assert 2 in tracks(out) and 1 not in tracks(out)[1:], f"quality: the AAC song after the encrypted one {tracks(out)}\n{out}"

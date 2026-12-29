@@ -145,8 +145,8 @@ static const sheet_page_t chapters_sheet = {chapters_page_pull, chapters_page_op
 #define LYR_BTN_CHIP 40 /* the lyrics button's disc, 12 px in from the cover's bottom-right corner */
 #define LYR_BTN_REACH 20 /* the button answers this far around its disc */
 /* The lyrics take the page from under the header to the seek bar, the title's place too: the header names the song. */
-#define LYR_Y 64
-#define LYR_H (526 - LYR_Y)
+#define LYR_Y 44
+#define LYR_H (470 - LYR_Y) /* ends above title row so title/artist stay visible */
 #define LYR_OFF_Y 498 /* the button that turns them off: its centre, in the heart's column */
 
 /* The lyrics view is on (the lyrics button, or a hold on the cover): held across tracks and opens until the player
@@ -881,9 +881,10 @@ static void title_roll(bool restart);
 static void lyrics_layout(bool on) {
 	if (on == np.lyr_page) return;
 	np.lyr_page = on;
-	lv_obj_set_flag(np.about, LV_OBJ_FLAG_HIDDEN, on);
 	lv_obj_set_flag(np.cover_box, LV_OBJ_FLAG_HIDDEN, on || np.morphing);
 	if (np.lyr_search) lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !on);
+	/* Keep title/artist visible on lyrics; in alt search reuses heart slot. */
+	if (np.heart) lv_obj_set_flag(np.heart, LV_OBJ_FLAG_HIDDEN, on && np_alt_on());
 	paint_source();
 	title_roll(false);
 }
@@ -1203,7 +1204,6 @@ static void paint_alt_overlay(void) {
 		lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
 		style_apply(np.down_icon, PROP_TEXT, ROLE_TEXT, 0);
 		style_apply(np.queue_icon, PROP_TEXT, ROLE_TEXT, 0);
-		if (np.lyr_search_icon) style_apply(np.lyr_search_icon, PROP_TEXT, ROLE_NP_DIM, 0);
 		glyph_shadow(np.down_sh, np.down_icon, false);
 		glyph_shadow(np.top_sh, np.queue_icon, false);
 		return;
@@ -1214,7 +1214,6 @@ static void paint_alt_overlay(void) {
 	lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_text_color(np.down_icon, c, 0);
 	lv_obj_set_style_text_color(np.queue_icon, c, 0);
-	if (np.lyr_search_icon) lv_obj_set_style_text_color(np.lyr_search_icon, c, 0);
 	glyph_shadow(np.down_sh, np.down_icon, dark);
 	glyph_shadow(np.top_sh, np.queue_icon, dark);
 }
@@ -1309,6 +1308,7 @@ static void apply_layout(void) {
 	lv_obj_set_pos(np.repeat_btn, 424 - 36, transport_y - 36);
 	lv_obj_set_pos(np.lyr_search, alt ? lv_obj_get_x(np.heart) : 424 - 64 - 32, alt ? lv_obj_get_y(np.heart) : LYR_OFF_Y - 32);
 	lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !np.lyr_page);
+	lv_obj_set_flag(np.heart, LV_OBJ_FLAG_HIDDEN, np.lyr_page && alt);
 	coverslide_set_layout(alt_cover ? ALT_COVER_X : COVER_X, alt_cover ? ALT_COVER_W : COVER, alt_cover ? 0 : KIT_R_COVER_L);
 	pulldown_reset(&np.pd, seek_top, seek_top + (SEEK_BOTTOM - SEEK_TOP));
 	paint_alt_overlay();
@@ -1715,11 +1715,6 @@ static void place_badge(const char *text, logo_t logo) {
 	lv_obj_set_pos(np.format_target, right + 8 - tw, cy - 32);
 	lv_obj_remove_flag(np.format, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(np.format_target, LV_OBJ_FLAG_HIDDEN);
-	if (alt && np.lyr_page) {
-		lv_obj_add_flag(np.format, LV_OBJ_FLAG_HIDDEN);
-		lv_obj_add_flag(np.format_target, LV_OBJ_FLAG_HIDDEN);
-		lv_obj_add_flag(np.format_logo, LV_OBJ_FLAG_HIDDEN);
-	}
 	place_source(alt ? 0 : right - w);
 }
 
@@ -1781,6 +1776,7 @@ static void paint_controls(void) {
 	style_apply(np.repeat_label, PROP_TEXT, rep ? ROLE_ACCENT : ROLE_NP_DIM, 0);
 	set_text(np.repeat_label, np.repeat == REPEAT_ONE ? ICON_REPEAT_ONCE : ICON_REPEAT);
 	lv_obj_center(np.repeat_label);
+	if (np.lyr_search_icon) style_apply(np.lyr_search_icon, PROP_TEXT, ROLE_NP_DIM, 0);
 	paint_heart();
 	paint_upnext();
 	paint_queue_pos();
@@ -1832,10 +1828,9 @@ static int32_t np_seek_top(void) {
 	return np_alt_on() ? ALT_BAR_Y - 32 : SEEK_TOP;
 }
 
-/* Reflection under cover: std layout only (off in alt, where a strip under the full-bleed cover reads as a shadow).
- * Never for radio/live. */
+/* Reflection under cover. Never for radio/live. */
 static bool reflection_wanted(const np_look_t *look) {
-	return look->reflection && !np_alt_on() && np.cover_ok;
+	return look->reflection && np.cover_ok;
 }
 
 /* Applies np.corner_radius to the split background: when r > 0 and grad_ok, grad_cap_clip clips a 2*r rounded
@@ -1952,11 +1947,16 @@ static void paint_reflection(void) {
 	uint32_t t0 = lv_tick_get();
 	bool floor = look.floor;
 	const uint16_t *src = np.cover_show;
-	int src_size = COVER, src_radius = KIT_R_COVER_L;
-	const int sx = floor ? 0 : (np_cover_x() - BACKDROP_REFL_PAD);
+	int src_size = COVER;
+	int src_radius = np_alt_on() ? 0 : KIT_R_COVER_L;
+	int sx = floor ? 0 : (np_cover_x() - BACKDROP_REFL_PAD);
 	const int sy = floor ? floor_y : refl_y;
-	const int sw = floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD);
+	int sw = floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD);
 	const int sh = H - sy;
+	if (!floor) {
+		if (sx < 0) { sw += sx; sx = 0; }
+		if (sx + sw > W) sw = W - sx;
+	}
 	if (sw <= 0 || sh <= 0 || sx < 0 || sx + sw > W) {
 		np.refl_ok = false;
 		refl_visible();
@@ -2804,7 +2804,11 @@ static void cover_begin(int dir) {
 		return;
 	}
 	settle_cancel();
-	coverslide_set_layout(np_cover_x(), np_cover_w(), np_alt_on() ? 0 : KIT_R_COVER_L);
+	if (np_alt_on()) { /* 480 scaled slide stutters on target; swap directly */
+		cover_finish();
+		return;
+	}
+	coverslide_set_layout(np_cover_x(), np_cover_w(), KIT_R_COVER_L);
 	int on = dir < 0;
 	if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;
 }
@@ -2939,17 +2943,28 @@ void nowplaying_update(const ui_np_t *n) {
 	np.playing = n->playing;
 	np.shuffle = n->shuffle;
 	np.repeat = n->repeat;
-	np.duration_ms = n->duration_ms;
-	np.rate = n->rate;
-	np.bits = n->bits;
-	np.factor = n->factor;
+	np.duration_ms = n->duration_ms ? n->duration_ms : (moved ? 0 : np.duration_ms);
+	np.rate = n->rate ? n->rate : (moved ? 0 : np.rate);
+	np.bits = n->bits ? n->bits : (moved ? 0 : np.bits);
+	np.factor = n->factor ? n->factor : (moved ? 0 : np.factor);
 	np.bit_perfect = n->bit_perfect;
-	np.depth_bits = n->depth_bits;
+	np.depth_bits = n->depth_bits ? n->depth_bits : (moved ? 0 : np.depth_bits);
 	np.gain_db = n->gain_db;
-	np.dsd = n->dsd;
-	np.dop = n->dop;
-	snprintf(np.codec, sizeof np.codec, "%s", n->codec ? n->codec : "");
-	snprintf(np.badge, sizeof np.badge, "%s", n->badge ? n->badge : "");
+	np.dsd = n->dsd ? true : (moved ? false : np.dsd);
+	np.dop = n->dop ? true : (moved ? false : np.dop);
+	/* Keep last known codec/badge on same-track partial updates (BT codec can flap empty). */
+	if (n->codec && n->codec[0]) {
+		snprintf(np.codec, sizeof np.codec, "%s", n->codec);
+	} else if (!n->codec || moved) {
+		np.codec[0] = '\0'; /* explicit no-codec (BT off) or new track */
+	}
+	/* empty n->codec string on same track: keep previous */
+	if (n->badge && n->badge[0]) {
+		snprintf(np.badge, sizeof np.badge, "%s", n->badge);
+	} else if (!n->badge || moved) {
+		np.badge[0] = '\0';
+	}
+	/* empty n->badge string on same track: keep previous */
 	bool first = !np.loaded;
 	np.loaded = true;
 	if (first) { /* their Customise rows */

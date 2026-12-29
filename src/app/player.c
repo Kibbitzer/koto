@@ -393,7 +393,10 @@ static void show_now_playing(void) {
 			np.dop = app.track_fmt.dop;
 		}
 		static char sp_badge[32];
-		if (app.on_bt) np.codec = bt_codec();
+		if (app.on_bt) {
+			const char *cc = bt_codec();
+			np.codec = (cc && cc[0]) ? cc : ""; /* "" = transient unknown: UI keeps previous on same track */
+		}
 		/* One on its way has no bitrate yet: the badge stays as it was, from a track of the same service. */
 		bool same = app.coming >= 0 && app.current >= 0 && sp_service_of(app.paths[app.current]) == sp_service_of(np.path);
 		if (spotify_badge(same ? app.paths[app.current] : np.path, sp_badge, sizeof sp_badge)) np.badge = sp_badge; /* "Spotify 320", "TIDAL FLAC" */

@@ -167,6 +167,7 @@ static struct {
 	bool undo_down;		/* a finger is on the glass, wherever it came down */
 	bool undo_owns;		/* the touch under way began on the button: no page gesture hears it */
 	lv_timer_t *toast_timer; /* NULL: hidden, or fading out */
+	uint32_t toast_ms;		 /* its period */
 	bool keyboard;           /* an on-screen keyboard is up: the toast and the pill stand over it */
 	/* The volume pop-up: the pill, the fill rising in it (it clips its own copies of the glyph and the level,
 	 * drawn on the fill's colour), the glyph and level on the pill's, and its timer. */
@@ -377,10 +378,17 @@ void ui_toast_hide(void) {
 	toast_gone();
 }
 
+#ifdef R1_HOST
+void ui_toast_more(uint32_t ms) {
+	if (ui.toast_timer) lv_timer_set_period(ui.toast_timer, ui.toast_ms += ms);
+}
+#endif
+
 /* The toast is up with what it says now, for ms from now. */
 static void toast_up(uint32_t ms) {
 	lv_obj_remove_flag(ui.toast, LV_OBJ_FLAG_HIDDEN);
 	place_pill();
+	ui.toast_ms = ms;
 	if (ui.toast_timer) {
 		lv_timer_set_period(ui.toast_timer, ms);
 		lv_timer_reset(ui.toast_timer);

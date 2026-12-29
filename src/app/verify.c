@@ -14,7 +14,7 @@
  *                              and its helpers spent waiting for a core (below); not the library scan
  *   await playing <0|1> ms     wait until the mini player's state is that, for at most ms;
  *                              "await: timed out" if it never was
- *   await shown ms <text>      wait until reveal finds the label, for at most ms
+ *   await shown ms <text>      wait until a label of that text shows (nothing is scrolled), for at most ms
  *   await scanned ms           wait until no library scan runs, as the library and the UI both tell it (ui_scanning),
  *                              for at most ms; "await: timed out" if one still ran
  *   await pagebg ms            wait until the album pages' backdrop is settled (pagebg_settled: no page moves, no
@@ -161,7 +161,7 @@
  *   wifi forget <ssid>         the wifi_forget action
  *   wifi scan <on|off>         the wifi_scan action (the Wi-Fi page shows or not)
  *   wifi-fake <line>           wifistack's fake script (R1_WIFI_FAKE=1; wifistack.h's wifistack_fake_script):
- *                              net <ssid> <dBm> <open|psk|eap> [saved], password <ssid> <pass>, drop [<ms>],
+ *                              net <ssid> <dBm> <open|psk|eap> [saved], password <ssid> <pass>, drop [<ms>], back,
  *                              fail-power, daemon-lost, slow-join <ms>, clock-fail
  *   wifistate                  "wifistate: on=<0|1> conn=<idle|connecting|addressing|connected> ssid=<s> ip=<ip>
  *                              status=<0|1|2>": wifi_state's on, conn, ssid and ip, and the status bar's
@@ -882,6 +882,7 @@ static bool wait_more(void) {
 	uint32_t ms = (uint32_t)(corewait_since(getpid(), SCAN_THREAD) / 1000000u);
 	if (ms > WAIT_MORE_MAX_MS - v.more) ms = WAIT_MORE_MAX_MS - v.more;
 	v.more += ms;
+	if (ms) ui_toast_more(ms); /* what the wait is there to see stays as much longer */
 	v.dur += ms;
 	return ms > 0;
 }
@@ -1415,6 +1416,18 @@ static void tapon(const char *text) {
 }
 
 /* Runs lines until one takes time. */
+/* A label of that text shows now, wherever dump would find it; nothing is scrolled. */
+static bool shown(const char *text) {
+	lv_obj_t *r[8];
+	lv_refr_now(v.disp);
+	size_t n = dump_roots(r);
+	for (size_t i = 0; i < n; i++) {
+		lv_obj_t *l = find_label(r[i], text);
+		if (l && lv_obj_is_visible(l)) return true;
+	}
+	return false;
+}
+
 static void step(lv_timer_t *t) {
 	if ((v.act == ACT_HOLD || v.act == ACT_DRAG) && v.mid_shot[0] && lv_tick_elaps(v.t0) >= (uint32_t)v.ms / 2) {
 		shot(v.mid_shot);
@@ -1422,8 +1435,7 @@ static void step(lv_timer_t *t) {
 		v.mid_shot[0] = '\0';
 	}
 	if (v.act == ACT_AWAIT) {
-		lv_area_t a;
-		bool met = v.x1 == 3   ? reveal(v.wait_path, &a)
+		bool met = v.x1 == 3   ? shown(v.wait_path)
 				   : v.x1 == 2 ? !ui_scanning() && !(ui_library() && library_scan_running(ui_library()))
 				   : v.x1 ? pagebg_settled()
 						  : ui_is_playing() == (v.x0 != 0);

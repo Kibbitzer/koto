@@ -269,8 +269,9 @@ def check_list_wifi(rig):
     itself; one asked for while Wi-Fi has yet to connect waits, then says No connection, and still loads after."""
     out, _ = rig.play("list_wifi", [*WIFI, "go spotify", "wait 800", "tapon Playlists", "wait 800", "dump",
                                     "wifi off", "wait 600", "dump", "wifi on", "wait 1500", "dump",
-                                    "wifi-fake drop 4000", "wait 700", "dump", "wait 5000", "dump",
-                                    "wifi-fake drop 18000", "wait 11500", "dump", "wait 9500", "dump"])
+                                    "wifi-fake drop 600000", "wait 700", "dump", "wifi-fake back", "await shown 30000 Road", "dump",
+                                    "wifi-fake drop 600000", "await shown 30000 No connection. Tap to retry", "dump",
+                                    "wifi-fake back", "await shown 30000 Road", "dump"])
     shown, off, on, dropped, back, away, again = dumps(out)
     assert "Road" in shown and "Road" in on and "Road" in back and "Road" in again, out
     assert "Wi-Fi is off" in off, out

@@ -404,6 +404,10 @@ static bool fake_script(const char *line) {
 		return true;
 	}
 	if (rest[0]) return false; /* the rest take no argument */
+	if (strcmp(word, "back") == 0) { /* the end of a drop, before its time */
+		if (f.phase == PH_CONNECTING) go(PH_CONNECTING, 1);
+		return true;
+	}
 	if (strcmp(word, "fail-power") == 0) {
 		f.fail_power = true;
 		return true;

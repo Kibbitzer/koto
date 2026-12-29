@@ -85,7 +85,7 @@ void wifistack_stop(void);
  * saved, its password changed: the saved one is wrong, so it is not joined by
  * itself and a join without a password ends WRONG_KEY, until a join with the
  * right one replaces it), "drop [<ms>]" (the
- * connection goes, and comes back ms later, 300 without), "fail-power" (the next
+ * connection goes, and comes back ms later, 300 without), "back" (it comes back now), "fail-power" (the next
  * power-on fails), "daemon-lost" (wpa_supplicant stops while on),
  * "slow-join <ms>" (a join's outcome comes ms after it starts instead of
  * 50 ms; 0 puts it back), "clock-fail" (the next wifistack_set_clock fails), "slow-clock <ms>" (a clock set ends

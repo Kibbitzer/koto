@@ -914,6 +914,10 @@ struct _lv_obj_t *ui_toast_obj(void);
 struct _lv_obj_t *ui_pill_obj(void);
 /* Hides the toast now, if one shows. */
 void ui_toast_hide(void);
+#ifdef R1_HOST
+/* A toast that is up stays ms longer (verify.c, when it makes a script's wait longer). */
+void ui_toast_more(uint32_t ms);
+#endif
 /* The power page (powerpage.h), over everything: Power off (0) and Restart (1), each held, and Cancel. on_choice gets
  * the choice, or -1 when it closed otherwise (Cancel, screen off, another open). An open sheet closes first. */
 void ui_power_sheet(void (*on_choice)(int choice));

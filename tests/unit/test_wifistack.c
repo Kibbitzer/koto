@@ -380,7 +380,7 @@ static void test_wifistack_real_join(void) {
 	drain_until(l, WIFI_EV_POWERED, WAIT_MS);
 	int i = find(WIFI_EV_POWERED);
 	CHECK(i >= 0 && evs[i].ok);
-	CHECK(logged(0, "PING") >= 0 && logged(0, "ATTACH") >= 0 && logged(0, "STATUS") >= 0);
+	CHECK(logged(0, "PING") >= 0 && logged(0, "ATTACH") >= 0 && wait_logged(0, "STATUS", WAIT_MS) >= 0);
 
 	daemon_event("<3>CTRL-EVENT-SCAN-RESULTS ");
 	drain_until(l, WIFI_EV_SCAN, WAIT_MS);

@@ -5,6 +5,8 @@
 **Updating from 0.9.1 or 0.9.2?** Join Wi-Fi and open **Settings > System > Updates**. From 0.9.0,
 copy `r1.upt` to the top level of the SD card and choose **Settings > System > Update from SD card**.
 
+[See the new screens](docs/screenshots/0.9.3/README.md)
+
 ### Button actions
 - **Volume up**, **Volume down** and **Power** can have a double press too. A single press of
   Power is still always the screen. With a double press set, the screen turns off a moment

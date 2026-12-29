@@ -13,7 +13,12 @@ to it automatically if something goes wrong, and you can switch back to stock fi
 <p align="center">
   <img src="docs/screenshots/home.png" alt="koto Home screen" width="250" />
   <img src="docs/screenshots/now-playing.png" alt="koto Now Playing screen" width="250" />
+  <img src="docs/screenshots/0.9.3/lock-screen.png" alt="koto lock screen: the clock in two colours of the album cover" width="250" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/library.png" alt="koto Library" width="250" />
   <img src="docs/screenshots/audiobook.png" alt="koto Audiobook player" width="250" />
+  <img src="docs/screenshots/spotify.png" alt="koto Spotify page" width="250" />
 </p>
 
 ## Before you start

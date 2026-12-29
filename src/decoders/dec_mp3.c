@@ -53,6 +53,7 @@ static drmp3_bool32 mp3_tell_cb(void *ud, drmp3_int64 *cursor) {
 }
 
 static uint64_t mp3_measure(mp3_t *m);
+static uint64_t mp3_ape_start(mp3_t *m, uint64_t size);
 
 static void *mp3_open(FILE *f, audio_format_t *fmt, bool live, char *err, size_t errlen) {
 	mp3_t *m = calloc(1, sizeof *m);
@@ -82,6 +83,25 @@ static void *mp3_open(FILE *f, audio_format_t *fmt, bool live, char *err, size_t
 	if (live) {
 		mp3->totalPCMFrameCount = DRMP3_UINT64_MAX;
 		mp3->delayInPCMFrames = mp3->paddingInPCMFrames = 0;
+	} else {
+		/* dr_mp3 reads the APE size from the wrong bytes and stops at
+		 * the footer. The tag body costs the last audio frame. Rewind
+		 * after correcting the boundary: even the first read can already
+		 * contain the tag, and Xing resets the cursor but keeps the buffer. */
+		struct stat st;
+		int fd = fileno(f);
+		if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && mp3->streamLength < (uint64_t)st.st_size) {
+			uint64_t audio = mp3_ape_start(m, (uint64_t)st.st_size);
+			if (audio > mp3->streamStartOffset && audio < mp3->streamLength) {
+				mp3->streamLength = audio;
+				if (!drmp3_seek_to_pcm_frame(mp3, 0)) {
+					decoder_set_err(err, errlen, "cannot seek MP3 file");
+					drmp3_uninit(mp3);
+					free(m);
+					return NULL;
+				}
+			}
+		}
 	}
 	fmt->rate = mp3->sampleRate;
 	fmt->channels = (uint8_t)mp3->channels;
@@ -438,11 +458,11 @@ static int mp3_cbr_detect(mp3_t *m) {
 		end = ftello(m->file);
 	if (end < 0)
 		return 0;
-	/* dr_mp3 found any ID3v1 tag at the end, and stops before it; of an APE tag it knows only the footer's place, as it
-	 * reads the size from the wrong bytes. */
-	uint64_t audio = mp3_ape_start(m, (uint64_t)end);
+	/* Regular files already had their APE tag excluded at open. A
+	 * seekable stream can be probed here now that its cursor may move. */
+	uint64_t audio = fileno(m->file) < 0 ? mp3_ape_start(m, (uint64_t)end) : (uint64_t)end;
 	if (audio < mp3->streamLength && mp3->streamCursor <= audio)
-		mp3->streamLength = audio; /* and it stops there, or the tag costs it the last frame */
+		mp3->streamLength = audio;
 	m->cbr_end = audio < mp3->streamLength ? audio : mp3->streamLength;
 	if (m->cbr_end <= m->cbr_start)
 		return 0;

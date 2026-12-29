@@ -716,15 +716,32 @@ static void test_mp3_cbr_length_without_header(void) {
 		for (int k = 0; k < 4; k++) {
 			remake_mp3(names[i], tmp, k == 1 ? 100 : 0, k == 3 ? ape : v1, k == 3 ? sizeof ape : k == 2 ? sizeof v1 : 0, 0);
 			decoded_t m = decode_all(tmp);
-			if (k != 3 && m.fmt.total_frames != (uint64_t)m.frames)
+			if (m.fmt.total_frames != (uint64_t)m.frames)
 				fprintf(stderr, "%s, %d: %llu frames at open, %ld decoded\n", names[i], k,
 						(unsigned long long)m.fmt.total_frames, m.frames);
-			/* tone_noxing is so short that dr_mp3 has read into the APE tag by then: the last frame goes */
-			uint64_t lost = k == 3 && i == 0 && m.fmt.total_frames != (uint64_t)m.frames ? 1152 : 0;
-			CHECK(m.ok && m.frames > 40000 && m.fmt.total_frames == (uint64_t)m.frames + lost);
+			CHECK(m.ok && m.frames > 40000 && m.fmt.total_frames == (uint64_t)m.frames);
 			free(m.pcm);
 		}
 	unlink(FIX "cbr_length.tmp.mp3");
+}
+
+/* A short file fits in the first read. Exercise that buffer with and
+ * without Info, plus a longer Xing file with a tag behind the audio. */
+static void test_mp3_ape_keeps_last_frame(void) {
+	const char *names[] = {"tone_noxing.mp3", "tone.mp3", "tone_long_vbr.mp3"};
+	uint8_t tail[6032 + 128] = {0};
+	memcpy(tail + 6000, "APETAGEX\xd0\x07\0\0\x90\x17", 14);
+	memcpy(tail + 6032, "TAG", 3); /* ID3v1 after APE */
+	for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+		remake_mp3(names[i], "ape_tail.tmp.mp3", 0, tail, sizeof tail, 0);
+		decoded_t clean = decode_all(names[i]), tagged = decode_all("ape_tail.tmp.mp3");
+		CHECK(clean.ok && tagged.ok && clean.frames > 0 && clean.frames == tagged.frames &&
+		      clean.fmt.channels == tagged.fmt.channels && tagged.fmt.total_frames == (uint64_t)clean.frames &&
+		      !memcmp(clean.pcm, tagged.pcm, (size_t)clean.frames * clean.fmt.channels * sizeof *clean.pcm));
+		free(clean.pcm);
+		free(tagged.pcm);
+	}
+	unlink(FIX "ape_tail.tmp.mp3");
 }
 
 /* A length that is not certain is not reported: VBR, and CBR that goes on as
@@ -1573,6 +1590,7 @@ void run_decoder_tests(void) {
 	RUN(test_read_error_returns_minus_one_once_flac);
 	RUN(test_mp3_total_frames_matches_decode);
 	RUN(test_mp3_cbr_length_without_header);
+	RUN(test_mp3_ape_keeps_last_frame);
 	RUN(test_mp3_uncertain_length_is_unknown);
 	RUN(test_mp3_backward_seek_is_sample_exact);
 	RUN(test_mp3_backward_seek_does_not_rescan_the_file);

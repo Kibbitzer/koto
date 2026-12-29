@@ -429,6 +429,8 @@ static void test_plfile_follow(void) {
 				"D:\\Music\\a.mp3\n/Music/a.mp3\n/sdcard/Music/a.mp3\n..\\Music\\a.mp3\n../Old/../Music/a.mp3\nD:\\Old\\x.mp3\n",
 				"D:\\Rock\\\xc3\xa9.mp3\n/Rock/\xc3\xa9.mp3\n/sdcard/Rock/\xc3\xa9.mp3\n..\\Rock\\\xc3\xa9.mp3\n../Rock/\xc3\xa9.mp3\nD:\\#New\\x.mp3\n",
 				6);
+	follow_case(&e, "Playlists/quoted.m3u", "\"D:\\Music\\a.mp3\"\n\"../Music/a.mp3\"\n",
+				"\"D:\\Rock\\é.mp3\"\n\"../Rock/é.mp3\"\n", 2);
 	/* A folder whose name would make the line a comment. A line that is not UTF-8 stays as it is. */
 	follow_case(&e, "root.m3u", "Old/x.mp3\nMusic/\xe9.mp3", "./#New/x.mp3\nMusic/\xe9.mp3", 1);
 	/* An entry that listed the new place already goes, with its #EXTINF line but no other comment. */
@@ -483,8 +485,7 @@ static void test_plfile_follow(void) {
 		bool ran_out = test_alloc_fail_at == 0;
 		test_alloc_fail_at = 0;
 		char *text = read_all(path);
-		/* ("./" before a path is left when there is no memory to see that it can go) */
-		CHECK(text && strcmp(text + (rc == PL_OK && strncmp(text, "./Rock", 6) == 0 ? 2 : 0), rc == PL_OK ? after : before) == 0);
+		CHECK(text && strcmp(text, rc == PL_OK ? after : before) == 0);
 		CHECK(changed == (rc == PL_OK ? 2 : 0));
 		free(text);
 		if (rc == PL_OK && ran_out) rc = PL_IO; /* one it could do without */

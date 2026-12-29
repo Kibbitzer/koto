@@ -11,7 +11,8 @@
  * UTF-8 is used byte for byte; any other line is read as Windows-1252 (bytes
  * it leaves undefined become U+FFFD). Leading and trailing spaces and tabs
  * are trimmed. Empty lines, comments ('#', which covers #EXTM3U and #EXTINF),
- * URLs ("scheme://"), and lines holding a NUL are skipped.
+ * URLs ("scheme://"), and lines holding a NUL are skipped. A pair of double
+ * quotes around a path is removed before checking for URLs and resolving it.
  *
  * An entry may be:
  *   - relative to playlist_dir (the playlist's folder, absolute);

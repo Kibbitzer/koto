@@ -214,6 +214,13 @@ static size_t parse(const char *text, size_t len, const char *playlist_dir, cons
 		size_t ll = e - s;
 		if (ll == 0 || ll >= M3U_LINE_MAX || text[s] == '#' || memchr(text + s, '\0', ll))
 			continue;
+		/* Paths copied with their enclosing quotes, including Windows drive paths. */
+		if (ll >= 2 && text[s] == '"' && text[e - 1] == '"') {
+			s++;
+			ll -= 2;
+			if (!ll)
+				continue;
+		}
 		if (!(ok = reserve(&line, &linecap, 3 * ll + 1)))
 			break;
 		if (utf8_valid((const uint8_t *)text + s, ll)) {
@@ -328,8 +335,9 @@ char *m3u_write(const m3u_entry_t *e, size_t n, const char *playlist_dir, const 
 	if (dl == 1)
 		dl = 0; /* the directory is "/" */
 	size_t cap = 9;
+	/* Allow for #EXTINF, parent folders, "./", enclosing quotes and the line ending. */
 	for (size_t i = 0; i < n; i++)
-		cap += 9 + (e[i].extinf ? strlen(e[i].extinf) : 0) + 1 + 3 * (dl / 2 + 1) + strlen(e[i].path) + 2;
+		cap += 9 + (e[i].extinf ? strlen(e[i].extinf) : 0) + 1 + 3 * (dl / 2 + 1) + 2 + strlen(e[i].path) + 2 + 1;
 	char *out = malloc(cap + 1);
 	if (!out)
 		return NULL;
@@ -340,14 +348,26 @@ char *m3u_write(const m3u_entry_t *e, size_t n, const char *playlist_dir, const 
 		if (e[i].extinf)
 			o += (size_t)sprintf(out + o, "#EXTINF:%s\n", e[i].extinf);
 		const char *rest;
-		for (size_t up = up_from(playlist_dir, dl, e[i].path, &rest); up > 0; up--) {
+		size_t up = up_from(playlist_dir, dl, e[i].path, &rest);
+		size_t rl = strlen(rest);
+		bool quote = rl && (rest[rl - 1] == ' ' || rest[rl - 1] == '\t');
+		if (quote)
+			out[o++] = '"';
+		/* Keep the first folder or file name from being read as playlist syntax. */
+		if (!up && (*rest == '#' || *rest == ' ' || *rest == '\t' || *rest == '"' ||
+					(ascii_alpha(rest[0]) && rest[1] == ':'))) {
+			memcpy(out + o, "./", 2);
+			o += 2;
+		}
+		for (; up > 0; up--) {
 			memcpy(out + o, "../", 3);
 			o += 3;
 		}
-		size_t rl = strlen(rest);
 		memcpy(out + o, rest, rl);
-		out[o + rl] = '\n';
-		o += rl + 1;
+		o += rl;
+		if (quote)
+			out[o++] = '"';
+		out[o++] = '\n';
 	}
 	out[o] = '\0';
 	if (len)

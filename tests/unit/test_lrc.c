@@ -61,6 +61,21 @@ static void test_multi_tags(void) {
 	lrc_free(&l);
 }
 
+static void test_spaced_tags(void) {
+	lrc_t l;
+	CHECK(parse("  [00:05] \t[00:01] hey\n\t[00:03.25] [Chorus]", &l));
+	CHECK(l.synced && l.n == 3);
+	CHECK(line_is(&l, 0, 1000, "hey"));
+	CHECK(line_is(&l, 1, 3250, "[Chorus]"));
+	CHECK(line_is(&l, 2, 5000, "hey"));
+	lrc_free(&l);
+
+	/* Probing for indented timestamps must leave plain text intact. */
+	CHECK(parse("  [00:01] hey\nverse\nchorus", &l));
+	CHECK(!l.synced && line_is(&l, 0, -1, "  [00:01] hey"));
+	lrc_free(&l);
+}
+
 static void test_offset_and_meta(void) {
 	lrc_t l;
 	CHECK(parse("[ar:X]\n[offset:+500]\n[00:01]a\n[00:00.2]b", &l));
@@ -144,6 +159,14 @@ static void test_offset_after_lines(void) {
 	lrc_free(&l);
 }
 
+static void test_padded_offset(void) {
+	lrc_t l;
+	CHECK(parse("[00:01]a\n  [Offset: +250 ]\n[offset: ]\n[offset:500ms]", &l));
+	CHECK(l.synced && l.n == 1);
+	CHECK(line_is(&l, 0, 750, "a"));
+	lrc_free(&l);
+}
+
 static void test_offset_clamped(void) {
 	lrc_t l;
 	/* An absurd offset is held to an hour either way (no overflow). */
@@ -209,6 +232,8 @@ void run_lrc_tests(void) {
 	RUN(test_synced_forms);
 	RUN(test_half_rule);
 	RUN(test_multi_tags);
+	RUN(test_spaced_tags);
+	RUN(test_padded_offset);
 	RUN(test_offset_and_meta);
 	RUN(test_sorted);
 	RUN(test_caps);

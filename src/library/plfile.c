@@ -415,6 +415,11 @@ static bool lists(const char *line, const char *dir, const char *root, const cha
 
 /* Line (n bytes), which lists old, written for new in the same form; NULL when it cannot be (or memory ran out). */
 static char *line_moved(const char *line, size_t n, const char *old, const char *new, const char *dir, const char *root) {
+	bool quoted = n >= 2 && line[0] == '"' && line[n - 1] == '"';
+	if (quoted) {
+		line++;
+		n -= 2;
+	}
 	bool back = memchr(line, '\\', n) && !memchr(line, '/', n);
 	const char *old_rel = old + strlen(root) + 1, *new_rel = new + strlen(root) + 1;
 	size_t on = strlen(old_rel), rl = 0;
@@ -426,18 +431,22 @@ static char *line_moved(const char *line, size_t n, const char *old, const char 
 	/* From the root: what came before the path stays. Else relative, as m3u_write has it past its first line. */
 	char *rel = whole ? NULL : m3u_write(&(m3u_entry_t){.path = new}, 1, dir, root, &rl);
 	const char *tail = whole ? new_rel : rel ? strchr(rel, '\n') + 1 : NULL;
-	size_t head = whole ? n - on : 2, tn = tail ? strcspn(tail, "\n") : 0; /* 2: room for "./" */
-	char *out = tail ? malloc(head + tn + 1) : NULL;
+	/* m3u_write already protects relative names that look like playlist syntax. */
+	size_t head = whole ? n - on : 0, tn = tail ? strcspn(tail, "\n") : 0;
+	if (!whole && tn >= 2 && tail[0] == '"' && tail[tn - 1] == '"') quoted = false; /* already quoted */
+	char *out = tail ? malloc(head + tn + (quoted ? 3 : 1)) : NULL;
 	if (out) {
-		memcpy(out, whole ? line : "./", head);
-		memcpy(out + head, tail, tn);
-		out[head + tn] = '\0';
-		for (char *c = out + (whole ? head : 0); back && *c; c++)
+		char *path = out + quoted;
+		memcpy(path, line, head);
+		memcpy(path + head, tail, tn);
+		path[head + tn] = '\0';
+		for (char *c = path + head; back && *c; c++)
 			if (*c == '/')
 				*c = '\\';
-		/* "./" only for a path that would read as something else without it ("#1 Hits/..." is a comment). */
-		if (!whole && lists(out + 2, dir, root, new))
-			memmove(out, out + 2, tn + 1);
+		if (quoted) {
+			out[0] = path[head + tn] = '"';
+			path[head + tn + 1] = '\0';
+		}
 		if (!lists(out, dir, root, new)) {
 			free(out);
 			out = NULL;

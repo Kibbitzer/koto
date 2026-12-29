@@ -22,12 +22,14 @@ typedef struct {
 	char *buf; /* owns the text */
 } lrc_t;
 
-/* Parses len bytes of UTF-8 (a leading byte order mark skipped; at most LRC_MAX_BYTES read; a NUL ends it): synced
- * (at least half the non-empty lines, not counting metadata tags like [ar:...], start with a time tag [mm:ss],
- * [mm:ss.xx] or [mm:ss.xxx]) gives timed lines sorted by time (equal times keep file order), one per tag on a line,
- * untimed lines, metadata tags and enhanced LRC's word tags <mm:ss.xx> dropped, [offset:+-ms] applied (held to +-1 h;
- * a time below 0 becomes 0); plain gives one line per text line (CRLF, CR and LF all end a line), ms -1, tags left in
- * the text. False only when out of memory (*out empty). */
+/* Parses up to LRC_MAX_BYTES of UTF-8, skipping a leading byte order mark and stopping at a NUL.
+ * Synced if at least half the non-empty, non-metadata lines start with [mm:ss] or [mm:ss.f] (1-3
+ * fractional digits). Spaces and tabs are allowed before and between timestamps. Each timestamp
+ * gives one line, sorted by time with ties in file order. Untimed lines and enhanced LRC word tags
+ * <mm:ss.xx> are dropped. The case-insensitive [offset:+-ms] shifts times by at most an hour,
+ * clamping negative times to zero.
+ * Plain text keeps tags and gives one line per CRLF, CR or LF with ms -1.
+ * False only when out of memory (*out empty). */
 bool lrc_parse(const char *text, size_t len, lrc_t *out);
 void lrc_free(lrc_t *l);
 

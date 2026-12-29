@@ -69,6 +69,60 @@ static void test_m3u_windows(void) {
 	m3u_free(p, n);
 }
 
+static void test_quoted_round_trip(void) {
+	const char src[] = "  \"C:\\Music\\A B.mp3\"  \r\n"
+					   "\"../Music/C.flac\"\n"
+					   "\"#1 Hits/track.mp3\"\n"
+					   "\" song.flac\"\n"
+					   "\"https://example.org/song.mp3\"\n"
+					   "\"..\\..\\escape.mp3\"\n"
+					   "\"\"\n";
+	const char *dir = ROOT "/Lists";
+	char **p = NULL;
+	size_t n = parse(src, dir, &p);
+	CHECK(n == 4);
+	CHECK(entry_is(p, n, 0, ROOT "/Music/A B.mp3"));
+	CHECK(entry_is(p, n, 1, ROOT "/Music/C.flac"));
+	CHECK(entry_is(p, n, 2, ROOT "/Lists/#1 Hits/track.mp3"));
+	CHECK(entry_is(p, n, 3, ROOT "/Lists/ song.flac"));
+	if (n == 4) {
+		m3u_entry_t entries[] = {{p[2], NULL}, {p[3], NULL}};
+		size_t len;
+		char *text = m3u_write(entries, 2, dir, ROOT, &len);
+		CHECK(text && strcmp(text, "#EXTM3U\n./#1 Hits/track.mp3\n./ song.flac\n") == 0);
+		char **again = NULL;
+		size_t count = text ? m3u_parse(text, len, dir, ROOT, &again) : 0;
+		CHECK(count == 2 && entry_is(again, count, 0, p[2]) && entry_is(again, count, 1, p[3]));
+		m3u_free(again, count);
+		free(text);
+	}
+	m3u_free(p, n);
+}
+
+static void test_quoted_whitespace(void) {
+	const char *dir = ROOT "/Lists";
+	const char src[] = "\"./#track.mp3 \" \t\r\n\"../Music/song.flac\t\"\r\n./\"literal\"\n";
+	char **p = NULL;
+	size_t n = parse(src, dir, &p);
+	CHECK(n == 3);
+	CHECK(entry_is(p, n, 0, ROOT "/Lists/#track.mp3 "));
+	CHECK(entry_is(p, n, 1, ROOT "/Music/song.flac\t"));
+	CHECK(entry_is(p, n, 2, ROOT "/Lists/\"literal\""));
+	if (n == 3) {
+		m3u_entry_t entries[] = {{p[0], "-1,x"}, {p[1], "-1,y"}, {p[2], NULL}};
+		size_t len;
+		char *text = m3u_write(entries, n, dir, ROOT, &len);
+		char **again = NULL;
+		size_t count = text ? m3u_parse(text, len, dir, ROOT, &again) : 0;
+		CHECK(count == n);
+		for (size_t i = 0; i < n; i++)
+			CHECK(entry_is(again, count, i, p[i]));
+		m3u_free(again, count);
+		free(text);
+	}
+	m3u_free(p, n);
+}
+
 static void test_m3u_prefixes(void) {
 	char **p = NULL;
 	size_t n = parse("/data/mnt/sd_0/x.flac\n"
@@ -264,6 +318,8 @@ static void test_write_windows_source_round_trip(void) {
 void run_m3u_tests(void) {
 	RUN(test_m3u_basic);
 	RUN(test_m3u_windows);
+	RUN(test_quoted_round_trip);
+	RUN(test_quoted_whitespace);
 	RUN(test_m3u_prefixes);
 	RUN(test_m3u_rejects);
 	RUN(test_m3u_bom_crlf);

@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define MAX_TAGS 64 /* time tags read from one line */
 
@@ -104,13 +105,17 @@ static bool is_space(char c) {
  * them, without the leading blanks. */
 static size_t line_tags(char *s, int64_t *t, char **rest) {
 	size_t n = 0;
-	size_t used;
-	while (n < MAX_TAGS && (used = time_tag(s, &t[n])) != 0) {
+	for (;;) {
+		while (is_space(*s))
+			s++;
+		if (n == MAX_TAGS)
+			break;
+		size_t used = time_tag(s, &t[n]);
+		if (!used)
+			break;
 		s += used;
 		n++;
 	}
-	while (is_space(*s))
-		s++;
 	*rest = s;
 	return n;
 }
@@ -134,11 +139,15 @@ static int by_time(const void *a, const void *b) {
 
 /* "[offset:+500]" at s: true with its value in ms. */
 static bool offset_tag(const char *s, int64_t *ms) {
-	if (strncmp(s, "[offset:", 8) != 0)
+	if (strncasecmp(s, "[offset:", 8) != 0)
 		return false;
 	char *end;
 	long v = strtol(s + 8, &end, 10);
-	if (end == s + 8 || *end != ']')
+	if (end == s + 8)
+		return false;
+	while (is_space(*end))
+		end++;
+	if (*end != ']')
 		return false;
 	*ms = v < -OFFSET_MAX_MS ? -OFFSET_MAX_MS : v > OFFSET_MAX_MS ? OFFSET_MAX_MS : v;
 	return true;

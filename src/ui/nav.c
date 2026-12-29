@@ -637,9 +637,15 @@ void nav_header_set_title(lv_obj_t *header, const char *title) {
 	header_t *h = header_find(header);
 	if (!h) return;
 	if (!title) title = "";
-	lv_label_set_text(h->title, title);
 	copy_title(h->text, title);
-	h->title_full = text_width(h->title, title);
+	nav_header_show_as(header, title);
+}
+
+void nav_header_show_as(lv_obj_t *header, const char *text) {
+	header_t *h = header_find(header);
+	if (!h) return;
+	lv_label_set_text(h->title, text);
+	h->title_full = text_width(h->title, text);
 	layout(h);
 }
 

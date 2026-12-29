@@ -18,9 +18,10 @@
 #define DEFAULT_FONTS \
 	"/usr/resource/fonts/msyh.ttf:/usr/resource/fonts/default.otf:/usr/resource/fonts/Korean.ttf"
 #define MAX_FALLBACKS 8
-#define N_FONTS 13
+#define N_FONTS 14
 
 const lv_font_t *type_display = &inter_bold_40;
+const lv_font_t *type_tabs = &inter_bold_46;
 const lv_font_t *type_title = &inter_semibold_28;
 const lv_font_t *type_headline = &inter_semibold_28;
 const lv_font_t *type_body = &inter_regular_28;
@@ -46,6 +47,7 @@ static const struct {
 	int size;
 } chained[N_FONTS] = {
 	{&type_display, &inter_bold_40, 40},
+	{&type_tabs, &inter_bold_46, 46},
 	{&type_title, &inter_semibold_28, 28},
 	{&type_headline, &inter_semibold_28, 28},
 	{&type_body, &inter_regular_28, 28},
@@ -68,7 +70,7 @@ static lv_font_t *ttf[N_FONTS][MAX_FALLBACKS];
 
 /* Each fallback font (a size of a file) keeps its last glyphs drawn, in LVGL's 4 MiB pool with every object: an
  * ideograph's A8 bitmap is about 0.9 size x size bytes, plus about 200 bytes of buffer header and cache entries (28 px:
- * about 900 bytes; 40 px: 1.6 KB). LVGL's default of 256 a font is about 1.6 MB a file for these 8 sizes, 3.2 MB for a
+ * about 900 bytes; 40 px: 1.6 KB). LVGL's default of 256 a font is about 1.6 MB a file for these 9 sizes, 3.2 MB for a
  * CJK and a Korean library (default.otf and Korean.ttf), more than the pool has free (about 2.1-2.4 MB). These keep
  * what one screen of a size shows (a list's titles and second lines, a box of lyrics: about 130 glyphs at most), so a
  * scroll draws from the cache: about 530 KB a file at most, 1.06 MB for the two. */
@@ -80,7 +82,7 @@ static size_t glyph_cache(int size) {
 	case 24: /* the header's labels, Now Playing's lines and its sheets */
 	case 18: /* captions */
 		return 96;
-	default: /* 40 (large titles), 26 (buttons), 20 and 17 (Now Playing's small lines): a few words */
+	default: /* 46 and 40 (large titles), 26 (buttons), 20 and 17 (Now Playing's small lines): a few words */
 		return 48;
 	}
 }

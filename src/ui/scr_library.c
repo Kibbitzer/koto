@@ -14,7 +14,6 @@
 #include "src/ui/nowplaying.h"
 #include "src/ui/rows.h"
 #include "src/ui/scr_album.h"
-#include "src/ui/scr_albums.h"
 #include "src/ui/scr_history.h"
 #include "src/ui/scr_playlist.h"
 #include "src/ui/scr_search.h"
@@ -169,7 +168,7 @@ bool library_page_shuffle(library_shuffle_t kind, bool open) {
 }
 
 bool library_play_fav_albums(bool shuffle, const char *origin) {
-	lib_album_query_t q = {.favourites = true, .sort = albums_sort()};
+	lib_album_query_t q = {.favourites = true, .sort = LIB_SORT_FAVOURITED};
 	return play_albums(&q, shuffle, origin, false);
 }
 

@@ -71,8 +71,8 @@ void pagebg_prepare(const char *cover_key, uint32_t dominant, int fade_y);
  * look alone. */
 void pagebg_prepare_poster(const char *cover_key, uint32_t dominant, int fade_y, int title_y);
 /* The wall: a poster made of several covers in place of one, PAGEBG_WALL_SIDE to a row, each at its 160 px thumbnail's own
- * size: the middle row whole, the top one cut by the screen's edge and the last fading under the page's name. It is shaded a little toward the page's colour behind the bars, and what it fades into
- * is the look of the wall itself. */
+ * size: the middle row whole, the top one cut by the screen's edge and the last fading under the page's name. It is shaded toward the
+ * page's colour behind the bars, wherever it is scrolled to, and what it fades into is the look of the wall itself. */
 #define PAGEBG_WALL_SIDE 3
 #define PAGEBG_WALL (PAGEBG_WALL_SIDE * PAGEBG_WALL_SIDE)
 typedef struct {
@@ -105,6 +105,11 @@ bool pagebg_settled(void);
 typedef struct pagebg_view {
 	lv_obj_t *img;
 	lv_image_dsc_t page, bar;
+	lv_obj_t *shade_img; /* a wall's top rows under the shade, which stay while the list scrolls; over img */
+	lv_image_dsc_t shade;
+	uint16_t *shaded;    /* their pixels from the screen's top, the status bar's too; NULL no wall */
+	bool shade_on;
+	int32_t shaded_at;   /* the scroll they are of */
 	const uint16_t *px; /* the buffer shown; NULL none (plain) */
 	bool will;          /* the page has a backdrop: what lies over it takes its colours */
 	pagebg_reach_t reach;
@@ -127,8 +132,8 @@ bool pagebg_view_bind(pagebg_view_t *v, const char *cover_key, uint32_t dominant
 bool pagebg_view_bind_playlist(pagebg_view_t *v, const char *cover_key, uint32_t dominant, int fade_y, int32_t scroll);
 bool pagebg_view_bind_poster(pagebg_view_t *v, const char *cover_key, uint32_t dominant, int fade_y, int title_y,
 	int32_t scroll);
-/* The wall's (one cover alone: its poster, shaded the same), gone into the look below by row end_y; the look is the playlist pages'. */
-bool pagebg_view_bind_wall(pagebg_view_t *v, const pagebg_wall_t *wall, uint32_t dominant, int fade_y, int title_y,
+/* The wall's (one cover alone: its poster, shaded the same), fading from row from_y and gone into the look below by row end_y; the look is the playlist pages'. */
+bool pagebg_view_bind_wall(pagebg_view_t *v, const pagebg_wall_t *wall, uint32_t dominant, int fade_y, int from_y,
 	int end_y, int32_t scroll);
 /* The ink that reads over screen rows y0..y1 of a poster as it is scrolled now, at one of the places the bars have text
  * (was: the ink there so far, kept in a close call); INK_PAGE for any other view. The status bar's the view sets

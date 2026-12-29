@@ -1643,20 +1643,33 @@ static void test_pagebg_wall(void) {
 	style_set_appearance(APPEARANCE_DARK);
 	pagebg_wall_t w = {.n = PAGEBG_WALL};
 	for (int k = 0; k < PAGEBG_WALL; k++) memset(w.cover[k], 'a' + k, 16);
-	CHECK(!pagebg_view_bind_wall(&v, &w, 0x808080, 506, 323, 396, 0) && !v.px);
+	CHECK(!pagebg_view_bind_wall(&v, &w, 0x808080, 506, 239, 396, 0) && !v.px);
 	w.in = (1u << PAGEBG_WALL) - 1 - (1u << 1);
-	CHECK(pagebg_view_bind_wall(&v, &w, 0x808080, 506, 323, 396, 0) && v.px);
+	CHECK(pagebg_view_bind_wall(&v, &w, 0x808080, 506, 239, 396, 0) && v.px);
 	if (v.px) {
 		const uint16_t *row = v.px + 200 * PAGEBG_W;
 		uint16_t flat = row[240];
 		CHECK(row[0] == 0x0841 && row[159] == 0x0841 && row[320] == 3 * 0x0841 && row[479] == 3 * 0x0841);
 		CHECK(flat == row[160] && flat == row[319] && flat != 2 * 0x0841);
-		CHECK((v.px[70 * PAGEBG_W + 400] >> 5 & 63) < (row[400] >> 5 & 63)); /* the shade, toward black */
+		CHECK(v.shaded && v.px[70 * PAGEBG_W + 400] == row[400]);
+		if (v.shaded) { /* the shade, toward black, stays on the screen's rows as the wall scrolls; the status bar has it too */
+			for (int32_t y = 0; y < 90; y += 30) {
+				pagebg_view_scroll(&v, y);
+				int g = v.shaded[20 * PAGEBG_W + 400] >> 5 & 63, under = v.px[(20 + y) * PAGEBG_W + 400] >> 5 & 63;
+				CHECK(g * 1024 < under * (1024 - 320) && (g + 1) * 1024 > under * (1024 - 320 - 310)); /* a level for the rounding */
+				if (under > 10) CHECK((v.shaded[400] >> 5 & 63) < g); /* most of it at the edge; too few levels to tell on a dark one */
+				CHECK((v.shaded[80 * PAGEBG_W + 400] >> 5 & 63) < (v.px[(80 + y) * PAGEBG_W + 400] >> 5 & 63));
+				CHECK(v.bar.data == (const uint8_t *)v.shaded && !lv_obj_has_flag(v.shade_img, LV_OBJ_FLAG_HIDDEN));
+			}
+			pagebg_view_scroll(&v, 506);
+			CHECK(lv_obj_has_flag(v.shade_img, LV_OBJ_FLAG_HIDDEN));
+			pagebg_view_scroll(&v, 0);
+		}
 		CHECK(v.px[219 * PAGEBG_W] == 0x0841 && v.px[220 * PAGEBG_W] == 4 * 0x0841); /* the edge, well above the name */
 		uint32_t serial = v.serial;
-		CHECK(pagebg_view_bind_wall(&v, &w, 0x808080, 506, 323, 396, 0) && v.serial == serial); /* the same: no build */
+		CHECK(pagebg_view_bind_wall(&v, &w, 0x808080, 506, 239, 396, 0) && v.serial == serial); /* the same: no build */
 		w.in |= 1u << 1;
-		CHECK(pagebg_view_bind_wall(&v, &w, 0x808080, 506, 323, 396, 0) && v.serial != serial);
+		CHECK(pagebg_view_bind_wall(&v, &w, 0x808080, 506, 239, 396, 0) && v.serial != serial);
 		CHECK(v.px[200 * PAGEBG_W + 240] == 2 * 0x0841);
 	}
 	style_set_appearance(was);

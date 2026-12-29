@@ -81,7 +81,7 @@ def last_favourite(rig):
     with (rig.base / "state/settings.ini").open("a") as settings:
         settings.write("\nnav.page_slide=0\n")
     out = rig.run("go library", "wait 900", "finger 300 155", "wait 200", "finger up", "wait 1600", "dump", "depth",
-                  "finger 160 610", "wait 950", "finger up", "wait 700", "dump", "depth",
+                  "finger 160 494", "wait 950", "finger up", "wait 700", "dump", "depth",
                   "finger 239 691", "wait 200", "finger up", "wait 800", "dump", "depth", runner=runner)
     page, sheet, empty = dumps(out)
     assert songs(page) == [0] and "Remove from Favourites" in [t for _, t in sheet], (page, sheet)

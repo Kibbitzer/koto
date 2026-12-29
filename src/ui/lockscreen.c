@@ -931,7 +931,7 @@ static void show(bool preview) {
 	 * under it hear that touch end now, before the panel and the sheet close (their forget would else swallow the
 	 * first touch after unlocking). LVGL's press is dropped below (touch_drop_press). */
 	if (!ls.up && ls.touching) nav_cancel_touch();
-	ui_toast_undo_drop(); /* a button over the lock: a pocket could press it */
+	ui_toast_undo_drop(NULL); /* a button over the lock: a pocket could press it */
 	if (sheet_is_open()) sheet_close(); /* its fn hears -1, as for a tap outside */
 	cpanel_close_now();
 	bool was_up = ls.up;

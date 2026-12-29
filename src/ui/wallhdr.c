@@ -10,12 +10,16 @@
 #include "src/ui/kit.h"
 #include "src/ui/nav.h"
 #include "src/ui/rows.h"
+#include "src/ui/segtabs.h"
 #include "src/ui/theme.h"
 #include "src/ui/thumbs.h"
 
-/* The list header's rows (screen - PAGEBG_LIST_Y). The covers' last row fades under the name: shorter than an
- * album's poster, since a page of songs is for its songs. */
-#define BUTTONS_Y 300
+/* The list header's rows (screen - PAGEBG_LIST_Y): as low as it can be for two albums to show whole with their names. */
+#define BUTTONS_Y 254
+/* The covers fade from this far above the name to this far under its top: their last row shows over the name, which
+ * reads where it lies on them, over as many rows as there are down to the buttons, for a soft end. */
+#define FADE_UP 72
+#define FADE_DOWN 98
 #define LINE_Y (BUTTONS_Y + KIT_BUTTON_H + 20)
 #define TEXT_W (480 - 2 * KIT_MARGIN)
 #define GAP 16
@@ -23,6 +27,7 @@
 #define HEART_W 32
 #define HEART_GAP 12
 #define THUMB 160
+#define PLAIN_TOP 8 /* the tabs' y with no covers */
 #define CHROMA_MIN 56 /* between a colour's strongest and weakest channel: less is a grey */
 
 static int32_t meta_y(void) {
@@ -31,6 +36,11 @@ static int32_t meta_y(void) {
 
 static int32_t name_y(void) {
 	return meta_y() - 2 - lv_font_get_line_height(type_display);
+}
+
+/* The tabs' foot is the name's. */
+static int32_t tabs_y(void) {
+	return name_y() + lv_font_get_line_height(type_display) - segtabs_title_h();
 }
 
 int32_t wallhdr_wait_y(void) {
@@ -73,8 +83,19 @@ void wallhdr_create(wallhdr_t *h, lv_obj_t *bar, vlist_t *list, pagebg_view_t *b
 	h->line = kit_hairline(box, KIT_MARGIN, LINE_Y, TEXT_W, ROLE_SEP);
 }
 
-int32_t wallhdr_h(void) {
-	return LINE_Y + 1;
+void wallhdr_tabs(wallhdr_t *h, const char *const *names, int n, void (*picked)(int i)) {
+	h->tabs = segtabs_create_title(h->box, KIT_MARGIN, tabs_y(), TEXT_W, names, n, picked);
+	lv_obj_add_flag(h->name, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_add_flag(h->heart, LV_OBJ_FLAG_HIDDEN);
+}
+
+int32_t wallhdr_h(const wallhdr_t *h) {
+	return LINE_Y + 1 - h->lift;
+}
+
+int32_t wallhdr_name_gone(const wallhdr_t *h) {
+	if (h->tabs) return tabs_y() + segtabs_title_h() - h->lift;
+	return name_y() + lv_font_get_line_height(type_display);
 }
 
 void wallhdr_move(wallhdr_t *h, vlist_t *list) {
@@ -84,27 +105,31 @@ void wallhdr_move(wallhdr_t *h, vlist_t *list) {
 }
 
 void wallhdr_show(wallhdr_t *h, bool on) {
-	int32_t gone = name_y() + lv_font_get_line_height(type_display); /* the scroll that takes the name under the bar */
+	h->lift = h->tabs && !h->wall.n ? tabs_y() - PLAIN_TOP : 0;
+	int32_t gone = wallhdr_name_gone(h);
 	if (on) {
-		vlist_set_header_h(h->list, LINE_Y + 1 + h->extra);
+		lv_obj_set_y(h->box, -h->lift);
+		vlist_set_header_h(h->list, wallhdr_h(h) + h->extra);
 		nav_header_set_large_title_at(h->bar, gone); /* each time: the other header's name sets its own */
 	}
-	vlist_set_fastscroll_from(h->list, on ? BUTTONS_Y : 0); /* no bar over the covers: once Play is at the bar */
+	vlist_set_fastscroll_from(h->list, on ? BUTTONS_Y - h->lift : 0); /* no bar over the covers: once Play is at the bar */
+	if (on || h->on) nav_header_set_line_at(h->bar, on ? gone : 0); /* no line across the covers */
 	if (on == h->on) return;
 	h->on = on;
 	lv_obj_set_flag(h->box, LV_OBJ_FLAG_HIDDEN, !on);
-	nav_header_set_line_at(h->bar, on ? gone : 0); /* no line across the covers */
 	if (!on) nav_header_set_ink(h->bar, h->ink = INK_PAGE, INK_PAGE);
 }
 
 void wallhdr_set(wallhdr_t *h, const char *name, const char *meta, bool buttons, bool green) {
-	lv_point_t sz;
-	lv_text_get_size(&sz, name, type_display, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-	int32_t w = LV_MIN(sz.x, TEXT_W - HEART_GAP - HEART_W);
-	lv_obj_set_width(h->name, w);
-	kit_label_set(h->name, name);
-	lv_obj_set_pos(h->heart, KIT_MARGIN + w + HEART_GAP,
-		name_y() + (lv_font_get_line_height(type_display) - lv_font_get_line_height(&icons_f32)) / 2);
+	if (!h->tabs) {
+		lv_point_t sz;
+		lv_text_get_size(&sz, name, type_display, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		int32_t w = LV_MIN(sz.x, TEXT_W - HEART_GAP - HEART_W);
+		lv_obj_set_width(h->name, w);
+		kit_label_set(h->name, name);
+		lv_obj_set_pos(h->heart, KIT_MARGIN + w + HEART_GAP,
+			name_y() + (lv_font_get_line_height(type_display) - lv_font_get_line_height(&icons_f32)) / 2);
+	}
 	kit_label_set(h->meta, meta);
 	lv_obj_set_flag(h->play, LV_OBJ_FLAG_HIDDEN, !buttons);
 	lv_obj_set_flag(h->shuffle, LV_OBJ_FLAG_HIDDEN, !buttons);
@@ -158,9 +183,8 @@ static void ink_bar(wallhdr_t *h) {
 
 void wallhdr_bind_bg(wallhdr_t *h, bool line) {
 	find_in(h);
-	/* An album poster's own shape: the fade ends as far above the buttons. */
 	bool over = pagebg_view_bind_wall(h->bg, &h->wall, wallhdr_color(h->color, h->wall.n), PAGEBG_LIST_Y + LINE_Y,
-		PAGEBG_LIST_Y + name_y(), PAGEBG_LIST_Y + BUTTONS_Y - 26, vlist_scroll_y(h->list));
+		PAGEBG_LIST_Y + name_y() - FADE_UP, PAGEBG_LIST_Y + name_y() + FADE_DOWN, vlist_scroll_y(h->list));
 	nav_header_set_clear(h->bar, over);
 	ink_bar(h);
 	lv_obj_set_flag(h->line, LV_OBJ_FLAG_HIDDEN, !line || pagebg_view_edge(h->bg));

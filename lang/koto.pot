@@ -877,6 +877,9 @@ msgid_plural "Back %d seconds"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "Back in Favourites"
+msgstr ""
+
 msgid "Background"
 msgstr ""
 
@@ -3261,6 +3264,9 @@ msgid "Remove from playlist"
 msgstr ""
 
 msgid "Remove from this playlist"
+msgstr ""
+
+msgid "Removed favourite"
 msgstr ""
 
 #. TR: %s is a Spotify playlist's name.

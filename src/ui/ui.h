@@ -886,8 +886,8 @@ void ui_toast_icon(const char *glyph, const char *fmt, ...) __attribute__((forma
 /* A toast with an Undo button: said over what, one line each, cut with dots, for 3 s (a finger on the button holds it).
  * Undo calls undo, once, which toasts what came of it; a tap beside the button goes through to the page. */
 void ui_toast_undo(const char *said, const char *what, void (*undo)(void));
-/* There is nothing to undo any more: such a toast goes, any other stays. */
-void ui_toast_undo_drop(void);
+/* There is nothing to undo any more: the toast whose Undo is undo (NULL: any Undo) goes, any other stays. */
+void ui_toast_undo_drop(void (*undo)(void));
 /* Every pointer reading, as ui_volume_touch: true while the touch under way began on the Undo button. */
 bool ui_toast_touch(bool pressed, int32_t x, int32_t y);
 /* The volume pop-up, as a phone's: a tall pill at the right edge, beside the side keys, filled from the bottom

@@ -290,6 +290,7 @@ enum {
 	Q_GENRE_NAME,
 	Q_FAV_PATHS,
 	Q_FAV_ANY,
+	Q_FAV_COVERS,
 	Q_HIST_TRACKS_RECENT,
 	Q_HIST_TRACKS_MOST,
 	Q_HIST_ALBUMS_RECENT,
@@ -541,6 +542,14 @@ static const char *const ui_sql[Q_COUNT] = {
 	/* CROSS JOIN keeps the favourites the outer loop: the planner would otherwise walk every music track and look each
 	 * up in favourites, which stalled the start of a swipe into the Favourites page. */
 	[Q_FAV_ANY] = "SELECT 1 FROM user.favourites f CROSS JOIN tracks t ON t.path = f.path WHERE t.is_book = 0 LIMIT 1",
+	/* The favourites are cut to the newest before the library is asked. */
+	[Q_FAV_COVERS] = "SELECT a.id, a.title, " TRACK_COVER ", f.added AS at, f.r AS r, 0 AS k FROM"
+					 " (SELECT path, added, rowid AS r FROM user.favourites ORDER BY added DESC, rowid DESC LIMIT 64) f"
+					 " CROSS JOIN tracks t ON t.path = f.path JOIN albums a ON a.id = t.album_id WHERE t.is_book = 0"
+					 " UNION ALL SELECT a.id, a.title, CASE WHEN a.cover_state = 1 THEN a.cover_src ELSE '' END, a.color,"
+					 " f.added, f.r, 1 FROM"
+					 " (SELECT identity, added, rowid AS r FROM user.favourite_albums ORDER BY added DESC, rowid DESC LIMIT 64) f"
+					 " CROSS JOIN albums a ON a.identity = f.identity WHERE a.tracks > 0 ORDER BY at DESC, k, r DESC",
 	[Q_HIST_TRACKS_RECENT] = HIST_TRACKS("user.plays p") " ORDER BY p.last DESC, p.rowid DESC" TRACKS_PAGE,
 	/* Only the ?4 most played (-1 all) are looked up in the library: library_history_tracks asks again for more. */
 	[Q_HIST_TRACKS_MOST] = HIST_TRACKS("(SELECT rowid AS r FROM user.plays ORDER BY count DESC, last DESC, rowid DESC"
@@ -659,7 +668,7 @@ static const char *const ui_sql[Q_COUNT] = {
 	[Q_SERIES_BOOKS] = BOOK_COLS BOOK_OF_SERIES " ORDER BY " SERIES_ORDER " LIMIT ?2 OFFSET ?3",
 };
 
-/* The album queries vary by kind, sort, artist and genre filter: 4 kinds x LIB_SORT_COUNT sorts x 8 = 160 slots,
+/* The album queries vary by kind, sort, artist and genre filter: 4 kinds x LIB_SORT_COUNT sorts x 8 = 192 slots,
  * each built on first use (album_stmt). */
 typedef enum { AK_LIST, AK_COUNT, AK_OFFSET_TITLE, AK_OFFSET_ARTIST } album_kind_t;
 enum { AQ_COUNT = 4 * LIB_SORT_COUNT * 2 * 2 * 2 };
@@ -926,8 +935,11 @@ static void album_sql(char *sql, size_t cap, album_kind_t kind, const lib_album_
 		[LIB_SORT_RECENT] = "added DESC, title_key, id",
 		[LIB_SORT_YEAR] = "year = 0, year DESC, title_key, id",
 		[LIB_SORT_LENGTH] = "duration_ms DESC, title_key, id",
+		[LIB_SORT_FAVOURITED] = "(SELECT added FROM user.favourite_albums f WHERE f.identity = albums.identity) DESC, title_key, id",
 	};
 	lib_album_sort_t sort = q ? q->sort : LIB_SORT_TITLE;
+	if (sort == LIB_SORT_FAVOURITED && !(q->favourites && user_attached))
+		sort = LIB_SORT_TITLE;
 	bool artist = q && q->artist_id, genre = q && q->genre_key && q->genre_key[0];
 	bool fav = q && q->favourites;
 	int n = snprintf(sql, cap, "%s FROM albums WHERE tracks > 0%s%s%s%s",
@@ -1405,6 +1417,35 @@ bool library_has_favourites(library_t *l) {
 	if (rc != SQLITE_ROW && rc != SQLITE_DONE) log_db(l->db, "favourite lookup");
 	done(s);
 	return rc == SQLITE_ROW;
+}
+
+/* Whether each channel of two colours (0xRRGGBB) is within what a re-encoding of a picture changes. */
+static bool color_near(uint32_t a, uint32_t b) {
+	for (int shift = 0; shift < 24; shift += 8)
+		if (abs((int)(a >> shift & 255) - (int)(b >> shift & 255)) > 24) return false;
+	return true;
+}
+
+size_t library_favourite_covers(library_t *l, size_t max, lib_album_t *out) {
+	sqlite3_stmt *s = l && l->user_attached ? query(l, Q_FAV_COVERS) : NULL;
+	if (!s) return 0;
+	size_t n = 0;
+	int rc = SQLITE_DONE;
+	while (n < max && (rc = sqlite3_step(s)) == SQLITE_ROW) {
+		lib_album_t *a = &out[n];
+		memset(a, 0, sizeof *a);
+		a->id = sqlite3_column_int64(s, 0);
+		col_text(s, 1, a->title, sizeof a->title);
+		col_text(s, 2, a->cover, sizeof a->cover);
+		a->color = (uint32_t)sqlite3_column_int64(s, 3);
+		bool seen = !a->cover[0];
+		for (size_t i = 0; i < n && !seen; i++)
+			seen = strcmp(out[i].cover, a->cover) == 0 || (out[i].id == a->id && color_near(out[i].color, a->color));
+		n += !seen;
+	}
+	if (rc != SQLITE_ROW && rc != SQLITE_DONE) log_db(l->db, "favourite covers");
+	done(s);
+	return n;
 }
 
 size_t library_favourite_paths(library_t *l, size_t limit, char ***paths) {

@@ -30,6 +30,8 @@ extern const lv_font_t *type_display, *type_title, *type_headline, *type_body, *
 extern const lv_font_t *type_np_title, *type_np_headline, *type_np_body, *type_np_secondary, *type_np_caption;
 /* The status bar's numbers (Regular 24, in the 50 px bar) and the A-Z strip's letters (Medium 17). */
 extern const lv_font_t *type_status, *type_strip;
+/* A title that is tabs (Favourites' Tracks and Albums; Bold 46): a step over type_display, as they are to be pressed. */
+extern const lv_font_t *type_tabs;
 /* Button labels (Semibold 26): a step under the headings, so buttons do not shout. */
 extern const lv_font_t *type_button;
 /* Secondary labels that must not compete with what they sit beside (Regular 24): the top bar's back

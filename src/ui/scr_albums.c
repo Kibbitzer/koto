@@ -149,13 +149,6 @@ static void load_prefs(void) {
 	snprintf(s.genre_key, sizeof s.genre_key, "%s", prefs_get("albums.genre", ""));
 }
 
-lib_album_sort_t albums_sort(void) {
-	const char *sort = prefs_get("albums.sort", "title");
-	for (int i = 0; i < SORTS; i++)
-		if (strcmp(sort, sorts[i].pref) == 0) return sorts[i].sort;
-	return LIB_SORT_TITLE;
-}
-
 static void save_prefs_cb(void *ud) {
 	(void)ud;
 	s.prefs_saving = false;

@@ -51,6 +51,7 @@ EXT_RANGES=0x100-0x17F
 
 # font name, Inter weight, size
 TEXT_FONTS="
+inter_bold_46 700 46
 inter_bold_40 700 40
 inter_semibold_28 600 28
 inter_semibold_26 600 26

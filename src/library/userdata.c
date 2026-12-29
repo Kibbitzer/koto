@@ -79,10 +79,12 @@ enum {
 	Q_IS_FAV,
 	Q_ADD_FAV,
 	Q_DEL_FAV,
+	Q_BACK_FAV,
 	Q_LIST_FAV,
 	Q_IS_ALBUM,
 	Q_ADD_ALBUM,
 	Q_DEL_ALBUM,
+	Q_BACK_ALBUM,
 	Q_BOOK_GET,
 	Q_BOOK_PUT,
 	Q_BOOK_LATEST,
@@ -126,14 +128,16 @@ enum {
 #define STATION_COLS "id, uuid, name, url, codec, bitrate, country, favicon, position, homepage"
 
 static const char *const query_sql[Q_COUNT] = {
-	[Q_IS_FAV] = "SELECT 1 FROM favourites WHERE path = ?1",
+	[Q_IS_FAV] = "SELECT added FROM favourites WHERE path = ?1",
 	/* Set again: one row, with the new added. */
 	[Q_ADD_FAV] = "INSERT OR REPLACE INTO favourites(path, added) VALUES(?1, " ADDED("favourites") ")",
 	[Q_DEL_FAV] = "DELETE FROM favourites WHERE path = ?1",
+	[Q_BACK_FAV] = "INSERT OR IGNORE INTO favourites(path, added) VALUES(?1, ?2)",
 	[Q_LIST_FAV] = "SELECT path FROM favourites ORDER BY added DESC, rowid DESC",
-	[Q_IS_ALBUM] = "SELECT 1 FROM favourite_albums WHERE identity = ?1",
+	[Q_IS_ALBUM] = "SELECT added FROM favourite_albums WHERE identity = ?1",
 	[Q_ADD_ALBUM] = "INSERT OR REPLACE INTO favourite_albums(identity, added) VALUES(?1, " ADDED("favourite_albums") ")",
 	[Q_DEL_ALBUM] = "DELETE FROM favourite_albums WHERE identity = ?1",
+	[Q_BACK_ALBUM] = "INSERT OR IGNORE INTO favourite_albums(identity, added) VALUES(?1, ?2)",
 	[Q_BOOK_GET] = "SELECT " BOOK_COLS " FROM books WHERE key = ?1",
 	/* An upsert, so that listened_ms (not in BOOK_COLS) is kept. */
 	[Q_BOOK_PUT] = "INSERT INTO books(" BOOK_COLS ") VALUES(?1, ?2, ?3, ?4, " LATEST("?5", "played_at", "books")
@@ -775,6 +779,21 @@ bool userdata_is_favourite_album(userdata_t *ud, const char *identity) {
 
 bool userdata_set_favourite_album(userdata_t *ud, const char *identity, bool on, int64_t now) {
 	return set_row(ud, Q_ADD_ALBUM, Q_DEL_ALBUM, identity, on, now);
+}
+
+int64_t userdata_favourite_added(userdata_t *ud, const char *key, bool album) {
+	if (!ud || !key)
+		return 0;
+	sqlite3_stmt *s = ud->q[album ? Q_IS_ALBUM : Q_IS_FAV];
+	sqlite3_bind_text(s, 1, key, -1, SQLITE_STATIC);
+	int64_t added = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : 0;
+	done(s);
+	return added;
+}
+
+bool userdata_restore_favourite(userdata_t *ud, const char *key, bool album, int64_t added) {
+	int q = album ? Q_BACK_ALBUM : Q_BACK_FAV;
+	return set_row(ud, q, q, key, true, added);
 }
 
 void userdata_free_list(char **rels, size_t n) {

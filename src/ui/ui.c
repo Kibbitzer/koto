@@ -454,8 +454,8 @@ void ui_toast_undo(const char *said, const char *what, void (*undo)(void)) {
 	toast_up(TOAST_MS);
 }
 
-void ui_toast_undo_drop(void) {
-	if (ui.undo) ui_toast_hide();
+void ui_toast_undo_drop(void (*undo)(void)) {
+	if (ui.undo && (!undo || ui.undo == undo)) ui_toast_hide();
 }
 
 static bool on_undo(int32_t x, int32_t y) {

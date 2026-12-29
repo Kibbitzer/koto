@@ -183,6 +183,9 @@ void nav_header_set_clear(lv_obj_t *header, bool clear);
 role_t nav_header_icon_role(lv_obj_t *header);
 /* Replaces the title (rows_header_title). */
 void nav_header_set_title(lv_obj_t *header, const char *title);
+/* What the bar shows in the title's place, until the next nav_header_set_title: the page's name, on the next page's Back,
+ * stays the title. */
+void nav_header_show_as(lv_obj_t *header, const char *text);
 /* The title in full, as set (the label may show it cut to "..."); "" for anything that is not a
  * header. At most NAV_TITLE_MAX - 1 bytes. */
 const char *nav_header_title(lv_obj_t *header);

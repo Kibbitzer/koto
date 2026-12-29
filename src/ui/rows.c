@@ -1402,22 +1402,46 @@ static void go_artist(int64_t id, const char *name) {
 	nav_go(SCR_ARTIST, (intptr_t)id);
 }
 
+/* The favourite last taken out, for the toast's Undo. */
+static struct {
+	char key[sizeof qs.key];
+	bool album;
+	int64_t added;
+} unfav;
+
+static void unfav_undo(void) {
+	userdata_t *u = ui_userdata();
+	if (!u || !userdata_restore_favourite(u, unfav.key, unfav.album, unfav.added)) {
+		ui_toast(tr("Could not save the favourite"));
+		return;
+	}
+	ui_toast(tr("Back in Favourites"));
+	ui_favourites_changed();
+}
+
 /* Makes a track (key: its path relative to the root) or an album (its identity) a favourite, or no more one, and
- * toasts it, or why it could not. True when it was saved. */
-static bool set_favourite(const char *key, bool album, bool on) {
+ * toasts it (taken out: with an Undo that puts it back where it was), or why it could not. True when it was saved. */
+static bool set_favourite(const char *key, bool album, bool on, const char *title) {
 	userdata_t *u = ui_userdata();
 	if (!u) {
 		/* With the card, user.db could not be opened (logged at start-up). */
 		ui_toast(ui_library() ? tr("Favourites are unavailable") : tr("Favourites need the card"));
 		return false;
 	}
-	int64_t now = (int64_t)time(NULL);
+	int64_t now = (int64_t)time(NULL), added = on ? 0 : userdata_favourite_added(u, key, album);
 	if (!(album ? userdata_set_favourite_album(u, key, on, now) : userdata_set_favourite(u, key, on, now))) {
 		ui_toast(tr("Could not save the favourite"));
 		return false;
 	}
 	ui_favourites_stale();
-	ui_toast(on ? tr("Added to Favourites") : tr("Removed from Favourites"));
+	if (on || !added) {
+		ui_toast(on ? tr("Added to Favourites") : tr("Removed from Favourites"));
+		return true;
+	}
+	snprintf(unfav.key, sizeof unfav.key, "%s", key);
+	unfav.album = album;
+	unfav.added = added;
+	ui_toast_undo(tr("Removed favourite"), title, unfav_undo);
 	return true;
 }
 
@@ -1445,7 +1469,7 @@ static void qs_chosen(void *ud, int choice) {
 	case QA_ALBUM: go_album(qs.go_album); break;
 	case QA_ARTIST: go_artist(qs.go_artist, qs.artist); break;
 	case QA_FAV:
-		if (set_favourite(qs.key, qs.album, !qs.was_fav) && qs.changed) qs.changed();
+		if (set_favourite(qs.key, qs.album, !qs.was_fav, qs.title) && qs.changed) qs.changed();
 		break;
 	case QA_DELETE: rows_delete_confirm(qs.del); break; /* opens the next sheet */
 	case QA_REMOVE: {

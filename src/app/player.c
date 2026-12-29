@@ -818,9 +818,11 @@ static struct {
 	size_t first, n;
 } undo;
 
+static void queue_undo(void);
+
 /* Track numbers start over (another queue): what Undo stood for is gone. */
 static void undo_forget(void) {
-	if (undo.n) ui_toast_undo_drop();
+	if (undo.n) ui_toast_undo_drop(queue_undo);
 	undo.n = 0;
 }
 

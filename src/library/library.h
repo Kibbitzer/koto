@@ -121,12 +121,14 @@ typedef struct {
 
 /* Albums in a sort order: TITLE by title key then artist key, ARTIST by
  * artist key, year and title key, RECENT by when a track was last added
- * (newest first), YEAR newest first with the undated last, LENGTH longest first. artist_id (0 =
+ * (newest first), YEAR newest first with the undated last, LENGTH longest first,
+ * FAVOURITED the newest favourite first (with favourites only; else TITLE). artist_id (0 =
  * all) keeps the albums holding that artist's tracks; genre_key (NULL or ""
  * = all) those with a non-book track of that genre key. A NULL query is all
  * albums by TITLE. Each list call fills up to limit rows from offset and
  * returns how many it filled (0 on error). */
-typedef enum { LIB_SORT_TITLE, LIB_SORT_ARTIST, LIB_SORT_RECENT, LIB_SORT_YEAR, LIB_SORT_LENGTH, LIB_SORT_COUNT } lib_album_sort_t;
+typedef enum { LIB_SORT_TITLE, LIB_SORT_ARTIST, LIB_SORT_RECENT, LIB_SORT_YEAR, LIB_SORT_LENGTH, LIB_SORT_FAVOURITED,
+	LIB_SORT_COUNT } lib_album_sort_t;
 typedef struct {
 	int64_t artist_id;
 	lib_album_sort_t sort;
@@ -226,6 +228,10 @@ bool library_has_favourites(library_t *l);
  * array (library_free_paths; NULL when none). A favourite whose file is gone, and a book, is among them: library_has_paths
  * (music) tells, a slice at a time where there are thousands. */
 size_t library_favourite_paths(library_t *l, size_t limit, char ***paths);
+/* Up to max covers of the favourite songs and albums together, the newest favourite first, among the newest 64 of each:
+ * the id, title, cover and colour of each one's album. No picture twice: not one cover file, nor an album's image that
+ * is a re-encoding of another of its images (told by their colours being about the same). */
+size_t library_favourite_covers(library_t *l, size_t max, lib_album_t *out);
 
 /* History, from user.plays (needs library_attach_userdata; before it, nothing): only music tracks the library has
  * (a played file that is gone, or a book, is left out). RECENT is last play newest first, MOST is play count

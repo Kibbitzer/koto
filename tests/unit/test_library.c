@@ -2074,6 +2074,42 @@ static void fav_album(library_t *l, userdata_t *ud, const char *title, int64_t n
 	CHECK(userdata_set_favourite_album(ud, id, true, now));
 }
 
+/* The wall's covers: favourite songs and albums in one order, no picture twice. */
+static void test_library_favourite_covers(void) {
+	env_t e;
+	env_init(&e);
+	library_writer_t *w;
+	library_t *l = sort_fixture(&e, &w);
+	lib_album_t c[8];
+	CHECK(library_favourite_covers(l, 8, c) == 0); /* not attached */
+	userdata_t *ud = open_user(&e, l);
+	int64_t abbey = album_id_of(l, "Abbey Road"), hits = album_id_of(l, "Hits"), one = album_id_of(l, "One");
+	CHECK(library_writer_set_cover(w, abbey, "aaaaaaaaaaaaaaaa", 1, 0x102030));
+	CHECK(library_writer_set_cover(w, hits, "bbbbbbbbbbbbbbbb", 1, 0x405060));
+	CHECK(userdata_set_favourite(ud, "b/01.flac", true, 100));
+	fav_album(l, ud, "Hits", 200);
+	CHECK(userdata_set_favourite(ud, "a/01.flac", true, 300)); /* One has no cover */
+	CHECK(library_favourite_covers(l, 8, c) == 2 && c[0].id == hits && c[1].id == abbey && c[1].color == 0x102030);
+	/* The album of a song that is there, and another song of it: once, at the newest. */
+	fav_album(l, ud, "Abbey Road", 400);
+	CHECK(userdata_set_favourite(ud, "b/02.flac", true, 500));
+	CHECK(library_favourite_covers(l, 8, c) == 2 && c[0].id == abbey && c[1].id == hits);
+	CHECK(library_favourite_covers(l, 1, c) == 1 && c[0].id == abbey);
+	/* A song's own image: another picture is one more; the same one re-encoded is not. */
+	exec_sql(e.db, "UPDATE tracks SET cover_length = 77 WHERE path = 'b/02.flac'");
+	CHECK(library_writer_set_song_cover(w, abbey, 77, "cccccccccccccccc", 1, 0xF0E0D0));
+	CHECK(library_favourite_covers(l, 8, c) == 3 && strcmp(c[0].cover, "cccccccccccccccc") == 0);
+	CHECK(library_writer_set_song_cover(w, abbey, 77, "cccccccccccccccc", 1, 0x122F33));
+	CHECK(library_favourite_covers(l, 8, c) == 2);
+	/* Two albums with one cover file. */
+	CHECK(library_writer_set_cover(w, one, "bbbbbbbbbbbbbbbb", 1, 0x405060));
+	CHECK(library_favourite_covers(l, 8, c) == 2);
+	userdata_close(ud);
+	library_writer_close(w);
+	library_close(l);
+	env_free(&e);
+}
+
 static void test_library_albums_favourites(void) {
 	env_t e;
 	env_init(&e);
@@ -2090,6 +2126,17 @@ static void test_library_albums_favourites(void) {
 	fav_album(l, ud, "Abbey Road", 200);
 	CHECK(library_album_count(l, &q) == 2 && library_albums(l, &q, 0, 8, al) == 2);
 	CHECK(strcmp(al[0].title, "Abbey Road") == 0 && strcmp(al[1].title, "Hits") == 0);
+	/* By when each became a favourite, and not by name; all albums have no such order. */
+	fav_album(l, ud, "Hits", 300);
+	q.sort = LIB_SORT_FAVOURITED;
+	CHECK(library_albums(l, &q, 0, 8, al) == 2);
+	CHECK(strcmp(al[0].title, "Hits") == 0 && strcmp(al[1].title, "Abbey Road") == 0);
+	q.favourites = false;
+	lib_album_t titled[8];
+	size_t nt = library_albums(l, NULL, 0, 8, titled);
+	CHECK(nt > 2 && library_albums(l, &q, 0, 8, al) == nt);
+	for (size_t i = 0; i < nt; i++) CHECK(al[i].id == titled[i].id);
+	q.favourites = true;
 	q.sort = LIB_SORT_RECENT;
 	lib_album_query_t rq = {.sort = LIB_SORT_RECENT};
 	lib_album_t all[8];
@@ -5072,6 +5119,7 @@ void run_library_tests(void) {
 	RUN(test_library_retry_refused_covers_once);
 	RUN(test_library_open_rebuilds_newer_version);
 	RUN(test_library_albums_favourites);
+	RUN(test_library_favourite_covers);
 	RUN(test_library_attach_userdata_failures);
 	RUN(test_library_favourite_paths);
 	RUN(test_library_artist_tracks_sorts);

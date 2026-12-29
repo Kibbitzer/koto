@@ -3,11 +3,15 @@
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/kit.h"
 #include "src/ui/style.h"
+#include "src/ui/theme.h"
 
 #define PAD 4
+#define TITLE LV_OBJ_FLAG_USER_1 /* marks a bar that is a title */
+#define TITLE_GAP 26 /* between two names */
+#define TITLE_OFF LV_OPA_60 /* a name not selected: the only sign of it, yet it is to be read over a pale cover */
 #define SLOP 12 /* a press this far outside the tabs is still theirs */
 
-/* The tabs are one target: the bar and SLOP around it, split evenly between the tabs, so a press near one is
+/* The tabs are one target: the bar and SLOP around it, split half way between the tabs, so a press near one is
  * never lost in a gap. A tap that wanders up to WANDER (more than LVGL's 10 px, where the list starts to scroll and
  * a click is dropped) still picks the tab it began on, if it ends on that tab. The tab under the finger shows pressed
  * until the finger wanders, a scroll or a swipe takes the touch, or it lifts. */
@@ -20,10 +24,14 @@ static struct {
 
 static lv_obj_t *tab_at(lv_obj_t *bar, const lv_point_t *p) {
 	lv_area_t a;
-	lv_obj_get_coords(bar, &a);
-	int32_t n = (int32_t)lv_obj_get_child_count(bar), x = p->x - a.x1;
-	int32_t i = x * n / lv_area_get_width(&a);
-	return lv_obj_get_child(bar, i < 0 ? 0 : i >= n ? n - 1 : i);
+	int32_t n = (int32_t)lv_obj_get_child_count(bar), i = 0;
+	for (; i < n - 1; i++) {
+		lv_area_t b;
+		lv_obj_get_coords(lv_obj_get_child(bar, i), &a);
+		lv_obj_get_coords(lv_obj_get_child(bar, i + 1), &b);
+		if (p->x < (a.x2 + 1 + b.x1) / 2) break;
+	}
+	return lv_obj_get_child(bar, i);
 }
 
 static void unpress(lv_obj_t *bar) {
@@ -60,24 +68,73 @@ void segtabs_select(lv_obj_t *bar, int sel) {
 	for (int i = 0; i < (int)lv_obj_get_child_count(bar); i++) {
 		bool on = i == sel;
 		lv_obj_t *b = lv_obj_get_child(bar, i);
+		if (lv_obj_has_flag(bar, TITLE)) {
+			lv_obj_set_style_text_opa(b, on ? LV_OPA_COVER : TITLE_OFF, 0);
+			continue;
+		}
 		if (on) style_pressable(b, ROLE_KEY_DOWN, ROLE_KEY_DOWN);
 		else style_press_only(b, ROLE_PRESSED);
 		style_text(lv_obj_get_child(b, 0), on ? &inter_semibold_26 : &inter_regular_24, on ? ROLE_TEXT : ROLE_TEXT_DIM);
 	}
 }
 
-lv_obj_t *segtabs_create(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, const char *const *names, int n, void (*picked)(int i)) {
+static lv_obj_t *make_bar(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, void (*picked)(int i)) {
 	lv_obj_t *c = lv_obj_create(parent);
 	lv_obj_remove_style_all(c);
-	lv_obj_set_size(c, w, SEGTABS_H);
+	lv_obj_set_size(c, w, h);
 	lv_obj_set_pos(c, x, y);
-	lv_obj_set_style_radius(c, KIT_R_BUTTON, 0);
-	style_bg(c, ROLE_SURFACE);
 	lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_set_ext_click_area(c, SLOP);
 	static const lv_event_code_t codes[] = {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_INDEV_RESET};
 	for (size_t k = 0; k < sizeof codes / sizeof codes[0]; k++) lv_obj_add_event_cb(c, on_touch, codes[k], (void *)picked);
+	return c;
+}
+
+static int32_t name_w(const char *name, const lv_font_t *font) {
+	lv_point_t sz;
+	lv_text_get_size(&sz, name, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	return sz.x;
+}
+
+/* The largest title font in which the names fit side by side in w. */
+static const lv_font_t *title_font(const char *const *names, int n, int32_t w) {
+	const lv_font_t *const fonts[] = {type_tabs, type_display};
+	for (size_t k = 0; k < sizeof fonts / sizeof fonts[0]; k++) {
+		int32_t sum = (n - 1) * TITLE_GAP;
+		for (int i = 0; i < n; i++) sum += name_w(names[i], fonts[k]);
+		if (sum <= w) return fonts[k];
+	}
+	return type_title;
+}
+
+int32_t segtabs_title_h(void) {
+	return lv_font_get_line_height(type_tabs);
+}
+
+lv_obj_t *segtabs_create_title(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, const char *const *names, int n, void (*picked)(int i)) {
+	const lv_font_t *font = title_font(names, n, w);
+	int32_t h = segtabs_title_h(), foot = h - lv_font_get_line_height(font), at = 0;
+	lv_obj_t *c = make_bar(parent, x, y, w, h, picked);
+	lv_obj_add_flag(c, TITLE);
+	for (int i = 0; i < n; i++) {
+		lv_obj_t *l = lv_label_create(c);
+		style_text(l, font, ROLE_TEXT);
+		lv_obj_set_style_text_opa(l, LV_OPA_COVER, LV_STATE_PRESSED);
+		lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+		lv_label_set_text(l, names[i]);
+		int32_t tw = LV_MIN(name_w(names[i], font), LV_MAX(w - at, 0));
+		lv_obj_set_pos(l, at, foot);
+		lv_obj_set_size(l, tw, h - foot);
+		at += tw + TITLE_GAP;
+	}
+	return c;
+}
+
+lv_obj_t *segtabs_create(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, const char *const *names, int n, void (*picked)(int i)) {
+	lv_obj_t *c = make_bar(parent, x, y, w, SEGTABS_H, picked);
+	lv_obj_set_style_radius(c, KIT_R_BUTTON, 0);
+	style_bg(c, ROLE_SURFACE);
 	int32_t tw = (w - 2 * PAD) / n;
 	for (int i = 0; i < n; i++) {
 		lv_obj_t *b = lv_obj_create(c);

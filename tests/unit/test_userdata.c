@@ -147,6 +147,16 @@ static void test_userdata_favourites(void) {
 		CHECK(ud_db_int(e.db, "SELECT count(*) FROM favourites WHERE path = 'A/a.flac'") == 1);
 		CHECK(ud_db_int(e.db, "SELECT added FROM favourites WHERE path = 'A/a.flac'") == 5000);
 
+		/* Taken out and put back: where it was, and once. */
+		int64_t added = userdata_favourite_added(ud, "C/c.flac", false);
+		CHECK(added == 3000 && userdata_favourite_added(ud, "B/b.flac", false) == 0);
+		CHECK(userdata_set_favourite(ud, "C/c.flac", false, 6000) && userdata_favourite_added(ud, "C/c.flac", false) == 0);
+		CHECK(userdata_restore_favourite(ud, "C/c.flac", false, added));
+		CHECK(userdata_restore_favourite(ud, "A/a.flac", false, 1));
+		CHECK(favourites_are(ud, (const char *const[]){"A/a.flac", "C/c.flac"}, 2));
+		CHECK(userdata_restore_favourite(ud, "an album", true, 7) && userdata_favourite_added(ud, "an album", true) == 7);
+		CHECK(userdata_set_favourite_album(ud, "an album", false, 0) && !userdata_is_favourite_album(ud, "an album"));
+
 		/* The clock went backwards: a new favourite still comes first. */
 		CHECK(userdata_set_favourite(ud, "D/d.flac", true, 10));
 		CHECK(favourites_are(ud, (const char *const[]){"D/d.flac", "A/a.flac", "C/c.flac"}, 3));

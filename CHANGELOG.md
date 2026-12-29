@@ -43,9 +43,14 @@
   book to see its full title.
 
 ### Library and files
-- The heart in Library, now left of History, opens **Favourites** straight away, with a switch
-  between your favourite tracks and albums. The covers at the top, Play and Shuffle follow the
-  switch, and the page opens on the side you used last. A button set to open Favourites goes there too.
+- The heart in Library, now left of History, opens **Favourites** straight away, with **Tracks**
+  and **Albums** as its title: tap one to see those. Play and Shuffle follow it, and the page
+  opens on the one you used last. A button set to open Favourites goes there too.
+- The covers at the top of Favourites are of both, the newest first and none twice. Albums, like
+  tracks, have your newest favourite first, whatever the sort on the Albums page.
+- Favourites, Spotify's Liked Songs and TIDAL's Tracks have a shorter top, so more of the list shows.
+- Removing a favourite from a long-press menu can be undone: tap **Undo** in the message, and it goes
+  back to its old place in the list.
 - **Listening stats** is no longer in Library's History menu. It is under **Settings > Library**, and
   the listening widget in the Control Panel still opens it.
 - The scroll bar in Favourites, Spotify's Liked Songs and TIDAL's Tracks no longer lies over the covers

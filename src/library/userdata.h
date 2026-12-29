@@ -49,6 +49,10 @@ bool userdata_checkpoint(userdata_t *ud);
  * whatever the clock says. */
 bool userdata_is_favourite(userdata_t *ud, const char *rel);
 bool userdata_set_favourite(userdata_t *ud, const char *rel, bool on, int64_t now);
+/* When a favourite (a track, or an album by its identity) was added, 0 when it is not one; and one taken out put back
+ * at that time, its old place in the list (it stays as it is when it is one again already). */
+int64_t userdata_favourite_added(userdata_t *ud, const char *key, bool album);
+bool userdata_restore_favourite(userdata_t *ud, const char *key, bool album, int64_t added);
 /* Newest first; returns how many rels were filled (each malloc'd, *rels NULL
  * when none or on error); free with userdata_free_list. */
 size_t userdata_favourites(userdata_t *ud, char ***rels);

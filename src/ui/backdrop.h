@@ -28,6 +28,11 @@ uint32_t backdrop_tint(const uint16_t *thumb160);
  * (white or black for a grey cover), lightened over a dark frame or darkened over a light one until it reads, >= 4.5:1
  * against max_lum. Pure. */
 uint32_t backdrop_tint_over(const uint16_t *thumb160, double max_lum);
+/* Two colours for a text to fade between (textfade_build), each >= 4.5:1 as the tint is but more vivid: the cover's two main hues, more
+ * than 30 degrees apart; or a lighter and a deeper shade of its one; or white and a grey (black and a grey) for a grey
+ * cover. backdrop_fade: against the brightest of the look's frame. _over: against max_lum; pure. */
+void backdrop_fade(const uint16_t *thumb160, uint32_t fade[2]);
+void backdrop_fade_over(const uint16_t *thumb160, double max_lum, uint32_t fade[2]);
 /* The mini player's strip: a square size x size cover blurred into the 480 x h RGB565 dst, keep_pct percent of it
  * and the rest the colour toward, then anything darker than min_luma (0..63, 0 for none) lifted to it, so dark text
  * stays readable. Whole and at once (a few ms on the R1), for a bar's few rows. Pure. */

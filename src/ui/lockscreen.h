@@ -20,13 +20,15 @@ void lockscreen_dismiss(void);            /* gone at once, with no slide (a butt
 int32_t lockscreen_opaque_bottom(void);
 void lockscreen_preview(void);                                       /* Settings: shows now; a swipe up returns */
 /* Customise (lockcustom): the lock slides down with a box over it for the controls, and one in it (*head) where they have
- * its top; NULL when it is up already. It has no swipe then. closed: it begins to go (lockscreen_edit_close, or the
- * screen went off), and nothing of the controls may act from there. */
-lv_obj_t *lockscreen_edit(lv_obj_t **head, void (*closed)(void));
+ * its top; NULL when it is up already. It has no swipe then. changed: it was bound again, so its cover, its layout or
+ * its colours may be others (a new song, the look, the appearance, the night tint). closed: it begins to go
+ * (lockscreen_edit_close, or the screen went off), and nothing of the controls may act from there. */
+lv_obj_t *lockscreen_edit(lv_obj_t **head, void (*changed)(void), void (*closed)(void));
 /* It shows these in place of the saved ones, at the next frame however often it is called. draft: a slider moves, and
  * the background is a quick one until a call without. */
 void lockscreen_edit_look(const lock_prefs_t *p, const np_look_t *l, bool draft);
 void lockscreen_edit_close(void); /* up and away */
+bool lockscreen_is_dark(void);    /* what is behind its text is, so the clock has the colours for that */
 bool lockscreen_has_cover(void);  /* what it shows has one: with none it is the big clock, whatever the layout */
 void lockscreen_lock_now(void); /* the Control Panel's Lock tile: shows now whatever lock.on (a one-off lock) */
 bool lockscreen_touch(bool pressed, int32_t x, int32_t y, uint32_t now); /* nav.c routes touches first */

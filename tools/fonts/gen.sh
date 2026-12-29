@@ -3,8 +3,8 @@
 # (ICON_* macros) and the font licences in third_party/fonts/.
 #   - Inter text fonts (SIL OFL 1.1) from @fontsource/inter, the Latin and
 #     Latin Extended subsets;
-#   - the lock screen's clock fonts (digits only): Inter Bold, DM Serif Display,
-#     Fredoka and Barlow Condensed (OFL), from @fontsource;
+#   - the lock screen's clock fonts (digits only): Sofia Sans Semi Condensed, DM Serif
+#     Display, Nunito and Fjalla One (OFL), from @fontsource;
 #   - first run's greeting and count: Outfit SemiBold (OFL), from @fontsource;
 #   - Phosphor icon fonts (MIT) from @phosphor-icons/web, the glyphs listed in
 #     tools/fonts/icons.txt (one font per line, format in that file), and the icons
@@ -25,17 +25,19 @@ cd "$root"
 LV_FONT_CONV=1.5.3
 FONTSOURCE_INTER=5.3.0
 PHOSPHOR_WEB=2.1.2
+FONTSOURCE_SOFIA_SANS_SEMI_CONDENSED=5.3.1
 FONTSOURCE_DM_SERIF_DISPLAY=5.3.0
-FONTSOURCE_FREDOKA=5.3.1
-FONTSOURCE_BARLOW_CONDENSED=5.3.1
+FONTSOURCE_NUNITO=5.3.1
+FONTSOURCE_FJALLA_ONE=5.3.1
 FONTSOURCE_OUTFIT=5.3.1
 
 gen=build/fontgen
 out=src/ui/fonts
 inter=$gen/node_modules/@fontsource/inter
+sofia=$gen/node_modules/@fontsource/sofia-sans-semi-condensed
 dmserif=$gen/node_modules/@fontsource/dm-serif-display
-fredoka=$gen/node_modules/@fontsource/fredoka
-barlow=$gen/node_modules/@fontsource/barlow-condensed
+nunito=$gen/node_modules/@fontsource/nunito
+fjalla=$gen/node_modules/@fontsource/fjalla-one
 outfit=$gen/node_modules/@fontsource/outfit
 phosphor=$gen/node_modules/@phosphor-icons/web
 conv=$gen/node_modules/.bin/lv_font_conv
@@ -75,8 +77,9 @@ die() {
 # 1. The pinned tools.
 npm install --prefix "$gen" --ignore-scripts --no-audit --no-fund \
 	"lv_font_conv@$LV_FONT_CONV" "@fontsource/inter@$FONTSOURCE_INTER" \
-	"@fontsource/dm-serif-display@$FONTSOURCE_DM_SERIF_DISPLAY" "@fontsource/fredoka@$FONTSOURCE_FREDOKA" \
-	"@fontsource/barlow-condensed@$FONTSOURCE_BARLOW_CONDENSED" "@fontsource/outfit@$FONTSOURCE_OUTFIT" \
+	"@fontsource/sofia-sans-semi-condensed@$FONTSOURCE_SOFIA_SANS_SEMI_CONDENSED" \
+	"@fontsource/dm-serif-display@$FONTSOURCE_DM_SERIF_DISPLAY" "@fontsource/nunito@$FONTSOURCE_NUNITO" \
+	"@fontsource/fjalla-one@$FONTSOURCE_FJALLA_ONE" "@fontsource/outfit@$FONTSOURCE_OUTFIT" \
 	"@phosphor-icons/web@$PHOSPHOR_WEB"
 
 # 2. Phosphor names to code points: "$gen/cp-<weight>.txt", lines of "name HEX".
@@ -185,11 +188,12 @@ while read -r -a line; do
 	icons "${line[@]}"
 done <"$here/icons.txt"
 
-# The sizes give every face digits of about one height: 100 px in the line (the tall face's 105), 206 in the big clock.
-lock bold "$inter/files/inter-latin-700-normal.woff" 136 280
-lock serif "$dmserif/files/dm-serif-display-latin-400-normal.woff" 150 308
-lock rounded "$fredoka/files/fredoka-latin-600-normal.woff" 138 284
-lock tall "$barlow/files/barlow-condensed-latin-600-normal.woff" 148 290
+# The sizes give every face digits of about one height: 100 px in the line, 206 in the big clock.
+# In every face the 1 has a foot: a narrow one without leaves a hole in the big clock's columns.
+lock bold "$sofia/files/sofia-sans-semi-condensed-latin-700-normal.woff" 150 312
+lock serif "$dmserif/files/dm-serif-display-latin-400-normal.woff" 150 314
+lock rounded "$nunito/files/nunito-latin-800-normal.woff" 138 288
+lock tall "$fjalla/files/fjalla-one-latin-400-normal.woff" 120 246
 # The library count while it is first scanned, and Setup's clock: Inter Regular digits, the colon and a thin space, 88 px.
 "$conv" "${COMMON[@]}" --size 88 --lv-font-name count_regular_88 -o "$tmp/count_regular_88.c" \
 	--font "$inter/files/inter-latin-400-normal.woff" -r 0x30-0x3A,0x2009
@@ -230,9 +234,10 @@ cp "$tmp"/*.c "$tmp/icons.h" "$out/"
 # 5. The licences travel with the fonts into the release image.
 mkdir -p third_party/fonts
 cp "$inter/LICENSE" third_party/fonts/Inter-OFL.txt
+cp "$sofia/LICENSE" third_party/fonts/SofiaSansSemiCondensed-OFL.txt
 cp "$dmserif/LICENSE" third_party/fonts/DMSerifDisplay-OFL.txt
-cp "$fredoka/LICENSE" third_party/fonts/Fredoka-OFL.txt
-cp "$barlow/LICENSE" third_party/fonts/BarlowCondensed-OFL.txt
+cp "$nunito/LICENSE" third_party/fonts/Nunito-OFL.txt
+cp "$fjalla/LICENSE" third_party/fonts/FjallaOne-OFL.txt
 cp "$outfit/LICENSE" third_party/fonts/Outfit-OFL.txt
 cp "$phosphor/LICENSE" third_party/fonts/Phosphor-LICENSE.txt
 

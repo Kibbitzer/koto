@@ -17,9 +17,9 @@ extern const lv_font_t inter_bold_40, inter_semibold_28, inter_semibold_26, inte
 extern const lv_font_t icons_r20, icons_r24, icons_r28, icons_r32, icons_r44, icons_r56, icons_r64,
 	icons_f20, icons_f24, icons_f32, icons_f36, icons_f44, icons_b22, icons_b26;
 
-/* The lock screen's clock, in the four faces of lock_font_t (Inter Bold, DM Serif Display, Fredoka, Barlow Condensed):
- * the digits and ':' about 100 px high, and the digits alone about 206 px high for the big clock. Each line is as high
- * as its digits. */
+/* The lock screen's clock, in the four faces of lock_font_t (Sofia Sans Semi Condensed Bold, DM Serif Display, Nunito
+ * ExtraBold, Fjalla One): the digits and ':' about 100 px high, and the digits alone about 206 px high for the big clock.
+ * Each line is as high as its digits. */
 extern const lv_font_t lock_bold, lock_serif, lock_rounded, lock_tall;
 extern const lv_font_t lock_bold_big, lock_serif_big, lock_rounded_big, lock_tall_big;
 /* Setup's clock and long library counts: Inter Regular, digits 0-9, ':' and U+2009, 88 px. */

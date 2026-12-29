@@ -34,6 +34,8 @@ typedef struct {
 void lookpanel_open(lv_obj_t *page, lv_obj_t *head, const lookpanel_ops_t *ops);
 /* The page begins to close and takes the controls with it: nothing of them acts from here. */
 void lookpanel_closed(void);
+/* What the ops say has changed from outside: the tabs and the control are made again. */
+void lookpanel_rebuild(void);
 bool lookpanel_is_open(void);
 
 #endif

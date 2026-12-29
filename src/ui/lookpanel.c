@@ -53,7 +53,8 @@ static void rebuild_cb(void *ud) {
 }
 
 /* The tabs and the control made again, after the tap on one of their chips that changed them is done with. */
-static void rebuild(void) {
+void lookpanel_rebuild(void) {
+	if (!c.tabs) return;
 	lv_async_call_cancel(rebuild_cb, NULL);
 	lv_async_call(rebuild_cb, NULL);
 }
@@ -202,7 +203,7 @@ static void on_choice(lv_event_t *e) {
 	const char *names[LOOKPANEL_MAX];
 	if (!c.tabs || i >= c.ops->choices(names, &on) || i == on) return;
 	c.ops->choose(i);
-	rebuild(); /* the settings that go with it */
+	lookpanel_rebuild(); /* the settings that go with it */
 }
 
 static void build_choices(const char *const *names, int n, int on) {
@@ -220,7 +221,7 @@ static void on_tab(lv_event_t *e) {
 	const char *names[LOOKPANEL_MAX];
 	if (!c.tabs || i >= c.ops->tabs(names, &on) || i == on) return;
 	c.ops->tab(i);
-	rebuild();
+	lookpanel_rebuild();
 }
 
 static void build_tabs(void) {
@@ -242,7 +243,7 @@ static void on_seg(lv_event_t *e) {
 	int i = (int)(intptr_t)lv_event_get_user_data(e);
 	if (!c.tabs || i == c.ops->group()) return;
 	c.ops->set_group(i);
-	rebuild();
+	lookpanel_rebuild();
 }
 
 static void build_seg(lv_obj_t *head, int32_t x, int32_t w) {

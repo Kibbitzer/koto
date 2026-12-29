@@ -8,6 +8,7 @@
 #include "src/ui/backdrop.h"
 #include "src/ui/minibar.h"
 #include "src/ui/nighttint.h"
+#include "src/ui/textfade.h"
 #include "src/core/prefs.h"
 #include "src/ui/nowplaying.h"
 #include "src/ui/nplogic.h"
@@ -181,6 +182,60 @@ static void test_backdrop_tint_over(void) {
 			if (k == 0 && frames[f] >= 0.4) CHECK((t & 255) > (t >> 16 & 255)); /* navy stays blue */
 		}
 	}
+}
+
+static double rgb_lum(uint32_t c) {
+	return lum((c >> 16 & 255) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0);
+}
+
+/* The clock's gradient: both ends and every row between read on the frame, in both of its dithered columns. */
+static void test_backdrop_fade(void) {
+	static uint16_t thumb[160 * 160], px[2 * 450];
+	static const double frames[] = {0.0, 0.02, 0.052, 1.0}; /* 0.052: the lock's ceiling */
+	enum { TWO, NEAR, ONE, SPECK, GREY, PAIRS = 5, KINDS = PAIRS + 66 };
+	for (int k = 0; k < KINDS; k++) {
+		uint16_t c0 = rgb565(30, 90, 200), c1 = c0;
+		int from = 80;
+		if (k == TWO) c1 = rgb565(210, 140, 60);
+		if (k == NEAR) c1 = rgb565(30, 130, 200);                /* another blue */
+		if (k == SPECK) c1 = rgb565(210, 140, 60), from = 159;   /* too little of it */
+		if (k == GREY) c0 = c1 = rgb565(128, 128, 128);
+		if (k >= PAIRS) { /* every pair of the twelve hues, vivid */
+			static const uint8_t hue[12][3] = {{255, 0, 0}, {255, 128, 0}, {255, 255, 0}, {128, 255, 0}, {0, 255, 0}, {0, 255, 128},
+				{0, 255, 255}, {0, 128, 255}, {0, 0, 255}, {128, 0, 255}, {255, 0, 255}, {255, 0, 128}};
+			int i = 0, n = k - PAIRS;
+			while (n >= 11 - i) n -= 11 - i, i++;
+			int j = i + 1 + n;
+			c0 = rgb565(hue[i][0], hue[i][1], hue[i][2]), c1 = rgb565(hue[j][0], hue[j][1], hue[j][2]);
+		}
+		for (int i = 0; i < 160 * 160; i++) thumb[i] = i % 160 < from ? c0 : c1;
+		for (size_t f = 0; f < sizeof frames / sizeof frames[0]; f++) {
+			uint32_t e[2];
+			backdrop_fade_over(thumb, frames[f], e);
+			CHECK(e[0] != e[1]);
+			CHECK(contrast(rgb_lum(e[0]), frames[f]) >= 4.5 && contrast(rgb_lum(e[1]), frames[f]) >= 4.5);
+			if (k == TWO) CHECK(((e[0] & 255) > (e[0] >> 16 & 255)) != ((e[1] & 255) > (e[1] >> 16 & 255))); /* a blue and an orange */
+			if (k == NEAR || k == ONE || k == SPECK) CHECK((e[0] & 255) > (e[0] >> 16 & 255) && (e[1] & 255) > (e[1] >> 16 & 255));
+			if (k == GREY) CHECK(e[0] == (f == 3 ? 0x000000u : 0xFFFFFFu) && (e[1] & 255) == (e[1] >> 16 & 255));
+			textfade_build(e[0], e[1], 450, px);
+			double worst = 21;
+			for (int y = 0; y < 450; y++) { /* a row pair's mean: the dither's levels are each half a step off */
+				double l = 0;
+				for (int i = 0; i < 4; i++) {
+					uint16_t p = px[2 * (y & ~1) + i];
+					l += lum((p >> 11) / 31.0, (p >> 5 & 63) / 63.0, (p & 31) / 31.0) / 4;
+				}
+				worst = fmin(worst, contrast(l, frames[f]));
+			}
+			CHECK(worst >= 4.5);
+			if (worst < 4.5) printf("fade %d on %.3f: %.3f\n", k, frames[f], worst);
+		}
+	}
+	/* one row, and the ends of many */
+	textfade_build(0xFFFFFF, 0x000000, 1, px);
+	CHECK(px[0] == 0xFFFF && px[1] == 0xFFFF);
+	textfade_build(0xFFFFFF, 0x000000, 450, px);
+	CHECK(px[0] == 0xFFFF && px[1] == 0xFFFF && px[898] == 0 && px[899] == 0);
 }
 
 /* The source copy, stubbed: "a" red, "b" blue, each only once its flag says it is cached. */
@@ -1689,6 +1744,7 @@ void run_backdrop_tests(void) {
 	RUN(test_backdrop_upscale_finish);
 	RUN(test_backdrop_tint_contrast);
 	RUN(test_backdrop_tint_over);
+	RUN(test_backdrop_fade);
 	RUN(test_backdrop_key_change);
 	RUN(test_pagebg_build);
 	RUN(test_backdrop_planes_parts);

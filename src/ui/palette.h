@@ -44,6 +44,9 @@ typedef struct {
  * black), every value exact in RGB565. The result stays valid until the next call for a with
  * another hue. second_fill and on_second follow the hue as accent_fill and on_accent do. */
 const palette_t *palette_get(appearance_t a, accent_t hue);
+/* The hue as large text over a dark background (dark) or a white one: brighter than the accent, no dimmer than the
+ * dark text_dim, so it reads wherever that does; or dark, 4.5:1 on white. Exact in RGB565. */
+uint32_t palette_hue_text(bool dark, accent_t hue);
 /* The saved preference: a hue in decimal ("215"), or a name of the presets before the wheel ("teal")
  * as its hue; NULL, "" or anything else gives ACCENT_DEFAULT. */
 accent_t palette_accent_parse(const char *pref);

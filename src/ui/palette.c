@@ -161,6 +161,26 @@ const palette_t *palette_get(appearance_t a, accent_t hue) {
 	return &built[i];
 }
 
+uint32_t palette_hue_text(bool on_dark, accent_t hue) {
+	int h = hue % ACCENT_HUES, l;
+	uint32_t c = 0;
+	if (!on_dark) {
+		for (l = 39; l > 0; l--) {
+			c = hsl(h, 67, l);
+			if (palette_contrast(c, PAL_WHITE) >= 4.5) break;
+		}
+		return c;
+	}
+	/* Full greens are neon beside the rest: softer the nearer the hue is to them. */
+	double green = cos((h - 150) * M_PI / 180.0);
+	int s = 100 - (green > 0 ? (int)lround(38 * green) : 0);
+	for (l = 71; l < 100; l++) {
+		c = hsl(h, s, l);
+		if (luminance(c) >= luminance(dark.text_dim)) break;
+	}
+	return c;
+}
+
 accent_t palette_accent_parse(const char *pref) {
 	if (!pref || !*pref) return ACCENT_DEFAULT;
 	char *end;

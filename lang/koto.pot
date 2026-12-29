@@ -1503,6 +1503,9 @@ msgstr ""
 msgid "Cover colour"
 msgstr ""
 
+msgid "Cover gradient"
+msgstr ""
+
 msgid "Cover tint"
 msgstr ""
 
@@ -1515,6 +1518,9 @@ msgid "Creating %s…"
 msgstr ""
 
 msgid "Crossfade"
+msgstr ""
+
+msgid "Custom"
 msgstr ""
 
 msgid "Customise"

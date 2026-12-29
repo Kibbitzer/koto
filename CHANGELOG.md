@@ -72,6 +72,19 @@
 ### Updates
 - When an automatic check finds a new version of koto, a brief message shows its version number once.
 
+### Lock screen
+- **Full cover** and **Big clock** are centred, as **Cover** is. In Big clock the small cover and the
+  song sit together in the middle, and a song without a cover no longer leaves a gap beside its title.
+- Big clock always shows two digits for the hour, and no AM or PM.
+- Big clock's digits stand in two even columns, and its minutes are white under hours in your
+  clock colour (or a soft grey where the hours are white).
+- The **Bold**, **Rounded** and **Tall** clock faces have new digits, with a wider 1 that no longer
+  leaves a gap in the time.
+- **Cover gradient**, under **Customise > Colour**, fades the time between two colours of the cover, so it
+  changes with every album.
+- Give the clock any colour: pick **Custom** under **Customise > Colour** and turn the wheel. The
+  clock follows your finger, and every hue is kept bright enough to read over the cover.
+
 ### Fixes
 - Sliding the Night mode warmth no longer crashes koto.
 - A song you just liked on your phone or computer shows its heart, and can be unliked, as soon as it

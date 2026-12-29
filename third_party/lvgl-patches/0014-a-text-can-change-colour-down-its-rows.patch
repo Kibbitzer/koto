@@ -1,0 +1,94 @@
+--- a/src/draw/lv_draw_label.h
++++ b/src/draw/lv_draw_label.h
+@@ -29,6 +29,14 @@
+  *      TYPEDEFS
+  **********************/
+ 
++/*r1player: colours down a text, in place of its one: base.user_data of its lv_draw_label_dsc_t, set in
++ *LV_EVENT_DRAW_TASK_ADDED. RGB565 layers and built-in 4 bpp fonts at full opacity; anything else takes `color`.*/
++typedef struct {
++    int32_t y;           /**< The layer's row of the first one; those above and below have the first and last*/
++    int32_t h;           /**< How many*/
++    const uint16_t * px; /**< RGB565: two a row, its even and its odd columns' (a dither)*/
++} lv_draw_text_ramp_t;
++
+ typedef struct {
+     lv_draw_dsc_base_t base;
+ 
+--- a/src/draw/sw/lv_draw_sw_letter.c
++++ b/src/draw/sw/lv_draw_sw_letter.c
+@@ -218,6 +218,63 @@
+     }
+     return true;
+ }
++
++typedef uint32_t __attribute__((may_alias)) ramp_word_t;
++
++/*r1player: a glyph in the colours of a lv_draw_text_ramp_t, mixed as lv_color_16_16_mix does.*/
++static bool LV_ATTRIBUTE_FAST_MEM blend_ramp_rgb565(lv_draw_task_t * t, lv_draw_glyph_dsc_t * glyph_draw_dsc,
++                                                    const lv_draw_text_ramp_t * ramp)
++{
++    lv_layer_t * layer = t->target_layer;
++    if(layer->color_format != LV_COLOR_FORMAT_RGB565 || glyph_draw_dsc->opa < LV_OPA_MAX) return false;
++    if(glyph_draw_dsc->format != LV_FONT_GLYPH_FORMAT_A4 || ramp->h <= 0) return false;
++
++    lv_area_t blend_area;
++    if(!lv_area_intersect(&blend_area, glyph_draw_dsc->letter_coords, &t->clip_area)) return true;
++    const lv_draw_buf_t * glyph = lv_font_get_glyph_bitmap(glyph_draw_dsc->g, glyph_draw_dsc->_draw_buf);
++    glyph_draw_dsc->glyph_data = glyph;
++    if(glyph == NULL) return true;
++
++    const int32_t w = lv_area_get_width(&blend_area);
++    const uint32_t odd = (uint32_t)blend_area.x1 & 1;
++    const uint8_t * mask = glyph->data + (blend_area.y1 - glyph_draw_dsc->letter_coords->y1) * (int32_t)glyph->header.stride
++                           + (blend_area.x1 - glyph_draw_dsc->letter_coords->x1);
++    uint8_t * dst = lv_draw_layer_go_to_xy(layer, blend_area.x1 - layer->buf_area.x1, blend_area.y1 - layer->buf_area.y1);
++    for(int32_t y = blend_area.y1; y <= blend_area.y2; y++, mask += glyph->header.stride, dst += layer->draw_buf->header.stride) {
++        const uint16_t * px = ramp->px + 2 * LV_CLAMP(0, y - ramp->y, ramp->h - 1);
++        const uint16_t c[2] = {px[odd], px[odd ^ 1]};
++        const uint32_t fg[2] = {(c[0] | ((uint32_t)c[0] << 16)) & 0x07E0F81Fu, (c[1] | ((uint32_t)c[1] << 16)) & 0x07E0F81Fu};
++        uint16_t * d = (uint16_t *)(void *)dst;
++        int32_t x = 0;
++        while(x < w) {
++            /*Most of a big glyph is nothing or all ink: four at a time, from an even x (c[0]'s)*/
++            if(((uintptr_t)(mask + x) & 3) == 0 && (x & 1) == 0) {
++                while(x + 4 <= w) {
++                    const uint32_t m4 = *(const ramp_word_t *)(const void *)(mask + x);
++                    if(m4 == 0xFFFFFFFFu) {
++                        d[x] = c[0];
++                        d[x + 1] = c[1];
++                        d[x + 2] = c[0];
++                        d[x + 3] = c[1];
++                    }
++                    else if(m4 != 0) break;
++                    x += 4;
++                }
++                if(x >= w) break;
++            }
++            const int32_t end = LV_MIN(w, x + 4 - (int32_t)((uintptr_t)(mask + x) & 3));
++            for(; x < end; x++) {
++                const uint32_t a = mask[x];
++                if(a == 0) continue;
++                uint32_t bg = d[x];
++                bg = (bg | (bg << 16)) & 0x07E0F81Fu;
++                const uint32_t res = ((((fg[x & 1] - bg) * ((a + 4) >> 3)) >> 5) + bg) & 0x07E0F81Fu;
++                d[x] = (uint16_t)(res | (res >> 16));
++            }
++        }
++    }
++    return true;
++}
+ #endif
+ 
+ static void LV_ATTRIBUTE_FAST_MEM draw_letter_cb(lv_draw_task_t * t, lv_draw_glyph_dsc_t * glyph_draw_dsc,
+@@ -246,6 +303,10 @@
+             case LV_FONT_GLYPH_FORMAT_IMAGE: {
+                     if(glyph_draw_dsc->rotation % 3600 == 0 && glyph_draw_dsc->format != LV_FONT_GLYPH_FORMAT_IMAGE) {
+ #if LV_DRAW_SW_SUPPORT_RGB565 && !LV_DRAW_SW_SUPPORT_RGB565_SWAPPED
++                        if(t->type == LV_DRAW_TASK_TYPE_LABEL) {
++                            const lv_draw_text_ramp_t * ramp = ((lv_draw_dsc_base_t *)t->draw_dsc)->user_data;
++                            if(ramp && blend_ramp_rgb565(t, glyph_draw_dsc, ramp)) break;
++                        }
+                         if(blend_a4_fmt_txt_rgb565(t, glyph_draw_dsc)) break;
+ #endif
+                         lv_area_t mask_area = *glyph_draw_dsc->letter_coords;

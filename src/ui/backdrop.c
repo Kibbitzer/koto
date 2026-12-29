@@ -1669,21 +1669,28 @@ static void hsl_to_rgb(double h, double s, double l, double rgb[3]) {
  * samples to count ("well populated"). The target has a margin over 4.5 for the rounding to 8-bit channels. */
 enum { GREY_CHROMA = 32, BUCKETS = 12 };
 #define TINT_CONTRAST 4.8
+#define FADE_CONTRAST_LIGHT 5.4 /* a fade's ends on a light frame: between two dark ones the way is a little lighter */
 
-uint32_t backdrop_tint_over(const uint16_t *thumb160, double max_lum) {
-	double bg = max_lum;
-	/* Lighter text over a dark frame, darker over a light one: whichever end (white, black) reads better. One of them
-	 * always reaches 4.5:1 (they cross at about 4.58:1). */
-	bool lighten = 1.05 / (bg + 0.05) >= (bg + 0.05) / 0.05;
+/* Lighter text over a dark frame, darker over a light one: whichever end (white, black) reads better. One of them
+ * always reaches 4.5:1 (they cross at about 4.58:1). */
+static bool lightens(double bg) {
+	return 1.05 / (bg + 0.05) >= (bg + 0.05) / 0.05;
+}
 
-	/* Hue buckets of every other pixel each way, weighted by chroma: saturation x count. */
-	uint32_t weight[BUCKETS] = {0}, count[BUCKETS] = {0}, sum[BUCKETS][3] = {{0}};
-	uint32_t samples = 0;
+typedef struct {
+	uint32_t weight[BUCKETS], count[BUCKETS], sum[BUCKETS][3];
+	uint64_t vivid[BUCKETS][3], vivid_n[BUCKETS]; /* the same, each pixel as often as its chroma squared */
+	uint32_t samples;
+} hues_t;
+
+/* Hue buckets of every other pixel each way, weighted by chroma: saturation x count. */
+static void count_hues(const uint16_t *thumb160, hues_t *n) {
+	memset(n, 0, sizeof *n);
 	for (int y = 0; y < SRC; y += 2)
 		for (int x = 0; x < SRC; x += 2) {
 			uint16_t c = thumb160[y * SRC + x];
 			int r = (c >> 11) << 3 | (c >> 13), g = (c >> 5 & 63) << 2 | (c >> 9 & 3), b = (c & 31) << 3 | (c >> 2 & 7);
-			samples++;
+			n->samples++;
 			int hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
 			int chroma = hi - lo;
 			if (chroma < GREY_CHROMA) continue;
@@ -1692,21 +1699,34 @@ uint32_t backdrop_tint_over(const uint16_t *thumb160, double max_lum) {
 			else if (hi == g) h = (60 * (b - r) + 120 * chroma) / chroma;
 			else h = (60 * (r - g) + 240 * chroma) / chroma;
 			int k = h / (360 / BUCKETS);
-			weight[k] += (uint32_t)chroma;
-			count[k]++;
-			sum[k][0] += (uint32_t)r;
-			sum[k][1] += (uint32_t)g;
-			sum[k][2] += (uint32_t)b;
+			n->weight[k] += (uint32_t)chroma;
+			n->count[k]++;
+			n->sum[k][0] += (uint32_t)r;
+			n->sum[k][1] += (uint32_t)g;
+			n->sum[k][2] += (uint32_t)b;
+			uint32_t v = (uint32_t)(chroma * chroma);
+			n->vivid_n[k] += v;
+			n->vivid[k][0] += v * (uint32_t)r;
+			n->vivid[k][1] += v * (uint32_t)g;
+			n->vivid[k][2] += v * (uint32_t)b;
 		}
-	int best = -1;
-	for (int k = 0; k < BUCKETS; k++)
-		if (count[k] >= samples / 32 && count[k] > 0 && (best < 0 || weight[k] > weight[best])) best = k;
-	if (best < 0) return lighten ? 0xFFFFFF : 0x000000; /* a grey cover */
+}
 
-	/* The bucket's mean colour to HSL, then lightened (or darkened) until it reads on the frame. White (l = 1) does
-	 * under the lock's ceiling (backdrop_set_ceiling): 10:1 and more. */
-	double r = sum[best][0] / (255.0 * count[best]), g = sum[best][1] / (255.0 * count[best]),
-		   b = sum[best][2] / (255.0 * count[best]);
+/* The heaviest well-populated bucket, at least `apart` from bucket `from`, or -1: a grey cover, or one of a single hue. */
+static int main_hue(const hues_t *n, int from, int apart) {
+	int best = -1;
+	for (int k = 0; k < BUCKETS; k++) {
+		int d = abs(k - from);
+		if (d < apart || BUCKETS - d < apart) continue;
+		if (n->count[k] >= n->samples / 32 && n->count[k] > 0 && (best < 0 || n->weight[k] > n->weight[best])) best = k;
+	}
+	return best;
+}
+
+/* A colour (channels 0..1) to HSL, at least least_s saturated, then lightened (or darkened) until it reads on the frame. White (l = 1) does under
+ * the lock's ceiling (backdrop_set_ceiling): 10:1 and more. */
+static uint32_t readable(double r, double g, double b, double least_s, double want, double bg) {
+	bool lighten = lightens(bg);
 	double hi = fmax(r, fmax(g, b)), lo = fmin(r, fmin(g, b)), l = (hi + lo) / 2, h = 0, s = 0;
 	if (hi > lo) {
 		double d = hi - lo;
@@ -1715,6 +1735,7 @@ uint32_t backdrop_tint_over(const uint16_t *thumb160, double max_lum) {
 		else if (hi == g) h = (b - r) / d + 2;
 		else h = (r - g) / d + 4;
 		h /= 6;
+		s = fmax(s, least_s);
 	}
 	for (;; l += lighten ? 0.01 : -0.01) {
 		bool end = lighten ? l >= 1 : l <= 0;
@@ -1726,22 +1747,76 @@ uint32_t backdrop_tint_over(const uint16_t *thumb160, double max_lum) {
 			c[k] = (uint32_t)lround(fmin(fmax(rgb[k], 0), 1) * 255);
 		double fg = luminance(c[0] / 255.0, c[1] / 255.0, c[2] / 255.0);
 		double ratio = lighten ? (fg + 0.05) / (bg + 0.05) : (bg + 0.05) / (fg + 0.05);
-		if (ratio >= TINT_CONTRAST || end) return c[0] << 16 | c[1] << 8 | c[2];
+		if (ratio >= want || end) return c[0] << 16 | c[1] << 8 | c[2];
 	}
 }
 
-uint32_t backdrop_tint(const uint16_t *thumb160) {
+/* The bucket's mean colour, readable. */
+static uint32_t hue_tint(const hues_t *n, int k, double bg) {
+	double all = 255.0 * n->count[k];
+	return readable(n->sum[k][0] / all, n->sum[k][1] / all, n->sum[k][2] / all, 0, TINT_CONTRAST, bg);
+}
+
+/* The same for an end of a fade: a plain mean of a cover's pixels is dull, and two dull ends make a grey clock. */
+static uint32_t hue_vivid(const hues_t *n, int k, double bg) {
+	double all = 255.0 * (double)n->vivid_n[k];
+	return readable((double)n->vivid[k][0] / all, (double)n->vivid[k][1] / all, (double)n->vivid[k][2] / all, 0.75, lightens(bg) ? TINT_CONTRAST : FADE_CONTRAST_LIGHT, bg);
+}
+
+uint32_t backdrop_tint_over(const uint16_t *thumb160, double max_lum) {
+	hues_t n;
+	count_hues(thumb160, &n);
+	int k = main_hue(&n, 0, 0);
+	if (k < 0) return lightens(max_lum) ? 0xFFFFFF : 0x000000; /* a grey cover */
+	return hue_tint(&n, k, max_lum);
+}
+
+/* rgb, 2 parts of 5 of the way to `to`. */
+static uint32_t toward(uint32_t rgb, uint32_t to) {
+	uint32_t out = 0;
+	for (int s = 0; s <= 16; s += 8) out |= ((rgb >> s & 255) * 3 + (to >> s & 255) * 2) / 5 << s;
+	return out;
+}
+
+void backdrop_fade_over(const uint16_t *thumb160, double max_lum, uint32_t fade[2]) {
+	bool lighten = lightens(max_lum);
+	hues_t n;
+	count_hues(thumb160, &n);
+	int k = main_hue(&n, 0, 0), other = k < 0 ? -1 : main_hue(&n, k, 2);
+	if (k < 0) { /* a grey cover: from white (black) to a grey */
+		double grey = lighten ? 0.72 : 0.36;
+		fade[0] = lighten ? 0xFFFFFF : 0x000000;
+		fade[1] = readable(grey, grey, grey, 0, TINT_CONTRAST, max_lum);
+	} else if (other >= 0 && n.weight[other] >= n.weight[k] / 12) {
+		fade[0] = hue_vivid(&n, k, max_lum);
+		fade[1] = hue_vivid(&n, other, max_lum);
+	} else { /* one hue: the tint is the nearest to the cover that reads, the other end further from the frame */
+		uint32_t t = hue_vivid(&n, k, max_lum);
+		fade[0] = lighten ? toward(t, 0xFFFFFF) : t;
+		fade[1] = lighten ? t : toward(t, 0x000000);
+	}
+}
+
+/* The brightest of the frame the look makes of the thumb: the clock reads over every part of it, with nothing laid under
+ * the text. Each channel at its level above, which the dither may show. */
+static double brightest(const uint16_t *thumb160) {
 	static backdrop_small_t small;
 	look_small(thumb160, SRC, &small);
-	/* The brightest of the frame: the clock reads over every part of it, with nothing laid under the text. Each
-	 * channel at its level above, which the dither may show. */
 	double bg = 0;
 	for (int i = 0; i < SW * SH; i++) {
 		const uint32_t c[3] = {(small.c[0][i] + 63u) / 64, (small.c[1][i] + 63u) / 64, (small.c[2][i] + 63u) / 64};
 		double l = level_lum(c);
 		if (l > bg) bg = l;
 	}
-	return backdrop_tint_over(thumb160, bg);
+	return bg;
+}
+
+uint32_t backdrop_tint(const uint16_t *thumb160) {
+	return backdrop_tint_over(thumb160, brightest(thumb160));
+}
+
+void backdrop_fade(const uint16_t *thumb160, uint32_t fade[2]) {
+	backdrop_fade_over(thumb160, brightest(thumb160), fade);
 }
 
 /* ---- the chunked build --------------------------------------------------- */

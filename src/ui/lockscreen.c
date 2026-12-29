@@ -22,6 +22,7 @@
 #include "src/ui/pxscale.h"
 #include "src/ui/sheet.h"
 #include "src/ui/style.h"
+#include "src/ui/textfade.h"
 #include "src/ui/theme.h"
 #include "src/ui/thumbs.h"
 #include "src/ui/touch.h"
@@ -45,10 +46,12 @@ _Static_assert(BACKDROP_MIRROR_Y == 480, "the reflection begins at the full cove
 
 /* The three layouts. The lock covers the status bar, so they have the whole screen. Under the
  * rest are the track's lines:
- *   COVER  centred: the date, the clock, the 400 px cover
+ *   COVER  the date, the clock, the 400 px cover
  *   FULL   the whole cover to the edges, untouched, and its blurred reflection under it (whatever the background is set
- *          to: a cover that fades or blurs into it draws the eye); from the left, the date and the clock
- *   CLOCK  from the left: the date, the hours over the minutes; a small cover beside the track's lines
+ *          to: a cover that fades or blurs into it draws the eye); the date and the clock on that
+ *   CLOCK  the date, the hours over the minutes; a small cover beside the track's lines, centred as one (bind_large)
+ * Every line is centred. The big clock's digits differ in width, so they stand in two columns: each line centred by
+ * itself had its digits beside the other's, not under them.
  * The y of a text is the top of its capitals or digits. */
 #define SIDE_X 40
 #define LINE_W (W - 2 * SIDE_X)
@@ -58,11 +61,13 @@ _Static_assert(BACKDROP_MIRROR_Y == 480, "the reflection begins at the full cove
 #define MINI 72
 #define MINI_GAP 16
 #define BIG_GAP 26 /* between the hours and the minutes */
+#define COLUMN_GAP 18 /* between the widest digits side by side, in every face */
 #define TITLE_Y 638
 #define SUB_DY 36
 #define LINE_Y (TITLE_Y + 88) /* the progress line */
 #define LINE_H 4
-#define MINI_Y (TITLE_Y - 2)
+#define MINI_TITLE_Y (TITLE_Y - 4) /* the small cover stands a little further off the progress line */
+#define MINI_Y (MINI_TITLE_Y - 2)
 /* The arrow that says swipe up: a tap on the lock lifts it. */
 #define HINT_MID 768
 #define HINT_HOP 12
@@ -73,22 +78,19 @@ _Static_assert(BACKDROP_MIRROR_Y == 480, "the reflection begins at the full cove
 typedef struct {
 	int32_t date_y, clock_y;
 	int32_t cover_x, cover_y, cover_w, cover_h, radius; /* the cover: cover_px's size too */
-	int32_t text_x, text_w; /* the title and the line under it */
 	int32_t title_y, line_y;
 	int32_t no_date_up; /* the clock without a date: in the middle of its room */
-	bool centred;
 	int32_t shift; /* EDIT_SHIFT's */
 } geom_t;
 
 static const geom_t geoms[LOCK_LAYOUT_COUNT] = {
-	[LOCK_LAYOUT_COVER] = {42, 80, SIDE_X, COVER_Y, COVER, COVER, KIT_R_COVER_L, SIDE_X, LINE_W, TITLE_Y, LINE_Y,
-	                       18, true, EDIT_SHIFT},
-	[LOCK_LAYOUT_FULL] = {500, 534, 0, 0, W, W, 0, SIDE_X, LINE_W, 658, 734, 16, false, 0},
-	[LOCK_LAYOUT_CLOCK] = {48, 96, SIDE_X, MINI_Y, MINI, MINI, KIT_R_COVER_S, SIDE_X + MINI + MINI_GAP,
-	                       LINE_W - MINI - MINI_GAP, TITLE_Y, LINE_Y, 0, false, EDIT_SHIFT},
+	[LOCK_LAYOUT_COVER] = {42, 80, SIDE_X, COVER_Y, COVER, COVER, KIT_R_COVER_L, TITLE_Y, LINE_Y, 18, EDIT_SHIFT},
+	[LOCK_LAYOUT_FULL] = {500, 534, 0, 0, W, W, 0, 654, 734, 16, 0},
+	[LOCK_LAYOUT_CLOCK] = {70, 118, SIDE_X, MINI_Y, MINI, MINI, KIT_R_COVER_S, MINI_TITLE_Y, LINE_Y, 22, EDIT_SHIFT},
 };
 
 #define AMPM_GAP 8
+#define RAMP_ROWS 512 /* the gradient's: the big clock's two lines are some 450 */
 #define GRAD_TOP 25 /* Now Playing's: the gradient holds the cover's colour above this row */
 
 static struct {
@@ -98,6 +100,7 @@ static struct {
 	lv_obj_t *large, *cover_box, *cover_img, *title, *sub, *line, *line_fill, *hint;
 	lock_layout_t layout; /* the one that shows (lock_layout_shown) */
 	int32_t shift;        /* its rows are this much lower (EDIT_SHIFT) */
+	int32_t cover_x;      /* the cover's left: the big clock's moves with the width of the track's lines */
 	uint16_t *cover_px;   /* the layout's cover, only while the lock is up */
 	lv_image_dsc_t cover_dsc;
 	char cover_key[17]; /* the cover in cover_px ("" none) */
@@ -106,7 +109,7 @@ static struct {
 	/* While it is customised (lockscreen_edit): the controls' box, and the look it shows in place of the saved one. */
 	lv_obj_t *edit;
 	bool editing, draft; /* draft: a slider moves */
-	void (*edit_closed)(void);
+	void (*edit_closed)(void), (*edit_changed)(void);
 	lock_prefs_t edit_prefs;
 	np_look_t edit_look;
 	lv_timer_t *preview;
@@ -129,10 +132,18 @@ static struct {
 	uint32_t dominant; /* the cover's colour (the library's), 0 for none: the gradient's and Cover colour's */
 	uint64_t duration_ms, pos_ms;
 	uint32_t tint; /* the cover tint of art_key, when tint_known */
+	uint32_t fade[2], fade_light[2]; /* ... and its two colours for the gradient; over a light plain backdrop */
 	bool tint_known;
+	lock_colour_t tinted_for;
 	uint32_t clock_rgb;
+	bool fading;        /* the digits fade from clock_rgb to foot_rgb, the hours' top to the minutes' foot */
+	uint32_t foot_rgb;  /* clock_rgb while not */
+	int32_t digits_h;   /* ... which is this much */
+	uint32_t faded[4];  /* what ramp_px was made of */
+	uint16_t ramp_px[2 * RAMP_ROWS];
+	lv_draw_text_ramp_t ramp;
 	bool dark; /* what is behind the text is dark (a blurred cover, or the dark appearance) */
-	uint32_t painted[8]; /* paint's colours as last set (and the night tint): none is set again while they hold */
+	uint32_t painted[9]; /* paint's colours as last set (and the night tint): none is set again while they hold */
 	int warmth; /* the night tint the covers and the backdrop were bound under */
 
 	/* The swipe up (the Control Panel's push_up, from anywhere). */
@@ -190,7 +201,7 @@ static uint16_t behind(int32_t x, int32_t y) {
 
 static uint16_t cover_behind(int x, int y, void *ud) {
 	const geom_t *g = ud;
-	return behind(g->cover_x + x, g->cover_y + ls.shift + y);
+	return behind(ls.cover_x + x, g->cover_y + ls.shift + y);
 }
 
 /* An RGB565 pixel with a gap over each channel, for a mix of all three at once, and back. */
@@ -236,6 +247,17 @@ static lv_obj_t *box(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t 
 	lv_obj_set_size(o, w, h);
 	lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 	return o;
+}
+
+/* A digits' label is about to draw: in the gradient, which begins at the hours' top wherever the lock has slid to. */
+static void on_digits(lv_event_t *e) {
+	if (!ls.fading) return;
+	lv_draw_label_dsc_t *d = lv_draw_task_get_label_dsc(lv_event_get_draw_task(e));
+	if (!d) return;
+	lv_area_t a;
+	lv_obj_get_coords(ls.clock, &a);
+	ls.ramp.y = a.y1;
+	d->base.user_data = &ls.ramp;
 }
 
 /* A label as wide as its text. Its colour is local (paint): the lock's colours follow what is behind them. */
@@ -332,6 +354,11 @@ void lockscreen_create(lv_obj_t *parent) {
 	make_large();
 	ls.clock = label(ls.root, lock_font(LOCK_FONT_BOLD, false));
 	ls.minutes = label(ls.root, lock_font(LOCK_FONT_BOLD, true));
+	lv_obj_t *const digits[] = {ls.clock, ls.minutes};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_add_flag(digits[i], LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
+		lv_obj_add_event_cb(digits[i], on_digits, LV_EVENT_DRAW_TASK_ADDED, NULL);
+	}
 	ls.ampm = label(ls.root, type_secondary);
 	ls.date = label(ls.root, type_np_headline);
 	make_hint();
@@ -487,29 +514,39 @@ static void bind_thumb160(void) {
 		ls.tint_known = false;
 		corners_stale();
 	}
+	if (ls.prefs.colour == LOCK_COLOUR_GRADIENT && ls.tinted_for != LOCK_COLOUR_GRADIENT) ls.tint_known = false; /* the fade is made only where it shows */
+	ls.tinted_for = ls.prefs.colour;
 	if (!ls.key[0] || ls.tint_known) return;
 	uint16_t *t = malloc((size_t)160 * 160 * sizeof *t);
 	if (t && thumbs_copy(ls.key, 160, t)) {
 		ls.tint = backdrop_tint(t);
+		if (ls.prefs.colour == LOCK_COLOUR_GRADIENT) {
+			backdrop_fade(t, ls.fade);
+			backdrop_fade_over(t, 1, ls.fade_light); /* white */
+		}
 		ls.tint_known = true;
 	}
 	free(t);
 }
 
 /* The clock's colour (lock.colour) and whether the text is on a dark background. A light plain backdrop takes
- * the appearance's text colours: white or a pale tint would not read on it. */
+ * the appearance's text colours, and a chosen hue's darker shade: white or a pale tint would not read on it. */
 static void bind_colours(void) {
 	ls.dark = ls.bd_on || style_appearance() == APPEARANCE_DARK;
-	if (!ls.dark) ls.clock_rgb = style_rgb(ls.prefs.colour == LOCK_COLOUR_ACCENT ? ROLE_ACCENT : ROLE_TEXT);
+	ls.fading = ls.prefs.colour == LOCK_COLOUR_GRADIENT && ls.key[0] && ls.tint_known;
+	if (ls.fading) ls.clock_rgb = (ls.dark ? ls.fade : ls.fade_light)[0];
+	else if (ls.prefs.colour == LOCK_COLOUR_CUSTOM) ls.clock_rgb = palette_hue_text(ls.dark, (accent_t)ls.prefs.hue);
+	else if (!ls.dark) ls.clock_rgb = style_rgb(ls.prefs.colour == LOCK_COLOUR_ACCENT ? ROLE_ACCENT : ROLE_TEXT);
 	else if (ls.prefs.colour == LOCK_COLOUR_ACCENT) ls.clock_rgb = style_rgb_dark(ROLE_ACCENT);
 	else if (ls.prefs.colour == LOCK_COLOUR_TINT && ls.key[0] && ls.tint_known) ls.clock_rgb = ls.tint;
 	else ls.clock_rgb = 0xFFFFFF; /* white, and the tint with no cover */
+	ls.foot_rgb = ls.fading ? (ls.dark ? ls.fade : ls.fade_light)[1] : ls.clock_rgb;
 }
 
 /* The brightest the background may be: the clock and date and the dim lines read over all of it at CEILING_CONTRAST,
  * each colour as LVGL shows it (RGB565), with nothing laid under the text. A tint clock is chosen to read over it
- * (backdrop_tint); an accent one is a fixed colour, so the background holds darker for a dark accent. The title is
- * white. */
+ * (backdrop_tint); an accent one is a fixed colour, so the background holds darker for a dark accent. A chosen
+ * hue is no dimmer than the dim lines (palette_hue_text), and the title is white. */
 static void bind_ceiling(void) {
 	float least = lum565(to565(style_rgb_dark(ROLE_TEXT_DIM)));
 	if (ls.prefs.colour == LOCK_COLOUR_ACCENT) {
@@ -543,15 +580,13 @@ static void bind_layout(void) {
 	ls.layout = l;
 	ls.shift = shift;
 	corners_stale(); /* what is behind them moved */
+	ls.cover_x = g->cover_x;
 	lv_obj_set_pos(ls.cover_box, g->cover_x, g->cover_y + shift);
 	lv_obj_set_size(ls.cover_box, g->cover_w, g->cover_h);
 	lv_obj_set_style_radius(ls.cover_box, g->radius, 0);
 	lv_obj_t *const lines[] = {ls.title, ls.sub};
-	for (int i = 0; i < 2; i++) {
-		lv_obj_set_width(lines[i], g->text_w);
-		lv_obj_set_pos(lines[i], g->text_x, g->title_y + (i ? SUB_DY : 0) + shift);
-		lv_obj_set_style_text_align(lines[i], g->centred ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT, 0);
-	}
+	for (int i = 0; i < 2; i++)
+		lv_obj_set_y(lines[i], g->title_y + (i ? SUB_DY : 0) + shift);
 	lv_obj_set_y(ls.line, g->line_y + shift);
 }
 
@@ -590,22 +625,38 @@ static int32_t text_w(const char *t, const lv_font_t *font) {
 	return *t ? lv_text_get_width(t, (uint32_t)strlen(t), font, 0) : 0;
 }
 
-/* The room to the left of a digit's ink: a line from the left begins with its ink on the margin. */
-static int32_t ink_x(const char *t, const lv_font_t *font) {
-	lv_font_glyph_dsc_t g;
-	return lv_font_get_glyph_dsc(font, &g, (uint32_t)t[0], (uint32_t)t[1]) ? g.ofs_x : 0;
-}
-
-/* A clock line with its digits' top at y; returns their baseline. */
-static int32_t clock_line(lv_obj_t *l, const char *t, const lv_font_t *font, int32_t x, int32_t y) {
+/* A clock line whose digits' top is at y, and what is between its digits on top of their own room. */
+static void clock_line(lv_obj_t *l, const char *t, const lv_font_t *font, int32_t x, int32_t y, int32_t space) {
 	if (lv_obj_get_style_text_font(l, 0) != font) lv_obj_set_style_text_font(l, font, 0);
+	if (lv_obj_get_style_text_letter_space(l, 0) != space) lv_obj_set_style_text_letter_space(l, space, 0);
 	set_text(l, t);
 	lv_obj_set_pos(l, x, y);
-	return y + font->line_height - font->base_line;
+}
+
+/* The big clock's columns, from middle to middle: the widest digit's ink and the gap (the room a face gives its digits
+ * differs, and some leave a 4 beside a 4 almost none). */
+static int32_t column_w(const lv_font_t *font) {
+	int32_t w = 0;
+	lv_font_glyph_dsc_t g;
+	for (uint32_t c = '0'; c <= '9'; c++)
+		if (lv_font_get_glyph_dsc(font, &g, c, 0)) w = LV_MAX(w, (int32_t)g.box_w);
+	return w + COLUMN_GAP;
+}
+
+/* Where a digit begins for its ink to have its middle at mid. */
+static int32_t digit_x(const lv_font_t *font, char c, int32_t mid) {
+	lv_font_glyph_dsc_t g;
+	return lv_font_get_glyph_dsc(font, &g, (uint32_t)c, 0) ? mid - g.ofs_x - g.box_w / 2 : mid;
+}
+
+/* A line of the big clock: a digit in the middle of each column. */
+static void big_line(lv_obj_t *l, const char *t, const lv_font_t *font, int32_t col, int32_t y) {
+	int32_t x = digit_x(font, t[0], (W - col) / 2), next = digit_x(font, t[1], (W + col) / 2);
+	clock_line(l, t, font, x, y, next - x - (int32_t)lv_font_get_glyph_width(font, (uint32_t)t[0], (uint32_t)t[1]));
 }
 
 /* The date, and the clock under it; "AM" / "PM" a small label after the digits, on their baseline (the clock fonts hold
- * digits only). Hidden while the status bar has no time. */
+ * digits only), but not by the big clock. Hidden while the status bar has no time. */
 static void bind_clock(void) {
 	const ui_actions_t *a = ui_actions();
 	const geom_t *g = &geoms[ls.layout];
@@ -622,24 +673,26 @@ static void bind_clock(void) {
 	set_text(ls.ampm, ap);
 	set_text(ls.date, date);
 	lv_obj_set_flag(ls.minutes, LV_OBJ_FLAG_HIDDEN, !big);
-	lv_obj_set_flag(ls.ampm, LV_OBJ_FLAG_HIDDEN, !ap[0]);
+	lv_obj_set_flag(ls.ampm, LV_OBJ_FLAG_HIDDEN, big || !ap[0]);
 	lv_obj_set_flag(ls.date, LV_OBJ_FLAG_HIDDEN, !date[0]);
 
 	const lv_font_t *font = lock_font(ls.prefs.font, big);
-	int32_t y = g->clock_y + ls.shift - (date[0] ? 0 : g->no_date_up), x = SIDE_X, end, base;
+	int32_t y = g->clock_y + ls.shift - (date[0] ? 0 : g->no_date_up), pm_x = 0; /* centred without "PM", as it is small */
 	if (big) {
 		lock_big_text(c.hour, c.minute, c.h24, hm, sizeof hm, m, sizeof m);
-		y = clock_line(ls.clock, hm, font, SIDE_X - ink_x(hm, font), y) + BIG_GAP;
-		x = SIDE_X - ink_x(m, font);
-		base = clock_line(ls.minutes, m, font, x, y);
-		end = x + text_w(m, font);
+		int32_t col = column_w(font);
+		big_line(ls.clock, hm, font, col, y);
+		y += font->line_height - font->base_line + BIG_GAP;
+		big_line(ls.minutes, m, font, col, y);
 	} else {
-		x = g->centred ? (W - text_w(hm, font)) / 2 : SIDE_X - ink_x(hm, font); /* centred without "PM", as it is small */
-		base = clock_line(ls.clock, hm, font, x, y);
-		end = x + text_w(hm, font);
+		int32_t w = text_w(hm, font), x = (W - w) / 2;
+		clock_line(ls.clock, hm, font, x, y, 0);
+		pm_x = x + w + AMPM_GAP;
 	}
-	lv_obj_set_pos(ls.ampm, end + AMPM_GAP, base - (type_secondary->line_height - type_secondary->base_line));
-	lv_obj_set_pos(ls.date, g->centred ? (W - text_w(date, type_np_headline)) / 2 : SIDE_X,
+	int32_t base = y + font->line_height - font->base_line;
+	ls.digits_h = base - lv_obj_get_style_y(ls.clock, 0);
+	lv_obj_set_pos(ls.ampm, pm_x, base - (type_secondary->line_height - type_secondary->base_line));
+	lv_obj_set_pos(ls.date, (W - text_w(date, type_np_headline)) / 2,
 		g->date_y + ls.shift - (type_np_headline->line_height - type_np_headline->base_line - DATE_CAP_H));
 }
 
@@ -648,34 +701,80 @@ static void paint_progress(void) {
 	if (lv_obj_get_width(ls.line_fill) != w) lv_obj_set_width(ls.line_fill, w);
 }
 
+/* The track's lines, centred; the big clock's from the left beside its small cover, and the two centred as one (with no
+ * cover it has the lines alone). */
 static void bind_large(void) {
 	set_text(ls.title, ls.title_text);
 	set_text(ls.sub, ls.sub_text);
+	int32_t x = SIDE_X, w = LINE_W;
+	bool beside = ls.layout == LOCK_LAYOUT_CLOCK && ls.key[0];
+	if (beside) {
+		int32_t tw = text_w(ls.title_text, type_headline), sw = text_w(ls.sub_text, type_secondary);
+		w = LV_MIN(LV_MAX(tw, sw) + 1, LINE_W - MINI - MINI_GAP);
+		int32_t cover_x = (W - MINI - MINI_GAP - w) / 2;
+		x = cover_x + MINI + MINI_GAP;
+		if (cover_x != ls.cover_x) {
+			ls.cover_x = cover_x;
+			lv_obj_set_x(ls.cover_box, cover_x);
+			corners_stale();
+		}
+	}
+	lv_obj_t *const lines[] = {ls.title, ls.sub};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_x(lines[i], x);
+		lv_obj_set_width(lines[i], w);
+		lv_obj_set_style_text_align(lines[i], beside ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER, 0);
+	}
 	/* Customised, the panel is over them, or all but the title's top. */
 	lv_obj_set_flag(ls.title, LV_OBJ_FLAG_HIDDEN, ls.editing);
 	lv_obj_set_flag(ls.sub, LV_OBJ_FLAG_HIDDEN, ls.editing || !ls.sub_text[0]);
 }
 
+/* Sets a local colour, unless it is that: setting it would draw the object again, and the root is the whole screen. */
+static void colour(lv_obj_t *o, lv_style_prop_t prop, uint32_t rgb) {
+	lv_style_value_t is, to = {.color = nighttint_color(rgb)};
+	if (lv_obj_get_local_style_prop(o, prop, &is, 0) == LV_STYLE_RES_FOUND && lv_color_eq(is.color, to.color)) return;
+	lv_obj_set_local_style_prop(o, prop, to, 0);
+}
+
 static void text_colour(lv_obj_t *l, uint32_t rgb) {
-	lv_obj_set_style_text_color(l, nighttint_color(rgb), 0);
+	colour(l, LV_STYLE_TEXT_COLOR, rgb);
 }
 
 static void bg_colour(lv_obj_t *o, uint32_t rgb) {
-	lv_obj_set_style_bg_color(o, nighttint_color(rgb), 0);
+	colour(o, LV_STYLE_BG_COLOR, rgb);
+}
+
+/* The gradient's rows, made again when its colours, its height or the night tint are others. */
+static void paint_fade(void) {
+	uint32_t now[4] = {0};
+	if (ls.fading) {
+		now[0] = 1u << 24 | ls.clock_rgb, now[1] = ls.foot_rgb;
+		now[2] = (uint32_t)LV_CLAMP(1, ls.digits_h, RAMP_ROWS), now[3] = (uint32_t)nighttint_warmth();
+	}
+	if (memcmp(now, ls.faded, sizeof now) == 0) return;
+	memcpy(ls.faded, now, sizeof now);
+	if (ls.fading) {
+		ls.ramp.h = (int32_t)now[2];
+		ls.ramp.px = ls.ramp_px;
+		textfade_build(ls.clock_rgb, ls.foot_rgb, ls.ramp.h, ls.ramp_px);
+	}
+	lv_obj_invalidate(ls.clock);
+	lv_obj_invalidate(ls.minutes);
 }
 
 /* Every colour is local and set here: what is behind the text (a dark background or the plain backdrop) decides
- * the set (rgb_of), and lock.colour the clock's. */
+ * the set (rgb_of), and lock.colour the clock's: all of it, or the big one's hours. */
 static void paint(void) {
 	uint32_t text = rgb_of(ROLE_TEXT), dim = rgb_of(ROLE_TEXT_DIM);
-	uint32_t now[8] = {1u << 24 | style_rgb(ROLE_BG), ls.clock_rgb, text, dim, rgb_of(ROLE_PRESSED), rgb_of(ROLE_BG),
-	                   ls.bd_on, (uint32_t)nighttint_warmth()};
+	uint32_t now[9] = {1u << 24 | style_rgb(ROLE_BG), ls.clock_rgb, text, dim, rgb_of(ROLE_PRESSED), rgb_of(ROLE_BG),
+	                   ls.bd_on, (uint32_t)nighttint_warmth(), ls.foot_rgb};
 	if (memcmp(now, ls.painted, sizeof now) == 0) return;
 	memcpy(ls.painted, now, sizeof now);
 	bg_colour(ls.root, style_rgb(ROLE_BG));
 	text_colour(ls.clock, ls.clock_rgb);
-	text_colour(ls.minutes, ls.clock_rgb);
-	text_colour(ls.ampm, ls.clock_rgb);
+	text_colour(ls.minutes, lock_minutes_rgb(ls.clock_rgb, text, dim));
+	text_colour(ls.ampm, ls.foot_rgb); /* at the digits' foot */
 	text_colour(ls.date, ls.clock_rgb);
 	bg_colour(ls.cover_box, rgb_of(ROLE_PRESSED)); /* Now Playing's placeholder, under the cover */
 	text_colour(ls.title, text);
@@ -718,6 +817,8 @@ static void bind(void) {
 	bind_covers();
 	paint_progress();
 	paint();
+	paint_fade();
+	if (ls.edit_changed) ls.edit_changed();
 }
 
 static void backdrop_ready(void) {
@@ -758,7 +859,7 @@ static void edit_end(void) {
 	if (!ls.editing) return;
 	lv_timer_pause(ls.preview);
 	void (*closed)(void) = ls.edit_closed;
-	ls.edit_closed = NULL;
+	ls.edit_closed = ls.edit_changed = NULL;
 	if (closed) closed();
 }
 
@@ -876,7 +977,7 @@ void lockscreen_preview(void) {
 	if (a && a->positions) a->positions(true); /* the screen is on: the progress line moves */
 }
 
-lv_obj_t *lockscreen_edit(lv_obj_t **head, void (*closed)(void)) {
+lv_obj_t *lockscreen_edit(lv_obj_t **head, void (*changed)(void), void (*closed)(void)) {
 	if (!ls.ready || ls.up) return NULL;
 	lock_prefs_read(&ls.edit_prefs);
 	lock_look_shown(&ls.edit_look);
@@ -896,6 +997,7 @@ lv_obj_t *lockscreen_edit(lv_obj_t **head, void (*closed)(void)) {
 	slide(0); /* down, the way it goes */
 	const ui_actions_t *a = ui_actions();
 	if (a && a->positions) a->positions(true);
+	ls.edit_changed = changed; /* from the next bind: the caller has no page yet */
 	return ls.edit;
 }
 
@@ -911,6 +1013,10 @@ void lockscreen_edit_close(void) {
 	if (!ls.editing) return;
 	edit_end();
 	slide(-H);
+}
+
+bool lockscreen_is_dark(void) {
+	return ls.dark;
 }
 
 bool lockscreen_has_cover(void) {
@@ -995,9 +1101,12 @@ void lockscreen_position(uint64_t ms) {
 void lockscreen_time(const char *text) {
 	snprintf(ls.time_text, sizeof ls.time_text, "%s", text ? text : "");
 	if (!ls.ready || !ls.up) return;
-	bind_layout(); /* the big clock is not one without a time */
-	bind_clock();  /* the minute tick: the clock, and at midnight the date */
-	bind_covers();
+	if (lock_layout_shown(ls.prefs.layout, ls.key[0], ls.time_text[0]) != ls.layout) {
+		bind(); /* the big clock is not one without a time */
+		return;
+	}
+	bind_clock(); /* the minute tick: the clock, and at midnight the date */
+	paint_fade(); /* a first time: the digits have a height now */
 }
 
 lv_obj_t *lockscreen_root(void) {

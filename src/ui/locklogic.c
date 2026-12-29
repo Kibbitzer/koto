@@ -8,11 +8,14 @@
 #include "src/core/lang.h"
 #include "src/core/prefs.h"
 #include "src/ui/fonts/fonts.h"
+#include "src/ui/palette.h"
 
 static const char *const layout_names[] = {"cover", "full", "clock"};
 static const char *const font_names[] = {"bold", "serif", "rounded", "tall"}; /* once also light, regular and mono: bold now */
 static const char *const date_names[] = {"long", "short", "none"}; /* and numeric: long */
-static const char *const colour_names[] = {"tint", "white", "accent"};
+static const char *const colour_names[] = {"tint", "gradient", "white", "accent", "custom"};
+#define LOCK_TONE_GAP 56 /* two tones closer than this in every channel read as one (a grey cover's tint and white) */
+_Static_assert(sizeof colour_names / sizeof colour_names[0] == LOCK_COLOUR_COUNT, "a name each");
 #define N(a) (sizeof(a) / sizeof((a)[0]))
 
 /* The index of value in names, or def for anything else. */
@@ -22,21 +25,32 @@ static int parse(const char *value, const char *const *names, size_t n, int def)
 	return def;
 }
 
+/* value as a whole number from 0 to max, or def for anything else. */
+static int number(const char *value, int max, int def) {
+	char *end;
+	long v = strtol(value, &end, 10);
+	return end == value || *end || v < 0 || v > max ? def : (int)v;
+}
+
 void lock_prefs_read(lock_prefs_t *out) {
 	out->on = strcmp(prefs_get("lock.on", "1"), "0") != 0;
 	out->layout = (lock_layout_t)parse(prefs_get("lock.layout", ""), layout_names, N(layout_names), LOCK_LAYOUT_COVER);
 	out->font = (lock_font_t)parse(prefs_get("lock.clock_style", ""), font_names, N(font_names), LOCK_FONT_BOLD);
 	out->date = (lock_date_t)parse(prefs_get("lock.date_fmt", "long"), date_names, N(date_names), LOCK_DATE_LONG);
 	out->colour = (lock_colour_t)parse(prefs_get("lock.colour", "tint"), colour_names, N(colour_names), LOCK_COLOUR_TINT);
-	const char *blur = prefs_get("lock.full_blur", "");
-	char *end;
-	long v = strtol(blur, &end, 10);
-	out->blur = end == blur || *end || v < 0 || v > 100 ? LOCK_BLUR_DEF : (int)v;
+	out->hue = number(prefs_get("lock.hue", ""), ACCENT_HUES - 1, LOCK_HUE_DEF);
+	out->blur = number(prefs_get("lock.full_blur", ""), 100, LOCK_BLUR_DEF);
 }
 
 /* Each set is a write, fsync and rename: only a key that changed pays it. */
 static void put(const char *key, const char *value) {
 	if (strcmp(prefs_get(key, ""), value) != 0) prefs_set(key, value);
+}
+
+static void put_number(const char *key, int value) {
+	char v[12];
+	snprintf(v, sizeof v, "%d", value);
+	put(key, v);
 }
 
 void lock_prefs_write(const lock_prefs_t *p) {
@@ -47,11 +61,8 @@ void lock_prefs_write(const lock_prefs_t *p) {
 	if (cur.font != p->font) put("lock.clock_style", font_names[p->font]);
 	if (cur.date != p->date) put("lock.date_fmt", date_names[p->date]);
 	if (cur.colour != p->colour) put("lock.colour", colour_names[p->colour]);
-	if (cur.blur != p->blur) {
-		char v[12];
-		snprintf(v, sizeof v, "%d", p->blur);
-		put("lock.full_blur", v);
-	}
+	if (cur.hue != p->hue) put_number("lock.hue", p->hue);
+	if (cur.blur != p->blur) put_number("lock.full_blur", p->blur);
 }
 
 void lock_time_text(int hour, int minute, bool h24, char *hm, size_t n, char *ampm, size_t an) {
@@ -84,8 +95,14 @@ void lock_date_text(lock_date_t f, int month, int day, int wday, char *buf, size
 
 void lock_big_text(int hour, int minute, bool h24, char *h, size_t hn, char *m, size_t mn) {
 	int h12 = hour % 12 ? hour % 12 : 12;
-	snprintf(h, hn, h24 ? "%02d" : "%d", h24 ? hour : h12);
+	snprintf(h, hn, "%02d", h24 ? hour : h12);
 	snprintf(m, mn, "%02d", minute);
+}
+
+uint32_t lock_minutes_rgb(uint32_t hours, uint32_t text, uint32_t dim) {
+	for (int shift = 0; shift <= 16; shift += 8)
+		if (abs((int)(hours >> shift & 255) - (int)(text >> shift & 255)) >= LOCK_TONE_GAP) return text;
+	return dim;
 }
 
 lock_layout_t lock_layout_shown(lock_layout_t chosen, bool cover, bool clock) {

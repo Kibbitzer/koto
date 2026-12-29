@@ -104,6 +104,8 @@ static const lv_font_t *status_font(void) {
 	return theme_bold_text() ? &inter_semibold_24 : &inter_regular_24;
 }
 
+static void layout(void);
+
 static void apply_status_font(void) {
 	if (!sb.bar) return;
 	const lv_font_t *f = status_font();

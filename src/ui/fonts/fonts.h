@@ -10,8 +10,10 @@
  * Names say weight and pixel size. Icon fonts: r regular, f fill, b bold. */
 
 /* Inter: U+0020-007E, 00A0-017F and the punctuation set in gen.sh. */
-extern const lv_font_t inter_bold_46, inter_bold_40, inter_semibold_28, inter_semibold_26, inter_semibold_24, inter_regular_30,
-	inter_regular_28, inter_regular_24, inter_regular_20, inter_medium_22, inter_medium_18, inter_medium_17;
+extern const lv_font_t inter_bold_46, inter_bold_40, inter_bold_28, inter_bold_26, inter_bold_24,
+	inter_semibold_30, inter_semibold_28, inter_semibold_26, inter_semibold_24, inter_semibold_22, inter_semibold_20,
+	inter_semibold_18, inter_semibold_17, inter_regular_30, inter_regular_28, inter_regular_24, inter_regular_20,
+	inter_medium_22, inter_medium_18, inter_medium_17;
 
 /* Phosphor icons, only the glyphs listed in icons.txt. */
 extern const lv_font_t icons_r20, icons_r24, icons_r28, icons_r32, icons_r44, icons_r56, icons_r64,

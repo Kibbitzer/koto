@@ -19,7 +19,7 @@
 #define DEFAULT_FONTS \
 	"/usr/resource/fonts/msyh.ttf:/usr/resource/fonts/default.otf:/usr/resource/fonts/Korean.ttf"
 #define MAX_FALLBACKS 8
-#define N_FONTS 14
+#define N_FONTS 17
 
 const lv_font_t *type_display = &inter_bold_40;
 const lv_font_t *type_tabs = &inter_bold_46;
@@ -61,6 +61,9 @@ static const struct {
 	{&type_np_body, &inter_regular_24, 24},
 	{&type_np_secondary, &inter_regular_20, 20},
 	{&type_np_caption, &inter_medium_17, 17},
+	{&type_hub, &inter_regular_30, 30},
+	{&type_status, &inter_regular_24, 24},
+	{&type_strip, &inter_medium_17, 17},
 };
 
 /* The generated structs are const, so each is copied to take a fallback. */
@@ -133,9 +136,21 @@ static lv_font_t *open_font(int k, const char *path, int size) {
 /* Bolder variant of the same size, for ui.bold_text. NULL: no bolder same-size variant,
  * so the slot keeps its size and layout (no font generation). */
 static const lv_font_t *const bold_alt[N_FONTS] = {
-	[3] = &inter_semibold_28,  /* type_body: Regular 28 -> Semibold 28 */
-	[7] = &inter_semibold_24,  /* type_label: Regular 24 -> Semibold 24 */
-	[10] = &inter_semibold_24, /* type_np_body: Regular 24 -> Semibold 24 */
+	[2] = &inter_bold_28,      /* type_title: Semibold 28 -> Bold 28 */
+	[3] = &inter_bold_28,      /* type_headline: Semibold 28 -> Bold 28 */
+	[4] = &inter_semibold_28,  /* type_body: Regular 28 -> Semibold 28 */
+	[5] = &inter_semibold_22,  /* type_secondary: Medium 22 -> Semibold 22 */
+	[6] = &inter_semibold_18,  /* type_caption: Medium 18 -> Semibold 18 */
+	[7] = &inter_bold_26,      /* type_button: Semibold 26 -> Bold 26 */
+	[8] = &inter_semibold_24,  /* type_label: Regular 24 -> Semibold 24 */
+	[9] = &inter_bold_28,      /* type_np_title: Semibold 28 -> Bold 28 */
+	[10] = &inter_bold_24,     /* type_np_headline: Semibold 24 -> Bold 24 */
+	[11] = &inter_semibold_24, /* type_np_body: Regular 24 -> Semibold 24 */
+	[12] = &inter_semibold_20, /* type_np_secondary: Regular 20 -> Semibold 20 */
+	[13] = &inter_semibold_17, /* type_np_caption: Medium 17 -> Semibold 17 */
+	[14] = &inter_semibold_30, /* type_hub: Regular 30 -> Semibold 30 */
+	[15] = &inter_semibold_24, /* type_status: Regular 24 -> Semibold 24 */
+	[16] = &inter_semibold_17, /* type_strip: Medium 17 -> Semibold 17 */
 };
 
 static bool bold_on;

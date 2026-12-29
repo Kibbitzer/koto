@@ -53,9 +53,17 @@ EXT_RANGES=0x100-0x17F
 TEXT_FONTS="
 inter_bold_46 700 46
 inter_bold_40 700 40
+inter_bold_28 700 28
+inter_bold_26 700 26
+inter_bold_24 700 24
+inter_semibold_30 600 30
 inter_semibold_28 600 28
 inter_semibold_26 600 26
 inter_semibold_24 600 24
+inter_semibold_22 600 22
+inter_semibold_20 600 20
+inter_semibold_18 600 18
+inter_semibold_17 600 17
 inter_regular_30 400 30
 inter_regular_28 400 28
 inter_regular_24 400 24

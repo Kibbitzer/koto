@@ -417,6 +417,7 @@ typedef struct {
 	bool clear;          /* nav_header_set_clear: over a backdrop */
 	style_ink_t ink, ink_right; /* nav_header_set_ink */
 	char text[NAV_TITLE_MAX]; /* the title in full: a DOTS label cuts its own text to "..." */
+	char back_text[NAV_TITLE_MAX]; /* the back label in full: DOTS cuts the label's own text when width is 0 */
 } header_t;
 
 /* Every live header; a slot is free while its bar is NULL. */
@@ -476,7 +477,7 @@ static void layout(header_t *h) {
 	set_shown(h->title, title_up);
 	if (!h->back) return;
 
-	h->back_full = text_width(h->back_label, lv_label_get_text(h->back_label));
+	h->back_full = text_width(h->back_label, h->back_text);
 	int32_t w = h->back_full;
 	int32_t beside = (SCREEN_W - title_w) / 2 - TITLE_GAP - h->label_x - BACK_PAD;
 	if (w > BACK_LABEL_MAX) w = BACK_LABEL_MAX;
@@ -489,8 +490,9 @@ static void layout(header_t *h) {
 }
 
 static void set_back_label(header_t *h, const char *text) {
-	lv_label_set_text(h->back_label, text);
-	h->back_full = text_width(h->back_label, text);
+	copy_title(h->back_text, text);
+	lv_label_set_text(h->back_label, h->back_text);
+	h->back_full = text_width(h->back_label, h->back_text);
 	layout(h);
 }
 

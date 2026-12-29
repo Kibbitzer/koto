@@ -26,6 +26,7 @@ void fmt_listen(char *out, size_t cap, uint64_t ms) {
 	unsigned long long m = ms / 60000, h = m / 60;
 	if (!ms) {
 		snprintf(out, cap, "%s", tr("None"));
+		utf8_cut_end(out);
 		return;
 	}
 	if (!m) m = 1;
@@ -35,11 +36,13 @@ void fmt_listen(char *out, size_t cap, uint64_t ms) {
 	else if (m % 60) snprintf(out, cap, tr("%1$llu h %2$llu min"), h, m % 60);
 	/* TR: whole hours, "2 h". */
 	else snprintf(out, cap, tr("%llu h"), h);
+	utf8_cut_end(out);
 }
 
 void fmt_minutes(char *out, size_t cap, uint64_t ms) {
+	if (!cap) return;
 	if (ms == 0) {
-		snprintf(out, cap, "%s", "");
+		out[0] = '\0';
 		return;
 	}
 	unsigned long long min = (ms + 30000) / 60000;
@@ -50,57 +53,69 @@ void fmt_minutes(char *out, size_t cap, uint64_t ms) {
 	else if (min % 60 == 0) snprintf(out, cap, tr("%llu h"), min / 60);
 	/* TR: hours then minutes, "1 h 5 min". */
 	else snprintf(out, cap, tr("%1$llu h %2$llu min"), min / 60, min % 60);
+	utf8_cut_end(out);
 }
 
 void fmt_left(char *out, size_t cap, uint64_t ms) {
+	if (!cap) return;
 	char t[96];
 	fmt_minutes(t, sizeof t, ms);
 	/* TR: %s is a time such as "12 min" or "1 h 5 min": "12 min left". */
-	if (t[0]) snprintf(out, cap, tr("%s left"), t);
-	else snprintf(out, cap, "%s", "");
+	if (t[0]) {
+		snprintf(out, cap, tr("%s left"), t);
+		utf8_cut_end(out);
+	} else {
+		out[0] = '\0';
+	}
 }
 
-static void append(char *out, size_t cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static bool append_part(char *out, size_t cap, const char *sep, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 
-static void append(char *out, size_t cap, const char *fmt, ...) {
-	size_t len = strlen(out);
-	if (len + 1 >= cap) return;
+static bool append_part(char *out, size_t cap, const char *sep, const char *fmt, ...) {
+	size_t len = strlen(out), slen = out[0] && sep ? strlen(sep) : 0;
+	if (len + slen + 1 >= cap) return false;
+	if (slen) memcpy(out + len, sep, slen);
 	va_list ap;
 	va_start(ap, fmt);
-	vsnprintf(out + len, cap - len, fmt, ap);
+	int n = vsnprintf(out + len + slen, cap - len - slen, fmt, ap);
 	va_end(ap);
-	utf8_cut_end(out + len); /* cut between characters */
+	if (utf8_cut_end(out + len + slen) == 0) {
+		out[len] = '\0'; /* never leave a dangling separator */
+		return false;
+	}
+	return n >= 0 && (size_t)n < cap - len - slen;
 }
 
 void fmt_album_line(char *out, size_t cap, const lib_album_t *a) {
 	if (!cap) return;
-	char t[96];
-	fmt_tracks(t, sizeof t, a->tracks);
+	char t[96], shown[128];
+	fmt_tracks(t, sizeof t, a->tracks > 0 ? (size_t)a->tracks : 0);
 	out[0] = 0;
-	char shown[128];
-	append(out, cap, "%s", fmt_shown_name(a->artist, shown, sizeof shown));
-	if (a->year) append(out, cap, SEP "%d", a->year);
-	append(out, cap, SEP "%s", t);
+	const char *artist = fmt_shown_name(a->artist, shown, sizeof shown);
+	if (artist && artist[0] && !append_part(out, cap, NULL, "%s", artist)) return;
+	if (a->year && !append_part(out, cap, SEP, "%d", a->year)) return;
+	append_part(out, cap, SEP, "%s", t);
 }
 
 void fmt_group_line(char *out, size_t cap, const lib_album_t *a) {
 	if (!cap) return;
 	char t[96];
-	fmt_tracks(t, sizeof t, a->tracks);
+	fmt_tracks(t, sizeof t, a->tracks > 0 ? (size_t)a->tracks : 0);
 	out[0] = 0;
-	if (a->year) append(out, cap, "%d" SEP, a->year);
-	append(out, cap, "%s", t);
+	if (a->year && !append_part(out, cap, NULL, "%d", a->year)) return;
+	append_part(out, cap, SEP, "%s", t);
 }
 
 void fmt_album_meta(char *out, size_t cap, const lib_album_t *a) {
 	if (!cap) return;
 	char t[96], d[24];
-	fmt_tracks(t, sizeof t, a->tracks);
+	fmt_tracks(t, sizeof t, a->tracks > 0 ? (size_t)a->tracks : 0);
 	fmt_duration(d, sizeof d, a->duration_ms);
 	out[0] = 0;
-	if (a->year) append(out, cap, "%d" SEP, a->year);
-	append(out, cap, "%s" SEP "%s", t, d);
-	if (a->format[0]) append(out, cap, "\n%s", a->format);
+	if (a->year && !append_part(out, cap, NULL, "%d", a->year)) return;
+	if (!append_part(out, cap, SEP, "%s", t)) return;
+	if (!append_part(out, cap, SEP, "%s", d)) return;
+	if (a->format[0]) append_part(out, cap, "\n", "%s", a->format);
 }
 
 void fmt_count(char *out, size_t cap, size_t n) {
@@ -110,8 +125,8 @@ void fmt_count(char *out, size_t cap, size_t n) {
 	size_t o = 0;
 	for (int i = 0; i < len && o + 1 < cap; i++) {
 		if (i > 0 && (len - i) % 3 == 0) {
+			if (o + 2 >= cap) break;
 			out[o++] = ',';
-			if (o + 1 >= cap) break;
 		}
 		out[o++] = d[i];
 	}
@@ -119,31 +134,39 @@ void fmt_count(char *out, size_t cap, size_t n) {
 }
 
 void fmt_tracks(char *out, size_t cap, size_t n) {
-	char d[24];
+	if (!cap) return;
+	char d[28];
 	fmt_count(d, sizeof d, n);
 	/* TR: %s is a count, "1,204" */
 	snprintf(out, cap, trn("%s track", "%s tracks", (long)n), d);
+	utf8_cut_end(out);
 }
 
 void fmt_albums(char *out, size_t cap, size_t n) {
-	char d[24];
+	if (!cap) return;
+	char d[28];
 	fmt_count(d, sizeof d, n);
 	/* TR: %s is a count, "1,204" */
 	snprintf(out, cap, trn("%s album", "%s albums", (long)n), d);
+	utf8_cut_end(out);
 }
 
 void fmt_songs(char *out, size_t cap, size_t n) {
-	char d[24];
+	if (!cap) return;
+	char d[28];
 	fmt_count(d, sizeof d, n);
 	/* TR: %s is a count, "1,204" */
 	snprintf(out, cap, trn("%s song", "%s songs", (long)n), d);
+	utf8_cut_end(out);
 }
 
 void fmt_episodes(char *out, size_t cap, size_t n) {
-	char d[24];
+	if (!cap) return;
+	char d[28];
 	fmt_count(d, sizeof d, n);
 	/* TR: %s is a count, "1,204" */
 	snprintf(out, cap, trn("%s episode", "%s episodes", (long)n), d);
+	utf8_cut_end(out);
 }
 
 void fmt_place(char *out, size_t cap, size_t n, size_t total) {
@@ -156,7 +179,10 @@ void fmt_place(char *out, size_t cap, size_t n, size_t total) {
 void fmt_year(char *out, size_t cap, int year) {
 	if (!cap) return;
 	if (year) snprintf(out, cap, "%d", year);
-	else snprintf(out, cap, "%s", tr("Undated"));
+	else {
+		snprintf(out, cap, "%s", tr("Undated"));
+		utf8_cut_end(out);
+	}
 }
 
 void fmt_month_year(char *out, size_t cap, int64_t when) {
@@ -165,7 +191,10 @@ void fmt_month_year(char *out, size_t cap, int64_t when) {
 	time_t t = (time_t)when;
 	struct tm tm;
 	/* TR: short month, year: "Nov 2026". */
-	if (when && localtime_r(&t, &tm)) snprintf(out, cap, tr("%1$s %2$d"), lang_month(tm.tm_mon, true), tm.tm_year + 1900);
+	if (when && (int64_t)t == when && localtime_r(&t, &tm)) {
+		snprintf(out, cap, tr("%1$s %2$d"), lang_month(tm.tm_mon, true), tm.tm_year + 1900);
+		utf8_cut_end(out);
+	}
 }
 
 void fmt_date(char *out, size_t cap, int64_t when) {
@@ -174,7 +203,10 @@ void fmt_date(char *out, size_t cap, int64_t when) {
 	time_t t = (time_t)when;
 	struct tm tm;
 	/* TR: day (two digits), short month, year: "05 Nov 2026". */
-	if (when && localtime_r(&t, &tm)) snprintf(out, cap, tr("%1$02d %2$s %3$d"), tm.tm_mday, lang_month_in_date(tm.tm_mon, true), tm.tm_year + 1900);
+	if (when && (int64_t)t == when && localtime_r(&t, &tm)) {
+		snprintf(out, cap, tr("%1$02d %2$s %3$d"), tm.tm_mday, lang_month_in_date(tm.tm_mon, true), tm.tm_year + 1900);
+		utf8_cut_end(out);
+	}
 }
 
 const char *fmt_shown_name(const char *stored, char *buf, size_t cap) {
@@ -187,8 +219,10 @@ const char *fmt_shown_name(const char *stored, char *buf, size_t cap) {
 		unsigned long long n = strtoull(stored + 8, &end, 10);
 		char back[32];
 		snprintf(back, sizeof back, "Chapter %llu", n);
-		if (*end == '\0' && strcmp(back, stored) == 0) {
+		if (*end == '\0' && n <= SIZE_MAX && strcmp(back, stored) == 0) {
+			if (!buf || !cap) return stored;
 			snprintf(buf, cap, tr("Chapter %zu"), (size_t)n);
+			utf8_cut_end(buf);
 			return buf;
 		}
 	}
@@ -197,16 +231,24 @@ const char *fmt_shown_name(const char *stored, char *buf, size_t cap) {
 
 const char *fmt_book_title(const char *stored, char *buf, size_t cap) {
 	static const char word[] = "unabridged";
+	enum { WLEN = sizeof word - 1 };
 	if (!stored) return NULL;
-	size_t n = strlen(stored), tail = sizeof word - 1 + 2;
+	size_t n = strlen(stored);
 	while (n && stored[n - 1] == ' ') n--;
-	if (n <= tail) return stored;
-	const char *t = stored + n - tail;
-	bool round = t[0] == '(' && t[tail - 1] == ')', square = t[0] == '[' && t[tail - 1] == ']';
-	if ((!round && !square) || strncasecmp(t + 1, word, sizeof word - 1) != 0) return stored;
-	n -= tail;
+	if (n < WLEN + 3) return stored;
+	char close = stored[n - 1];
+	char open = close == ')' ? '(' : close == ']' ? '[' : 0;
+	if (!open) return stored;
+	size_t k = n - 1;
+	while (k && stored[k - 1] == ' ') k--;
+	if (k < WLEN + 1 || strncasecmp(stored + k - WLEN, word, WLEN) != 0) return stored;
+	k -= WLEN;
+	while (k && stored[k - 1] == ' ') k--;
+	if (!k || stored[k - 1] != open) return stored;
+	n = k - 1;
 	while (n && stored[n - 1] == ' ') n--;
-	if (!n) return stored;
+	if (!n || !buf || !cap) return stored;
 	snprintf(buf, cap, "%.*s", (int)n, stored);
+	utf8_cut_end(buf);
 	return buf;
 }

@@ -15,7 +15,7 @@ void fmt_listen(char *out, size_t cap, uint64_t ms);
 void fmt_minutes(char *out, size_t cap, uint64_t ms);
 /* What is left of one, or of the sleep timer: "3 h 10 min left"; "" for 0. */
 void fmt_left(char *out, size_t cap, uint64_t ms);
-/* "Artist · 2019 · 12 tracks"; the year is left out when 0, "1 track" alone. */
+/* "Artist · 2019 · 12 tracks"; empty artist and year 0 are left out, "1 track" alone. */
 void fmt_album_line(char *out, size_t cap, const lib_album_t *a);
 /* "2019 · 12 tracks" (the year left out when 0): a header row in an artist's grouped tracks. */
 void fmt_group_line(char *out, size_t cap, const lib_album_t *a);

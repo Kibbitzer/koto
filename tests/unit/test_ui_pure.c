@@ -13,6 +13,7 @@
 #include "src/ui/cptiles.h"
 #include "src/ui/locklogic.h"
 #include "src/core/lang.h"
+#include "src/core/utf8.h"
 #include "src/engine/playqueue.h"
 #include "src/library/thumb.h"
 #include "src/ui/azstrip.h"
@@ -435,6 +436,8 @@ static void test_fmt_book_title(void) {
 		{"The Last Light: The Wandering Inn, Book 5 (unabridged) ", "The Last Light: The Wandering Inn, Book 5"},
 		{"Dune [UNABRIDGED]", "Dune"},
 		{"Dune(Unabridged)", "Dune"},
+		{"Dune ( Unabridged )", "Dune"},
+		{"Dune [ Unabridged ]", "Dune"},
 		{"Dune (Abridged)", NULL},
 		{"Dune (Unabridged]", NULL},
 		{"(Unabridged) Dune", NULL},
@@ -452,6 +455,67 @@ static void test_fmt_book_title(void) {
 	}
 	char small[5];
 	CHECK(strcmp(fmt_book_title("American Gods (Unabridged)", small, sizeof small), "Amer") == 0);
+	/* Truncating a multi-byte UTF-8 title cuts on a character boundary, never mid-sequence. */
+	char utf8_small[9];
+	const char *cut = fmt_book_title("Les Mis\xc3\xa9rables (Unabridged)", utf8_small, sizeof utf8_small);
+	CHECK(cut == utf8_small && strcmp(cut, "Les Mis") == 0 && utf8_valid((const uint8_t *)cut, strlen(cut)));
+	CHECK(strcmp(fmt_book_title("Dune (Unabridged)", NULL, 0), "Dune (Unabridged)") == 0);
+}
+
+static void test_fmt_lines_and_truncation(void) {
+	char b[64];
+	/* Empty artist omits the leading separator instead of printing " · 2019 · 12 tracks". */
+	lib_album_t a = {.year = 2019, .tracks = 12, .duration_ms = 2892000};
+	fmt_album_line(b, sizeof b, &a);
+	CHECK(strcmp(b, "2019 \xc2\xb7 12 tracks") == 0);
+	a.year = 0;
+	a.tracks = 1;
+	fmt_album_line(b, sizeof b, &a);
+	CHECK(strcmp(b, "1 track") == 0);
+	/* Tight buffers never leave a dangling middle-dot, trailing space or trailing newline. */
+	snprintf(a.artist, sizeof a.artist, "Radiohead");
+	a.year = 2019;
+	a.tracks = 12;
+	snprintf(a.format, sizeof a.format, "FLAC");
+	for (size_t cap = 10; cap <= 14; cap++) {
+		char tight[16];
+		fmt_album_line(tight, cap, &a);
+		CHECK(strcmp(tight, "Radiohead") == 0 && utf8_valid((const uint8_t *)tight, strlen(tight)));
+	}
+	for (size_t cap = 5; cap <= 9; cap++) {
+		char tight[16];
+		fmt_group_line(tight, cap, &a);
+		CHECK(strcmp(tight, "2019") == 0 && utf8_valid((const uint8_t *)tight, strlen(tight)));
+	}
+	char meta_tight[27];
+	fmt_album_meta(meta_tight, sizeof meta_tight, &a);
+	CHECK(strcmp(meta_tight, "2019 \xc2\xb7 12 tracks \xc2\xb7 48:12") == 0);
+	/* Stopping on truncation never omits a middle field to squeeze a shorter later separator in. */
+	char meta_mid[20];
+	fmt_album_meta(meta_mid, sizeof meta_mid, &a);
+	CHECK(strcmp(meta_mid, "2019 \xc2\xb7 12 tracks") == 0);
+	/* Truncating a count at a thousands boundary never leaves a trailing comma. */
+	char c3[3];
+	fmt_count(c3, sizeof c3, 1000);
+	CHECK(strcmp(c3, "1") == 0);
+	/* Truncating translated UTF-8 strings stays valid UTF-8. */
+	CHECK(lang_set("pseudo"));
+	for (size_t cap = 1; cap <= 16; cap++) {
+		char tight[20];
+		fmt_listen(tight, cap, 0);
+		CHECK(utf8_valid((const uint8_t *)tight, strlen(tight)));
+		fmt_minutes(tight, cap, 12 * 60000);
+		CHECK(utf8_valid((const uint8_t *)tight, strlen(tight)));
+		fmt_left(tight, cap, 12 * 60000);
+		CHECK(utf8_valid((const uint8_t *)tight, strlen(tight)));
+		fmt_tracks(tight, cap, 5);
+		CHECK(utf8_valid((const uint8_t *)tight, strlen(tight)));
+		fmt_year(tight, cap, 0);
+		CHECK(utf8_valid((const uint8_t *)tight, strlen(tight)));
+		const char *ch = fmt_shown_name("Chapter 3", tight, cap);
+		CHECK(ch == tight && utf8_valid((const uint8_t *)ch, strlen(ch)));
+	}
+	CHECK(lang_set("en"));
 }
 
 static void test_fmt_shown_name(void) {
@@ -1985,6 +2049,8 @@ static void test_np_title_scroll(void) {
 
 static void test_hilite_find(void) {
 	size_t st = 99, n = 99;
+	CHECK(hilite_find("Fuße", "se", &st, &n) && st == 2 && n == 3);
+	CHECK(hilite_find("Æon", "eon", &st, &n) && st == 0 && n == 4);
 	CHECK(hilite_find("Kai Moreno", "mor", &st, &n) && st == 4 && n == 3);
 	CHECK(hilite_find("Caf\xc3\xa9 del Mar", "cafe", &st, &n) && st == 0 && n == 5); /* the e acute is 2 bytes */
 	CHECK(hilite_find("Caf\xc3\xa9 del Mar", "caf\xc3\xa9", &st, &n) && st == 0 && n == 5);
@@ -2326,5 +2392,6 @@ void run_ui_pure_tests(void) {
 	RUN(test_eqtape_hold);
 	RUN(test_eq_fmt_short);
 	RUN(test_fmt_book_title);
+	RUN(test_fmt_lines_and_truncation);
 	RUN(test_fmt_shown_name);
 }

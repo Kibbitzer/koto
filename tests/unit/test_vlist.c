@@ -314,17 +314,17 @@ static void test_vlist_bottom_pad(void) {
 	lv_obj_delete(parent);
 }
 
-/* The Inter type styles that carry a chain of the fallback files, each at its own size; type_hub,
- * type_status, type_strip and type_keys are the generated fonts themselves, with none. */
-#define N_CHAINED 13
+/* The Inter type styles that carry a chain of the fallback files, each at its own size (all but type_keys). */
+#define N_CHAINED 16
 static const lv_font_t *const *const chained_types[N_CHAINED] = {&type_display, &type_title, &type_headline,
 	&type_body, &type_secondary, &type_caption, &type_button, &type_label, &type_np_title, &type_np_headline,
-	&type_np_body, &type_np_secondary, &type_np_caption};
+	&type_np_body, &type_np_secondary, &type_np_caption, &type_hub, &type_status, &type_strip};
 /* What each copies, and the chain's pixel size. */
 static const lv_font_t *const chained_own[N_CHAINED] = {&inter_bold_40, &inter_semibold_28, &inter_semibold_28,
 	&inter_regular_28, &inter_medium_22, &inter_medium_18, &inter_semibold_26, &inter_regular_24, &inter_semibold_28,
-	&inter_semibold_24, &inter_regular_24, &inter_regular_20, &inter_medium_17};
-static const int chained_px[N_CHAINED] = {40, 28, 28, 28, 22, 18, 26, 24, 28, 24, 24, 20, 17};
+	&inter_semibold_24, &inter_regular_24, &inter_regular_20, &inter_medium_17, &inter_regular_30, &inter_regular_24,
+	&inter_medium_17};
+static const int chained_px[N_CHAINED] = {40, 28, 28, 28, 22, 18, 26, 24, 28, 24, 24, 20, 17, 30, 24, 17};
 
 static void test_type_fallback(void) {
 	ui_init();
@@ -346,10 +346,10 @@ static void test_type_fallback(void) {
 			int a = types[i]->fallback->line_height, b = types[k]->fallback->line_height;
 			CHECK(chained_px[i] > chained_px[k] ? a > b : chained_px[i] == chained_px[k] ? a == b : a < b);
 		}
-	/* Fixed English or digits only: the generated fonts, unchained. */
-	CHECK(type_hub == &inter_regular_30 && type_hub->fallback == NULL);
-	CHECK(type_status == &inter_regular_24 && type_status->fallback == NULL);
-	CHECK(type_strip == &inter_medium_17 && type_strip->fallback == NULL);
+	/* Every text style shares a size's chain with the others of that size; only the keyboard's is unchained. */
+	CHECK(lv_font_get_glyph_dsc(type_hub, &g, 0x30A2, 0) && g.resolved_font == type_hub->fallback);
+	CHECK(lv_font_get_glyph_dsc(type_status, &g, 0x30A2, 0) && g.resolved_font == type_status->fallback);
+	CHECK(lv_font_get_glyph_dsc(type_strip, &g, 0x30A2, 0) && g.resolved_font == type_strip->fallback);
 	CHECK(type_keys == &kbd_24 && type_keys->fallback == NULL);
 
 	/* a list: a missing file is skipped, the same font twice chains */
@@ -386,7 +386,7 @@ static void test_type_fallback(void) {
 		CHECK(lv_font_get_glyph_dsc(types[i], &g, 0x03A9, 0) && g.resolved_font == types[i]->fallback);
 		CHECK(lv_font_get_glyph_dsc(types[i], &g, 0x5468, 0) && g.resolved_font == types[i]->fallback->fallback);
 	}
-	CHECK(type_hub->fallback == NULL && type_status->fallback == NULL && type_strip->fallback == NULL);
+	CHECK(type_hub->fallback != NULL && type_status->fallback != NULL && type_strip->fallback != NULL);
 
 	fflush(stderr);
 	int saved = dup(2), nul = open("/dev/null", O_WRONLY);
@@ -398,6 +398,23 @@ static void test_type_fallback(void) {
 	close(nul);
 	for (int i = 0; i < N_CHAINED; i++) CHECK(types[i]->fallback == NULL);
 	CHECK(type_keys->fallback == NULL);
+
+	/* Bold toggles swap weights without dropping the fallback chain (regression: set_bold(false) cleared chains). */
+	theme_init(noto);
+	const lv_font_t *chains[N_CHAINED];
+	for (int i = 0; i < N_CHAINED; i++) chains[i] = types[i]->fallback;
+	const bool seq[] = {false, true, false, true, true, false};
+	for (unsigned s = 0; s < sizeof seq / sizeof seq[0]; s++) {
+		theme_set_bold(seq[s]);
+		CHECK(theme_bold_text() == seq[s]);
+		for (int i = 0; i < N_CHAINED; i++) {
+			CHECK(types[i]->fallback == chains[i]);
+			CHECK(lv_font_get_glyph_dsc(types[i], &g, 0x30A2, 0) && g.resolved_font == chains[i]); /* ア (katakana) */
+			CHECK(lv_font_get_glyph_dsc(types[i], &g, 0x5468, 0) && g.resolved_font == chains[i]); /* 周 */
+			CHECK(lv_font_get_glyph_dsc(types[i], &g, 'A', 0) && g.resolved_font == types[i]);
+		}
+	}
+	theme_set_bold(false);
 }
 
 static uint16_t u16_of(uint32_t rgb) {

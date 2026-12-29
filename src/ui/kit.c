@@ -123,6 +123,7 @@ lv_obj_t *kit_button(lv_obj_t *parent, kit_button_t kind, const char *glyph, con
 	if (glyph) kit_icon(b, strcmp(glyph, ICON_PLAY) == 0 || strcmp(glyph, ICON_STOP) == 0 ? &icons_f24 : &icons_r24, glyph, fg);
 	lv_obj_t *l = lv_label_create(b); /* always the last child */
 	style_text(l, type_button, fg);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
 	lv_label_set_text(l, text ? text : "");
 	return b;
 }
@@ -177,6 +178,7 @@ lv_obj_t *kit_section_label(lv_obj_t *parent, const char *text, int32_t x, int32
 	lv_obj_t *l = lv_label_create(parent);
 	style_text(l, type_caption, ROLE_TEXT_DIM);
 	lv_obj_set_style_text_letter_space(l, 1, 0);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
 	lv_label_set_text(l, buf);
 	lv_obj_set_pos(l, x, y);
 	return l;

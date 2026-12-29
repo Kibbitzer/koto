@@ -32,20 +32,22 @@ static struct {
 	int dir;
 	int32_t off;  /* the page's cover's offset now */
 	int32_t from; /* where the drag took it */
+	int32_t x, box_size, disp_radius, radius_src; /* displayed rect at rest; radius_src in source pixels */
 } cs;
 
 static int32_t pitch(void) {
-	return cs.c.size + COVERSLIDE_GAP;
+	int32_t gap = cs.box_size >= 480 ? 0 : COVERSLIDE_GAP; /* full-width covers sit edge to edge */
+	return cs.box_size + gap;
 }
 
 /* The corner's square (0 top left, 1 top right, 2 bottom left, 3 bottom right) in px. */
 static uint16_t *corner_at(uint16_t *px, int i) {
-	int s = cs.c.size, r = cs.c.radius;
+	int s = cs.c.size, r = cs.radius_src;
 	return px + (size_t)(i & 2 ? s - r : 0) * (size_t)s + (i & 1 ? s - r : 0);
 }
 
 static void corners_copy(uint16_t *px, corners_t *c, bool save) {
-	int r = cs.c.radius;
+	int r = cs.radius_src;
 	for (int i = 0; i < 4; i++) {
 		uint16_t *p = corner_at(px, i);
 		for (int y = 0; y < r; y++, p += cs.c.size) {
@@ -64,17 +66,17 @@ static uint16_t behind_at(int x, int y, void *ud) {
  * differs along the way. */
 static void round_at(uint16_t *px, corners_t *c, int32_t off) {
 	corners_copy(px, c, false);
-	pxscale_round_565_over(px, cs.c.size, cs.c.radius, behind_at, &off);
+	pxscale_round_565_over(px, cs.c.size, cs.radius_src, behind_at, &off);
 }
 
 static void place(int32_t off) {
 	cs.off = off;
 	if (*cs.c.ok) round_at(*cs.c.px, &cs.main_c, off);
-	lv_obj_set_x(cs.c.box, cs.c.x + off);
+	lv_obj_set_x(cs.c.box, cs.x + off);
 	if (cs.has) {
 		int32_t n = off - cs.dir * pitch();
 		if (cs.ok) round_at(cs.px, &cs.next_c, n);
-		lv_obj_set_x(cs.box, cs.c.x + n);
+		lv_obj_set_x(cs.box, cs.x + n);
 	}
 	cs.c.moved(abs(off));
 }
@@ -116,16 +118,53 @@ static void glide_done(lv_anim_t *a) {
 	cs.c.settle();
 }
 
+/* The neighbour box and its image follow the main cover box's geometry (size, scale, alignment). */
+static void sync_box_geom(void) {
+	if (!cs.box || !cs.c.box) return;
+	lv_obj_set_size(cs.box, cs.box_size, cs.box_size);
+	lv_obj_set_style_radius(cs.box, cs.disp_radius, 0);
+	lv_obj_set_style_clip_corner(cs.box, cs.disp_radius > 0, 0);
+	lv_obj_set_y(cs.box, lv_obj_get_style_y(cs.c.box, 0));
+	if (cs.c.img && cs.img) {
+		lv_obj_set_pos(cs.img, 0, 0);
+		lv_obj_set_size(cs.img, lv_obj_get_width(cs.c.img), lv_obj_get_height(cs.c.img));
+		lv_image_set_scale(cs.img, lv_image_get_scale(cs.c.img));
+		lv_image_set_inner_align(cs.img, lv_image_get_inner_align(cs.c.img));
+		lv_point_t pv;
+		lv_image_get_pivot(cs.c.img, &pv);
+		lv_image_set_pivot(cs.img, pv.x, pv.y);
+	}
+	if (cs.radio) lv_obj_center(cs.radio);
+}
+
+void coverslide_set_layout(int32_t x, int32_t box_size, int32_t radius) {
+	cs.x = x;
+	cs.box_size = box_size > 0 ? box_size : cs.c.size;
+	cs.disp_radius = radius;
+	cs.radius_src = cs.box_size > 0 ? radius * cs.c.size / cs.box_size : cs.c.radius;
+	if (!cs.c.box) return;
+	sync_box_geom();
+	if (cs.state == REST) lv_obj_set_x(cs.c.box, cs.x);
+	else {
+		lv_obj_set_x(cs.c.box, cs.x + cs.off);
+		lv_obj_set_x(cs.box, cs.x + cs.off - cs.dir * pitch());
+	}
+}
+
 void coverslide_init(const coverslide_cfg_t *c) {
 	memset(&cs, 0, sizeof cs);
 	cs.c = *c;
+	cs.x = c->x;
+	cs.box_size = c->size;
+	cs.disp_radius = c->radius;
+	cs.radius_src = c->radius;
 	lv_obj_t *page = lv_obj_get_parent(c->box);
 	cs.box = lv_obj_create(page);
 	lv_obj_remove_style_all(cs.box);
 	lv_obj_remove_flag(cs.box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_set_size(cs.box, c->size, c->size);
-	lv_obj_set_pos(cs.box, c->x, lv_obj_get_style_y(c->box, 0));
-	lv_obj_set_style_radius(cs.box, c->radius, 0);
+	lv_obj_set_size(cs.box, cs.box_size, cs.box_size);
+	lv_obj_set_pos(cs.box, cs.x, lv_obj_get_style_y(c->box, 0));
+	lv_obj_set_style_radius(cs.box, cs.disp_radius, 0);
 	lv_obj_add_flag(cs.box, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_move_to_index(cs.box, lv_obj_get_index(c->box)); /* beside it: under what is over the cover */
 	cs.img = lv_image_create(cs.box);
@@ -134,6 +173,7 @@ void coverslide_init(const coverslide_cfg_t *c) {
 	style_text(cs.radio, &icons_r64, ROLE_ON_ACCENT);
 	lv_label_set_text(cs.radio, ICON_RADIO);
 	lv_obj_center(cs.radio);
+	sync_box_geom();
 }
 
 /* The skip's cover becomes the page's, in its place: the pixels change hands. */
@@ -155,7 +195,7 @@ bool coverslide_begin(int dir, const coverslide_next_t *next) {
 	if (taken) {
 		take();
 	} else if (cs.state == REST && *cs.c.ok) {
-		int r = cs.c.radius;
+		int r = cs.radius_src;
 		corners_copy((uint16_t *)cs.c.raw, &cs.main_c, true);
 		for (int i = 0; i < 4; i++) nighttint_buf(cs.main_c.px[i], r, r, r);
 	}
@@ -166,6 +206,9 @@ bool coverslide_begin(int dir, const coverslide_next_t *next) {
 	cs.dir = dir;
 	cs.has = next != NULL;
 	cs.ok = false;
+	sync_box_geom();
+	lv_obj_set_x(cs.c.box, cs.x + cs.off);
+	lv_obj_set_pos(cs.box, cs.x + cs.off - cs.dir * pitch(), lv_obj_get_style_y(cs.c.box, 0));
 	lv_obj_set_flag(cs.box, LV_OBJ_FLAG_HIDDEN, !next);
 	if (next) {
 		memcpy(cs.key, next->key, sizeof cs.key);
@@ -229,7 +272,7 @@ void coverslide_rest(bool corners) {
 	cs.has = cs.ok = cs.skipped = false;
 	cs.off = 0;
 	if (corners && *cs.c.ok) round_at(*cs.c.px, &cs.main_c, 0);
-	lv_obj_set_x(cs.c.box, cs.c.x);
+	lv_obj_set_x(cs.c.box, cs.x);
 	lv_obj_add_flag(cs.box, LV_OBJ_FLAG_HIDDEN);
 	cs.c.moved(0);
 }

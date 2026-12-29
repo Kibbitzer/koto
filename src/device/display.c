@@ -729,11 +729,37 @@ static void light_after_frame(void) {
 }
 
 #if defined(R1_HOST)
+#include <SDL2/SDL.h>
+#include "src/device/keys.h"
+
+__attribute__((weak)) void duties_host_key(key_action_t action, bool pressed) {
+	(void)action;
+	(void)pressed;
+}
+
 static lv_display_flush_cb_t sdl_flush;
 
 static void host_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
 	tint_area(disp, area, px);
 	sdl_flush(disp, area, px);
+}
+
+static int host_key_watch(void *userdata, SDL_Event *event) {
+	(void)userdata;
+	if (event->type != SDL_KEYDOWN && event->type != SDL_KEYUP) return 1;
+	if (event->key.repeat) return 1;
+	key_action_t action = KEY_ACT_NONE;
+	switch (event->key.keysym.sym) {
+	case SDLK_p: action = KEY_ACT_POWER; break;
+	case SDLK_u: action = KEY_ACT_VOL_UP; break;
+	case SDLK_i: action = KEY_ACT_VOL_DOWN; break;
+	case SDLK_b: action = KEY_ACT_PREV; break;
+	case SDLK_n: action = KEY_ACT_PLAYPAUSE; break;
+	case SDLK_m: action = KEY_ACT_NEXT; break;
+	default: return 1;
+	}
+	duties_host_key(action, event->type == SDL_KEYDOWN);
+	return 1;
 }
 #endif
 
@@ -763,6 +789,12 @@ lv_display_t *display_create(void) {
 #if defined(R1_HOST)
 	lv_display_t *disp = lv_sdl_window_create(480, 800);
 	pointer = lv_sdl_mouse_create();
+	if (pointer) lv_indev_set_display(pointer, disp);
+	lv_indev_t *kbd = lv_sdl_keyboard_create();
+	if (kbd) lv_indev_set_display(kbd, disp);
+	lv_indev_t *wheel = lv_sdl_mousewheel_create();
+	if (wheel) lv_indev_set_display(wheel, disp);
+	SDL_AddEventWatch(host_key_watch, NULL);
 	/* The SDL driver copies from the buffer inside its flush; tint that area first. */
 	if (lv_display_get_color_format(disp) == LV_COLOR_FORMAT_RGB565) {
 		sdl_flush = disp->flush_cb;

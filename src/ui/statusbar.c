@@ -5,13 +5,26 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "src/ui/corners.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
 #include "src/ui/theme.h"
 
-#define LEFT_X 12
-#define RIGHT_X 468 /* the right group ends here */
+static int sb_margin_right(void) {
+	int m = 6 + corners_radius() / 4;
+	if (m < 6) m = 6;
+	if (m > 20) m = 20;
+	return m;
+}
+static int sb_margin_left(void) {
+	int m = sb_margin_right() * 115 / 100; /* ~15% bigger than right */
+	if (m < 7) m = 7;
+	if (m > 23) m = 23;
+	return m;
+}
+#define LEFT_X (sb_margin_left())
+#define RIGHT_X (480 - sb_margin_right())
 #define SHELL_W 38
 #define SHELL_H 19
 #define BORDER 2
@@ -68,6 +81,7 @@ static lv_obj_t *place(lv_obj_t *l, int x, const lv_font_t *font) {
 static lv_obj_t *make_label(lv_obj_t *parent, int x, const lv_font_t *font, role_t role) {
 	lv_obj_t *l = lv_label_create(parent);
 	style_text(l, font, role);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
 	lv_label_set_text(l, "");
 	return place(l, x, font);
 }
@@ -84,6 +98,26 @@ static lv_obj_t *make_box(lv_obj_t *parent, int x, int y, int w, int h, role_t r
 	style_bg(o, role);
 	lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 	return o;
+}
+
+static const lv_font_t *status_font(void) {
+	return theme_bold_text() ? &inter_semibold_24 : &inter_regular_24;
+}
+
+static void layout(void);
+
+static void apply_status_font(void) {
+	if (!sb.bar) return;
+	const lv_font_t *f = status_font();
+	lv_obj_t *ls[] = {sb.time, sb.vol_num, sb.pct, sb.sleep_num};
+	for (size_t i = 0; i < sizeof ls / sizeof *ls; i++)
+		lv_obj_set_style_text_font(ls[i], f, 0);
+	lv_obj_update_layout(sb.content);
+	layout();
+}
+
+static void theme_changed(void) {
+	apply_status_font();
 }
 
 /* A colour role from the dark set while the bar is over the Control Panel (dark in both appearances), else in the
@@ -105,7 +139,10 @@ static bool shown(lv_obj_t *o) {
  * no time). Right, from the right: the shell, the % glyph, the percentage, the volume icon, the volume number. */
 static void layout(void) {
 	int x = LEFT_X;
-	if (shown(sb.time)) x += lv_obj_get_width(sb.time) + GAP_TIME_GLYPH;
+	if (shown(sb.time)) {
+		lv_obj_set_x(sb.time, x);
+		x += lv_obj_get_width(sb.time) + GAP_TIME_GLYPH;
+	}
 	lv_obj_t *glyphs[] = {sb.wifi_icon, sb.bt_icon, sb.amb, sb.sleep_icon};
 	for (size_t i = 0; i < sizeof glyphs / sizeof *glyphs; i++) {
 		if (!shown(glyphs[i])) continue;
@@ -128,6 +165,12 @@ static void layout(void) {
 	lv_obj_set_x(sb.vol_icon, x - lv_obj_get_width(sb.vol_icon));
 	x -= lv_obj_get_width(sb.vol_icon) + GAP_VOL_NUM;
 	lv_obj_set_x(sb.vol_num, x - lv_obj_get_width(sb.vol_num));
+}
+
+void statusbar_relayout(void) {
+	if (!sb.bar) return;
+	lv_obj_update_layout(sb.content);
+	layout();
 }
 
 static void paint_fill(void) {
@@ -164,8 +207,10 @@ static void repaint(void) {
 	lv_obj_t *text[] = {sb.time, sb.vol_icon, sb.vol_num, sb.pct, sb.pct_icon, sb.amb, sb.sleep_icon, sb.sleep_num};
 	for (size_t i = 0; i < sizeof text / sizeof text[0]; i++) paint(text[i], PROP_TEXT, ROLE_TEXT);
 	paint(sb.body, PROP_BORDER, ROLE_TEXT);
-	paint(sb.bt_icon, PROP_TEXT, sb.bt == 2 ? ROLE_TEXT : ROLE_TEXT_FAINT);
-	paint(sb.wifi_icon, PROP_TEXT, sb.wifi == 2 ? ROLE_TEXT : ROLE_TEXT_FAINT);
+	paint(sb.bt_icon, PROP_TEXT, ROLE_TEXT);
+	lv_obj_set_style_text_opa(sb.bt_icon, sb.bt == 2 ? LV_OPA_COVER : LV_OPA_40, 0);
+	paint(sb.wifi_icon, PROP_TEXT, ROLE_TEXT);
+	lv_obj_set_style_text_opa(sb.wifi_icon, sb.wifi == 2 ? LV_OPA_COVER : LV_OPA_40, 0);
 	paint_fill();
 }
 
@@ -185,11 +230,11 @@ void statusbar_create(lv_obj_t *parent) {
 	lv_obj_remove_flag(sb.content, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 	if (sb.suppressed) lv_obj_add_flag(sb.content, LV_OBJ_FLAG_HIDDEN);
 
-	sb.time = make_label(sb.content, LEFT_X, type_status, ROLE_TEXT);
+	sb.time = make_label(sb.content, LEFT_X, status_font(), ROLE_TEXT);
 	lv_obj_add_flag(sb.time, LV_OBJ_FLAG_HIDDEN); /* until ui_status_time */
 	sb.vol_icon = make_icon(sb.content, &icons_b26, ICON_SPEAKER_SIMPLE_HIGH, ROLE_TEXT);
-	sb.vol_num = make_label(sb.content, 0, type_status, ROLE_TEXT);
-	sb.pct = make_label(sb.content, 0, type_status, ROLE_TEXT);
+	sb.vol_num = make_label(sb.content, 0, status_font(), ROLE_TEXT);
+	sb.pct = make_label(sb.content, 0, status_font(), ROLE_TEXT);
 	sb.pct_icon = make_icon(sb.content, &icons_b22, ICON_PERCENT, ROLE_TEXT);
 
 	int y = (KIT_STATUS_H - SHELL_H) / 2;
@@ -204,18 +249,19 @@ void statusbar_create(lv_obj_t *parent) {
 	lv_obj_remove_flag(sb.body, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 	sb.fill = make_box(sb.content, 0, y + (SHELL_H - FILL_H) / 2, FILL_MAX_W, FILL_H, ROLE_TEXT);
 	lv_obj_set_style_radius(sb.fill, FILL_RADIUS, 0);
-	sb.bt_icon = make_icon(sb.content, &icons_b26, ICON_BLUETOOTH, ROLE_TEXT_DIM);
+	sb.bt_icon = make_icon(sb.content, &icons_b26, ICON_BLUETOOTH, ROLE_TEXT);
 	sb.amb = make_icon(sb.content, &icons_b26, ICON_CLOUD_RAIN, ROLE_TEXT);
 	lv_obj_set_flag(sb.amb, LV_OBJ_FLAG_HIDDEN, !sb.amb_on);
-	sb.wifi_icon = make_icon(sb.content, &icons_b26, ICON_WIFI_HIGH, ROLE_TEXT_DIM);
+	sb.wifi_icon = make_icon(sb.content, &icons_b26, ICON_WIFI_HIGH, ROLE_TEXT);
 	sb.sleep_icon = make_icon(sb.content, &icons_b26, ICON_TIMER, ROLE_TEXT);
-	sb.sleep_num = make_label(sb.content, 0, type_status, ROLE_TEXT);
+	sb.sleep_num = make_label(sb.content, 0, status_font(), ROLE_TEXT);
 	statusbar_set_sleep(sb.sleep);
 	statusbar_set_wifi(sb.wifi);
 	statusbar_set_bt(sb.bt);
 
 	statusbar_set_volume(sb.volume_step);
 	apply_battery();
+	style_listen(theme_changed);
 }
 
 /* The image is opaque and fills the bar: a redraw inside it starts there (the screen under the bar is not painted). */
@@ -404,12 +450,13 @@ void statusbar_set_volume(int step) {
 	if (sb.bar) apply_volume();
 }
 
-/* Hidden while off, text_faint while on with nothing connected, text while a device is connected. */
+/* Hidden while off, fg+reduced opacity while on with nothing connected, fg while connected. */
 void statusbar_set_bt(int state) {
 	sb.bt = state < 0 ? 0 : state > 2 ? 2 : state;
 	if (!sb.bar) return;
 	lv_obj_set_flag(sb.bt_icon, LV_OBJ_FLAG_HIDDEN, sb.bt == 0);
-	paint(sb.bt_icon, PROP_TEXT, sb.bt == 2 ? ROLE_TEXT : ROLE_TEXT_FAINT);
+	paint(sb.bt_icon, PROP_TEXT, ROLE_TEXT);
+	lv_obj_set_style_text_opa(sb.bt_icon, sb.bt == 2 ? LV_OPA_COVER : LV_OPA_40, 0);
 	lv_obj_update_layout(sb.bar);
 	layout();
 }
@@ -426,12 +473,13 @@ void statusbar_set_ambient(bool on) {
 	layout();
 }
 
-/* Hidden while off, text_faint while on and not connected, text while connected. */
+/* Hidden while off, fg+reduced opacity while on and not connected, fg while connected. */
 void statusbar_set_wifi(int state) {
 	sb.wifi = state < 0 ? 0 : state > 2 ? 2 : state;
 	if (!sb.bar) return;
 	lv_obj_set_flag(sb.wifi_icon, LV_OBJ_FLAG_HIDDEN, sb.wifi == 0);
-	paint(sb.wifi_icon, PROP_TEXT, sb.wifi == 2 ? ROLE_TEXT : ROLE_TEXT_FAINT);
+	paint(sb.wifi_icon, PROP_TEXT, ROLE_TEXT);
+	lv_obj_set_style_text_opa(sb.wifi_icon, sb.wifi == 2 ? LV_OPA_COVER : LV_OPA_40, 0);
 	lv_obj_update_layout(sb.bar);
 	layout();
 }

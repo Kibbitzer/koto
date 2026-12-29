@@ -4,7 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "src/app/player.h"
 #include "src/core/lang.h"
+#include "src/decoders/tags.h"
 #include "src/library/lrc.h"
 #include "src/ui/kit.h"
 #include "src/ui/style.h"
@@ -12,8 +14,8 @@
 
 #define PAD_L 40        /* the text's margins: the seek bar's at the left; less at the right, where lines end unevenly */
 #define PAD_R 24
-#define FADE_TOP 56     /* the lines go under these at the edges: none is cut across */
-#define FADE_BOTTOM 72
+#define FADE_TOP 32     /* shorter fade so title/artist fit below lyrics */
+#define FADE_BOTTOM 40
 #define PLAIN_GAP 6     /* between plain lines */
 #define SYNCED_GAP 16   /* between synced lines; a tap in the gap goes to the nearer line */
 #define TICK_MS 100     /* the current line's clock, while shown and playing */

@@ -8,21 +8,22 @@
 
 /* Tags and stream facts for the library index, read without decoding. */
 
-/* MEDIA_ADTS: raw AAC, which only a source says (decoder_source_t.kind): no extension or sniff gives it. */
+/* MEDIA_ADTS: raw AAC ADTS frames. .aac maps here (sniffed first: a misnamed MP4-AAC becomes MEDIA_MP4);
+ * a source may also report it (decoder_source_t.kind). */
 typedef enum { MEDIA_NONE, MEDIA_WAV, MEDIA_FLAC, MEDIA_MP3, MEDIA_MP4, MEDIA_AIFF, MEDIA_DSF, MEDIA_DFF, MEDIA_VORBIS,
 			   MEDIA_OPUS, MEDIA_ADTS } media_kind_t;
 
 /* The kind of a file: by its extension (.wav .aif .aiff .aifc .flac .mp3 .m4a
- * .m4b .dsf .dff .opus, any case), without opening it. A file with no
- * extension, or one not in the skip list (images, text, playlists, cue sheets,
- * our own database files...), is sniffed from its contents, in a few reads
- * near its start: 'ftyp' at offset 4 (not a picture's) or a 'moov' (MP4),
- * RIFF...WAVE, FORM...AIFF or FORM...AIFC, 'DSD ' with 'fmt ' at offset 28
- * (DSF), 'FRM8' with 'DSD ' at offset 12 (DFF), 'OggS'; and, past any ID3v2
- * tags, 'fLaC' or several MPEG audio frames in a row (MP3). An Ogg (.ogg and
- * .oga too) is told from its first packet: Vorbis, Opus, or NONE for anything
- * else. MEDIA_NONE for a skipped extension, unknown content, or a file that
- * cannot be read. */
+ * .m4b .aac .dsf .dff .opus, any case). .ogg/.oga and .aac are sniffed: an Ogg
+ * is told from its first packet (Vorbis, Opus, else NONE); an .aac that is a
+ * misnamed MP4 becomes MEDIA_MP4, else MEDIA_ADTS. A file with no extension, or
+ * one not in the skip list (images, text, playlists, cue sheets, our own
+ * database files...), is sniffed from its contents, in a few reads near its
+ * start: 'ftyp' at offset 4 (not a picture's) or a 'moov' (MP4), RIFF...WAVE,
+ * FORM...AIFF or FORM...AIFC, 'DSD ' with 'fmt ' at offset 28 (DSF), 'FRM8'
+ * with 'DSD ' at offset 12 (DFF), 'OggS'; and, past any ID3v2 tags, 'fLaC' or
+ * several MPEG audio frames in a row (MP3). MEDIA_NONE for a skipped
+ * extension, unknown content, or a file that cannot be read. */
 media_kind_t media_kind_of(const char *path);
 
 /* ReplayGain values read from a file's tags: dB gain and linear sample peak,

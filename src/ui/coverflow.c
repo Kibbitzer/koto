@@ -138,6 +138,7 @@ static struct {
 	int32_t bar_grab, bar_y, bar_len;
 	long shown; /* the album the labels name; -1: none */
 	int log;
+	coverflow_orient_t orient;
 } f;
 
 /* ---- the covers' memory ------------------------------------------------- */
@@ -268,6 +269,103 @@ static double clock_ms(void) {
 	return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
+static bool horizontal(void) {
+	return f.orient == COVERFLOW_HORIZONTAL;
+}
+
+static float px_a_place(void) {
+	return horizontal() ? (float)FLOW_COVER * 0.58f : (float)FLOW_COVER * 0.4f;
+}
+
+static inline uint16_t dim565(uint16_t c, int light /* 0..32 */) {
+	uint32_t v = (((uint32_t)(c | (uint32_t)c << 16) & 0x07E0F81Fu) * (uint32_t)light / 32u) & 0x07E0F81Fu;
+	return (uint16_t)(v | v >> 16);
+}
+
+static void draw_hcover(uint16_t *dst, const flow_tex_t *tex, int cx, int cy, int size, int light) {
+	if (!tex || !tex->px[0] || size < 4) return;
+	int x0 = cx - size / 2, y0 = cy - size / 2;
+	int src_w = tex->w[0], src_h = tex->h;
+	const uint16_t *src = tex->px[0];
+	for (int y = 0; y < size; y++) {
+		int dy = y0 + y;
+		if (dy < 0 || dy >= FLOW_H) continue;
+		int sy = (y * src_w) / size;
+		if (sy >= src_w) sy = src_w - 1;
+		const uint16_t *srow = src + sy * src_h; /* flow_tex is stored by row (x=row index), y=pixel in row */
+		uint16_t *drow = dst + dy * FLOW_W;
+		for (int x = 0; x < size; x++) {
+			int dx = x0 + x;
+			if ((unsigned)dx >= FLOW_W) continue;
+			int sx = (x * src_h) / size;
+			if (sx >= src_h) sx = src_h - 1;
+			uint16_t c = srow[sx];
+			drow[dx] = light >= 32 ? c : dim565(c, light);
+		}
+	}
+}
+
+static void render_horizontal(uint16_t bg, long mid) {
+	uint16_t bgpx = bg;
+	for (int i = 0; i < FLOW_W * FLOW_H; i++) f.px[i] = bgpx;
+	/* farthest first */
+	for (int pass = 0; pass < 2; pass++) {
+		for (int d = FLOW_REACH; d >= 0; d--) {
+			for (int side = -1; side <= 1; side += 2) {
+				if (d == 0 && side > 0) continue;
+				long idx = mid + side * d;
+				if (idx < 0 || idx >= (long)f.count) continue;
+				float p = (float)((double)idx - f.pos);
+				float ap = fabsf(p);
+				if (ap > FLOW_REACH + 0.5f) continue;
+				if (f.hide_center && idx == mid) continue;
+				lib_album_t a;
+				if (!f.ops->album((size_t)idx, &a)) continue;
+				const slot_t *s = a.cover[0] ? find(a.cover) : NULL;
+				flow_tex_t flat;
+				uint16_t colour;
+				const flow_tex_t *tex;
+				if (s) tex = &s->tex;
+				else {
+					colour = nighttint_px(a.cover[0] && a.color ? a.color : style_rgb(ROLE_PRESSED));
+					flow_tex_flat(&flat, &colour);
+					tex = &flat;
+				}
+				float scale = 1.0f - fminf(ap, 2.5f) * 0.18f;
+				int size = (int)((float)FLOW_COVER * scale);
+				if (size < 40) size = 40;
+				int gap = (int)((float)FLOW_COVER * 0.62f);
+				int cx = FLOW_W / 2 + (int)lroundf(p * gap);
+				int cy = FLOW_CENTRE_Y;
+				int light = ap < 0.05f ? 32 : (ap < 1.2f ? 24 : 16);
+				/* draw only nearer pass on second? simple: draw all in far->near order once */
+				(void)pass;
+				draw_hcover(f.px, tex, cx, cy, size, light);
+			}
+			if (d == 0) break;
+		}
+		break;
+	}
+	/* redraw center on top to ensure it's front */
+	{
+		float p = (float)((double)mid - f.pos);
+		if (!f.hide_center && mid >= 0 && mid < (long)f.count) {
+			lib_album_t a;
+			if (f.ops->album((size_t)mid, &a)) {
+				const slot_t *s = a.cover[0] ? find(a.cover) : NULL;
+				flow_tex_t flat; uint16_t colour; const flow_tex_t *tex;
+				if (s) tex = &s->tex;
+				else { colour = nighttint_px(a.cover[0] && a.color ? a.color : style_rgb(ROLE_PRESSED)); flow_tex_flat(&flat, &colour); tex = &flat; }
+				int size = FLOW_COVER - (int)(fabsf(p) * FLOW_COVER * 0.10f);
+				int gap = (int)((float)FLOW_COVER * 0.62f);
+				draw_hcover(f.px, tex, FLOW_W / 2 + (int)lroundf(p * gap), FLOW_CENTRE_Y, size, 32);
+			}
+		}
+	}
+	/* suppress unused warning */
+	(void)bg;
+}
+
 static void render(void) {
 	flow_card_t card[WINDOW] = {0};
 	flow_tex_t flat[WINDOW];
@@ -294,7 +392,8 @@ static void render(void) {
 		card[n].hidden = f.hide_center && i == mid;
 		n++;
 	}
-	flow_draw(f.px, card, n, nighttint_px(style_rgb(ROLE_BG)));
+	if (horizontal()) render_horizontal(nighttint_px(style_rgb(ROLE_BG)), mid);
+	else flow_draw(f.px, card, n, nighttint_px(style_rgb(ROLE_BG)));
 	/* R1_FRAMELOG=1: C <place> <draw ms> <covers drawn at 160 px> <covers drawn as a colour> <the centred one's px>
 	 * <covers in sight drawn as a colour> */
 	if (f.log) printf("C %.3f %.1f %d %d %d %d\n", f.pos, clock_ms() - t0, small, bare, mid_px, seen_bare);
@@ -623,31 +722,62 @@ static void let_go(float v) {
 
 /* ---- touch -------------------------------------------------------------- */
 
-static double dragged_to(int32_t y) {
-	double to = f.from_pos - (double)(y - f.from.y) / PX_A_PLACE, last = (double)(f.count - 1);
-	if (to < 0) to = -overscroll_band((float)-to * PX_A_PLACE, PX_A_PLACE) / PX_A_PLACE;
-	else if (to > last) to = last + overscroll_band((float)(to - last) * PX_A_PLACE, PX_A_PLACE) / PX_A_PLACE;
+static double dragged_to_axis(int32_t coord) {
+	float ppp = px_a_place();
+	int32_t from = horizontal() ? f.from.x : f.from.y;
+	double to = f.from_pos - (double)(coord - from) / ppp, last = (double)(f.count - 1);
+	if (to < 0) to = -overscroll_band((float)-to * ppp, ppp) / ppp;
+	else if (to > last) to = last + overscroll_band((float)(to - last) * ppp, ppp) / ppp;
 	return to;
 }
 
-static void sample(int32_t y, uint32_t t) {
+static void sample(int32_t coord, uint32_t t) {
 	const int max = (int)(sizeof f.sample / sizeof *f.sample);
-	if (f.nsample && f.sample[f.nsample - 1].y == y) return;
+	if (f.nsample && f.sample[f.nsample - 1].y == coord) return;
 	if (f.nsample == max) memmove(f.sample, f.sample + 1, (size_t)(--f.nsample) * sizeof *f.sample);
-	f.sample[f.nsample++] = (sample_t){y, t};
+	f.sample[f.nsample++] = (sample_t){coord, t};
 }
 
 static float finger_speed(uint32_t now) {
+	float ppp = px_a_place();
 	if (f.nsample < 2 || now - f.sample[f.nsample - 1].t > RESTED_MS) return 0;
 	int first = f.nsample - 1;
 	while (first > 0 && now - f.sample[first - 1].t <= SPEED_MS) first--;
 	if (first == f.nsample - 1) first--; /* one report in that time: from the one before */
 	uint32_t dt = f.sample[f.nsample - 1].t - f.sample[first].t;
-	return dt ? -(float)(f.sample[f.nsample - 1].y - f.sample[first].y) / PX_A_PLACE * 1000.0f / (float)dt : 0;
+	return dt ? -(float)(f.sample[f.nsample - 1].y - f.sample[first].y) / ppp * 1000.0f / (float)dt : 0;
+}
+
+static long album_at_h(const lv_point_t *p) {
+	lv_area_t a;
+	lv_obj_get_coords(f.stage, &a);
+	int x = p->x - a.x1;
+	int y = p->y - a.y1;
+	long mid = centre();
+	long best = -1;
+	/* nearest first */
+	for (int d = 0; d <= FLOW_REACH; d++) {
+		for (int side = 0; side <= 1; side++) {
+			long i = mid + (side == 0 ? d : -d);
+			if (side == 1 && d == 0) continue;
+			if (i < 0 || i >= (long)f.count) continue;
+			float ap = (float)fabs((double)i - f.pos);
+			float scale = 1.0f - fminf(ap, 2.5f) * 0.18f;
+			int size = (int)((float)FLOW_COVER * scale);
+			if (size < 40) size = 40;
+			int gap = (int)((float)FLOW_COVER * 0.62f);
+			int cx = FLOW_W / 2 + (int)lroundf(((double)i - f.pos) * gap);
+			int cy = FLOW_CENTRE_Y;
+			int x0 = cx - size / 2, y0 = cy - size / 2;
+			if (x >= x0 && x < x0 + size && y >= y0 && y < y0 + size) return i;
+		}
+	}
+	return best;
 }
 
 /* The album whose cover is at the screen point, or -1. */
 static long album_at(const lv_point_t *p) {
+	if (horizontal()) return album_at_h(p);
 	flow_card_t card[WINDOW];
 	long index[WINDOW], mid = centre();
 	int n = 0;
@@ -681,22 +811,25 @@ static void on_stage(lv_event_t *e) {
 		f.from_pos = f.pos;
 		/* Caught past an end: the pull that shows as much, so the cover does not jump under the finger. */
 		double last = (double)(f.count - 1);
-		if (f.pos < 0) f.from_pos = -overscroll_unband((float)-f.pos * PX_A_PLACE, PX_A_PLACE) / PX_A_PLACE;
-		else if (f.pos > last) f.from_pos = last + overscroll_unband((float)(f.pos - last) * PX_A_PLACE, PX_A_PLACE) / PX_A_PLACE;
+		float ppp = px_a_place();
+		if (f.pos < 0) f.from_pos = -overscroll_unband((float)-f.pos * ppp, ppp) / ppp;
+		else if (f.pos > last) f.from_pos = last + overscroll_unband((float)(f.pos - last) * ppp, ppp) / ppp;
 		f.nsample = 0;
-		sample(p.y, now);
+		sample(horizontal() ? p.x : p.y, now);
 		return;
 	}
 	if (!f.down) return;
 	if (code == LV_EVENT_PRESSING) {
 		int32_t dx = p.x - f.from.x, dy = p.y - f.from.y;
-		if (abs(dx) > 16) f.spent = true; /* sideways: the page's swipe back takes it */
-		if (!f.dragging && abs(dy) >= DRAG_LOCK) f.dragging = f.spent = true;
-		sample(p.y, now);
+		int32_t main = horizontal() ? dx : dy;
+		int32_t cross = horizontal() ? dy : dx;
+		if (abs(cross) > 16) f.spent = true; /* cross-axis: let page/other gesture take it */
+		if (!f.dragging && abs(main) >= DRAG_LOCK) f.dragging = f.spent = true;
+		sample(horizontal() ? p.x : p.y, now);
 		if (!f.dragging) return;
 		bool was_fast = fabsf(f.speed) > FAST;
 		f.speed = finger_speed(now); /* 0 once it rests: then every cover comes in */
-		double to = dragged_to(p.y);
+		double to = dragged_to_axis(horizontal() ? p.x : p.y);
 		if (to != f.pos) move_to(to);
 		else if (was_fast && fabsf(f.speed) <= FAST) fill();
 	} else if (code == LV_EVENT_LONG_PRESSED) {
@@ -714,7 +847,7 @@ static void on_stage(lv_event_t *e) {
 		if (code == LV_EVENT_PRESS_LOST || code == LV_EVENT_INDEV_RESET) {
 			if (f.count && (was_dragging || f.pos != (double)centre())) coast(lround(f.pos), 0, SPRING_SNAP);
 		} else if (was_dragging) {
-			sample(p.y, now);
+			sample(horizontal() ? p.x : p.y, now);
 			let_go(finger_speed(now));
 		} else {
 			long i = f.spent ? -1 : album_at(&p);
@@ -858,12 +991,21 @@ void coverflow_art_ready(void) {
 }
 
 bool coverflow_owns_touch(int32_t x, int32_t y) {
-	if (!f.count || !f.bar || !f.bar_shown || !in_view()) return false;
-	lv_obj_t *col = fastscroll_obj(f.bar);
-	if (lv_obj_has_flag(col, LV_OBJ_FLAG_HIDDEN)) return false;
-	lv_area_t a;
-	lv_obj_get_coords(col, &a);
-	return x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2;
+	if (!f.count || !in_view()) return false;
+	if (f.bar && f.bar_shown) {
+		lv_obj_t *col = fastscroll_obj(f.bar);
+		if (!lv_obj_has_flag(col, LV_OBJ_FLAG_HIDDEN)) {
+			lv_area_t a;
+			lv_obj_get_coords(col, &a);
+			if (x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2) return true;
+		}
+	}
+	if (horizontal() && f.stage) {
+		lv_area_t a;
+		lv_obj_get_coords(f.stage, &a);
+		if (x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2) return true; /* horizontal drag lives on the stage */
+	}
+	return false;
 }
 
 bool coverflow_center_area(lv_area_t *out) {
@@ -913,6 +1055,24 @@ static void lay_out(void) {
 
 void coverflow_place_changed(void) {
 	if (f.stage) lay_out();
+}
+
+void coverflow_set_orient(coverflow_orient_t orient) {
+	if (f.orient == orient) return;
+	f.orient = orient;
+	f.filled.valid = false;
+	f.down = false;
+	f.dragging = false;
+	stop();
+	if (!f.stage) return;
+	if (f.count && memory()) {
+		changed();
+		fill();
+	}
+}
+
+coverflow_orient_t coverflow_orient(void) {
+	return f.orient;
 }
 
 static lv_obj_t *line(lv_obj_t *body, int32_t y, const lv_font_t *font, role_t role) {

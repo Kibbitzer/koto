@@ -2,14 +2,17 @@
 #ifndef R1_UI_THEME_H
 #define R1_UI_THEME_H
 
+#include <stdbool.h>
+
 #include "lvgl.h"
 
 /* Builds the Inter type styles below, each with a chain of tiny_ttf fallbacks of
  * the same size (CJK, Latin Extended). The argument is a colon-separated list of
  * font files, tried in order after the font itself; NULL: R1_FONT, else on the
- * target /usr/resource/fonts/msyh.ttf:/usr/resource/fonts/default.otf (the host
- * has no default). A file that can't be read is skipped with one log line; none
- * readable leaves the fonts alone. May be called again (the old chains are freed). */
+ * target /usr/resource/fonts/msyh.ttf:/usr/resource/fonts/default.otf:/usr/resource/fonts/Korean.ttf
+ * (the host has no default). A file that can't be read is skipped with one log line;
+ * none readable leaves the fonts alone. May be called again (the old chains are
+ * freed, the active bold mode kept). */
 void theme_init(const char *ttf_path);
 
 /* A child of the display's theme under which every label and image is created not scrollable: LVGL
@@ -18,11 +21,14 @@ void theme_init(const char *ttf_path);
  * the call; safe to call again. */
 void theme_no_scroll_install(void);
 
+/* Apply the ui.bold_text preference: bump text fonts one weight step where a bolder variant of
+ * the same size exists, keeping fallback chains intact. Call after theme_init. */
+void theme_set_bold(bool on);
+bool theme_bold_text(void);
+
 /* Copies of the Inter fonts (fonts/fonts.h) that carry the chain at their own
- * size. display Bold 40, title Semibold 28, headline Semibold 28, body Regular 28,
- * secondary Medium 22, caption Medium 18: the small sizes lifted for the R1's 3-inch
- * screen, the large ones as they were, and the small dim text a weight heavier so it
- * stays crisp. type_keys is kbd_24 itself (the on-screen keyboard), with no fallback. */
+ * size (every style below except type_keys). type_keys is kbd_24 itself (the
+ * on-screen keyboard), with no fallback. */
 extern const lv_font_t *type_display, *type_title, *type_headline, *type_body, *type_secondary, *type_caption,
 	*type_keys;
 /* Now Playing's styles, which keep their sizes: title Semibold 28,

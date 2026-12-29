@@ -33,6 +33,8 @@ typedef struct {
 } coverslide_next_t;
 
 void coverslide_init(const coverslide_cfg_t *);
+/* The page's cover rect and corner radius in display px (c->size px source buffer still). */
+void coverslide_set_layout(int32_t x, int32_t box_size, int32_t radius);
 /* A swipe locked, dir +1 (the finger goes right: the neighbour is on the left) or -1. next NULL: nothing that way, the
  * cover gives a little and comes back. After a skip that has not been settled its neighbour is taken as the page's cover
  * first: true, and *px holds another cover than the page's track. */

@@ -15,6 +15,11 @@
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/cpanel.h"
+#include "src/ui/corners.h"
+#include "src/ui/backdrop.h"
+#include "src/ui/nowplaying.h"
+#include "src/ui/keyboard.h"
+#include "src/ui/kbdlogic.h"
 #include "src/ui/cplogic.h"
 #include "src/ui/cptiles.h"
 #include "src/ui/kit.h"
@@ -27,6 +32,7 @@
 #include "src/ui/scr_buttons.h"
 #include "src/ui/scr_filepick.h"
 #include "src/ui/sheet.h"
+#include "src/ui/statusbar.h"
 #include "src/ui/style.h"
 #include "src/ui/scr_history.h"
 #include "src/ui/theme.h"
@@ -53,6 +59,8 @@
 #define STORE_BAR_Y 64    /* level bar's top, 8 px tall */
 #define STORE_BAR_H 8
 #define STORE_INNER_W (CARD_W - 2 * KIT_MARGIN)
+#define FIELD_BOX_H 48
+#define CLEAR_SIZE 40
 #define STORE_OF_MIN_W 80 /* the least room the detail keeps beside a long free-space string */
 
 typedef enum { PG_MAIN, PG_DISPLAY, PG_COLOUR, PG_CONTROLS, PG_POWER, PG_LIBRARY, PG_SYSTEM, PG_COUNT } page_id_t;
@@ -63,7 +71,7 @@ typedef enum {
 	ROW_SOUND, ROW_CAT_DISPLAY, ROW_CAT_CONTROLS, ROW_CAT_LIBRARY,
 	ROW_CAT_POWER, ROW_CAT_SYSTEM,
 	/* Display */
-	ROW_ACCENT, ROW_NIGHT, ROW_COLOUR, ROW_PANEL_CAL, ROW_RED, ROW_GREEN, ROW_BLUE,
+	ROW_ACCENT, ROW_DYN_ACCENT, ROW_NIGHT, ROW_ROUNDED, ROW_BOLD_TEXT, ROW_COLOUR, ROW_PANEL_CAL, ROW_RED, ROW_GREEN, ROW_BLUE,
 	ROW_NP, ROW_NP_ON_PLAY, ROW_PAGES, ROW_PLAYLISTS,
 	/* Controls */
 	ROW_LOCK, ROW_TILES, ROW_LISTS, ROW_KEYS_DARK, ROW_BUTTONS, ROW_REMOTE, ROW_BACK, ROW_FORWARD, ROW_NEXT_FORWARD,
@@ -78,7 +86,7 @@ typedef enum {
 
 /* The rows with a switch in place of a value and a caret. */
 static bool is_switch(row_id_t id) {
-	return id == ROW_ADB || id == ROW_OTA_AUTO || id == ROW_STANDBY || id == ROW_KEYS_DARK || id == ROW_NEXT_FORWARD || id == ROW_ARTICLES || id == ROW_PANEL_CAL || id == ROW_NP_ON_PLAY;
+	return id == ROW_ADB || id == ROW_OTA_AUTO || id == ROW_STANDBY || id == ROW_KEYS_DARK || id == ROW_NEXT_FORWARD || id == ROW_ARTICLES || id == ROW_PANEL_CAL || id == ROW_NP_ON_PLAY || id == ROW_BOLD_TEXT || id == ROW_DYN_ACCENT;
 }
 
 /* The articles row's name if it fits beside the switch, else the stacked name and its second line. */
@@ -108,6 +116,10 @@ static const int after_secs[] = {15, 30, 60, 120, 300, 600};
 static const char *const skip_names[] = {TR_MARK("15 s"), TR_MARK("30 s"), TR_MARK("45 s"), TR_MARK("60 s")};
 static const char *const skip_prefs[] = {"15", "30", "45", "60"};
 #define SKIP_N 4
+/* TR: the corner radius presets; "Off" is a level ("Off" elsewhere in the settings). */
+static const char *const corner_names[] = {TR_MARK("Off"), TR_MARK("20 px"), TR_MARK("28 px"), TR_MARK("36 px"), TR_MARK("44 px"), TR_MARK("48 px"), TR_MARK("56 px")};
+static const int corner_radii[] = {0, 20, 28, 36, 44, 48, 56};
+#define CORNER_N 7
 
 static struct {
 	nav_screen_t scr[PG_COUNT];
@@ -115,6 +127,7 @@ static struct {
 	lv_obj_t *value[ROW_COUNT]; /* the value label (under the name for stacked rows) */
 	lv_obj_t *caret[ROW_COUNT]; /* the row's caret, NULL where it opens nothing */
 	lv_obj_t *sw[ROW_COUNT];    /* the switches, NULL where the row has none */
+	lv_obj_t *row_obj[ROW_COUNT]; /* row object for scroll-to-row */
 	lv_obj_t *store_wrap, *store_free, *store_of, *store_track, *store_fill; /* System's Storage card */
 	picker_appearance_t app_picker;
 	picker_np_open_t np_picker;
@@ -128,6 +141,15 @@ static struct {
 	char update_size[24];        /* "3.5 MB", for the confirm sheet */
 	ui_update_phase_t ota;       /* koto's own update, as last shown */
 	bool ota_sheet;              /* and its sheet is open */
+	/* search (main page) */
+	lv_obj_t *search_wrap;
+	lv_obj_t *search_ta;
+	keyboard_t *search_kb;
+	lv_obj_t *search_results;
+	lv_obj_t *search_hint;
+	bool search_on;
+	bool search_kb_up;
+	lv_point_t touch_pt;
 } s;
 
 /* Reads system state once into s.sys (used by Display, Controls, Power and System). */
@@ -269,6 +291,19 @@ static void refresh_display(void) {
 	lv_label_set_text(s.value[ROW_NP], tr(np_bg_label(np_bg_parse(prefs_get("ui.np", NULL)))));
 	np_open_shown();
 	lv_obj_set_state(s.sw[ROW_NP_ON_PLAY], LV_STATE_CHECKED, ui_np_on_play());
+	{
+		int r = corners_radius();
+		char text[16];
+		if (r > 0) snprintf(text, sizeof text, "%d px", r);
+		else snprintf(text, sizeof text, "%s", trc("level", "Off"));
+		lv_label_set_text(s.value[ROW_ROUNDED], text);
+	}
+	lv_obj_set_state(s.sw[ROW_BOLD_TEXT], LV_STATE_CHECKED, strcmp(prefs_get("ui.bold_text", "0"), "1") == 0);
+	{
+		const char *v = prefs_get("ui.dynamic_accent", "");
+		if (!v || !*v) v = prefs_get("display.accent_dynamic", "0");
+		lv_obj_set_state(s.sw[ROW_DYN_ACCENT], LV_STATE_CHECKED, strcmp(v, "0") != 0);
+	}
 	lv_label_set_text(s.value[ROW_PLAYLISTS], tr(np_bg_label(pagebg_playlist_bg())));
 	lv_label_set_text(s.value[ROW_PAGES], tr(np_bg_label(pagebg_bg())));
 }
@@ -425,6 +460,279 @@ static void refresh_main(void) {
 	refresh_library();
 }
 
+/* ---- settings search (slice 7) -------------------------------------------- */
+
+typedef struct {
+	row_id_t row;
+	page_id_t page;       /* page containing row */
+	screen_id_t direct;   /* non-zero: open this screen instead of page */
+	const char *keywords; /* extra match words */
+} set_find_t;
+
+static const set_find_t SET_FIND[] = {
+	{ROW_WIFI, PG_MAIN, SCR_WIFI, "network wlan internet"},
+	{ROW_BLUETOOTH, PG_MAIN, SCR_BLUETOOTH, "bt wireless"},
+	{ROW_LASTFM, PG_MAIN, SCR_LASTFM, "scrobble last fm music"},
+	{ROW_SOUND, PG_MAIN, SCR_SOUND, "volume audio eq equalizer"},
+	{ROW_CAT_DISPLAY, PG_MAIN, SCR_SET_DISPLAY, "screen brightness appearance"},
+	{ROW_CAT_CONTROLS, PG_MAIN, SCR_SET_CONTROLS, "buttons gestures keys"},
+	{ROW_CAT_LIBRARY, PG_MAIN, SCR_SET_LIBRARY, "music books scan folder"},
+	{ROW_CAT_POWER, PG_MAIN, SCR_SET_POWER, "sleep battery charge timeout"},
+	{ROW_CAT_SYSTEM, PG_MAIN, SCR_SET_SYSTEM, "about update adb usb date time"},
+	{ROW_ACCENT, PG_DISPLAY, SCR_ACCENT_ON, "color colour theme accent"},
+	{ROW_DYN_ACCENT, PG_DISPLAY, 0, "dynamic accent color colour album art cover"},
+	{ROW_NIGHT, PG_DISPLAY, SCR_NIGHT, "night dark warm schedule"},
+	{ROW_ROUNDED, PG_DISPLAY, 0, "rounded corners look round radius"},
+	{ROW_BOLD_TEXT, PG_DISPLAY, 0, "bold text accessibility font weight"},
+	{ROW_COLOUR, PG_DISPLAY, SCR_COLOUR, "color calibration screen rgb"},
+	{ROW_PANEL_CAL, PG_COLOUR, 0, "panel calibration colour"},
+	{ROW_RED, PG_COLOUR, 0, "red rgb color balance"},
+	{ROW_GREEN, PG_COLOUR, 0, "green rgb color balance"},
+	{ROW_BLUE, PG_COLOUR, 0, "blue rgb color balance"},
+	{ROW_NP, PG_DISPLAY, SCR_NPSET, "now playing screen background"},
+	{ROW_NP_ON_PLAY, PG_DISPLAY, 0, "now playing open automatically play"},
+	{ROW_PAGES, PG_DISPLAY, SCR_PAGESET, "album pages background"},
+	{ROW_PLAYLISTS, PG_DISPLAY, SCR_PAGESET, "playlists background pages"},
+	{ROW_LOCK, PG_CONTROLS, SCR_LOCKSET, "lock screen pin"},
+	{ROW_TILES, PG_CONTROLS, SCR_CPTILES, "control panel tiles"},
+	{ROW_LISTS, PG_CONTROLS, SCR_LISTS, "lists gestures swipe"},
+	{ROW_KEYS_DARK, PG_CONTROLS, 0, "side keys screen off dark"},
+	{ROW_BUTTONS, PG_CONTROLS, SCR_BUTTONS, "button actions"},
+	{ROW_REMOTE, PG_CONTROLS, 0, "headphone remote"},
+	{ROW_BACK, PG_CONTROLS, 0, "skip back seconds"},
+	{ROW_FORWARD, PG_CONTROLS, 0, "skip forward seconds"},
+	{ROW_NEXT_FORWARD, PG_CONTROLS, 0, "next skip forward audiobook podcast"},
+	{ROW_TIMEOUT, PG_POWER, 0, "screen timeout sleep"},
+	{ROW_STANDBY, PG_POWER, 0, "sleep idle standby"},
+	{ROW_STANDBY_AFTER, PG_POWER, 0, "sleep after standby"},
+	{ROW_CHARGE_LIMIT, PG_POWER, 0, "charge limit battery percent"},
+	{ROW_LIGHTS, PG_POWER, 0, "indicator lights led"},
+	{ROW_MUSIC_DIR, PG_LIBRARY, 0, "music folder directory"},
+	{ROW_BOOKS_DIR, PG_LIBRARY, 0, "audiobooks folder directory books"},
+	{ROW_RESCAN, PG_LIBRARY, 0, "rescan library index"},
+	{ROW_ARTICLES, PG_LIBRARY, 0, "sort articles the a an"},
+	{ROW_LISTENING, PG_LIBRARY, 0, "listening stats history"},
+	{ROW_CLEAR_HISTORY, PG_LIBRARY, 0, "clear history listening"},
+	{ROW_DATETIME, PG_SYSTEM, SCR_DATETIME, "date time clock timezone"},
+	{ROW_USB, PG_SYSTEM, 0, "usb connect mode dac storage"},
+	{ROW_ADB, PG_SYSTEM, 0, "adb debug developer"},
+	{ROW_OTA, PG_SYSTEM, 0, "updates ota download"},
+	{ROW_OTA_AUTO, PG_SYSTEM, 0, "check automatically updates"},
+	{ROW_UPDATE, PG_SYSTEM, 0, "update sd card install"},
+	{ROW_STOCK, PG_SYSTEM, 0, "stock player restart original"},
+	{ROW_ABOUT, PG_SYSTEM, 0, "about version built"},
+};
+
+static screen_id_t page_screen_id(page_id_t pg) {
+	switch (pg) {
+	case PG_MAIN: return SCR_SETTINGS;
+	case PG_DISPLAY: return SCR_SET_DISPLAY;
+	case PG_COLOUR: return SCR_COLOUR;
+	case PG_CONTROLS: return SCR_SET_CONTROLS;
+	case PG_POWER: return SCR_SET_POWER;
+	case PG_LIBRARY: return SCR_SET_LIBRARY;
+	case PG_SYSTEM: return SCR_SET_SYSTEM;
+	default: return SCR_SETTINGS;
+	}
+}
+
+static void search_close(bool hide_kb);
+
+static bool str_has_i(const char *hay, const char *needle) {
+	if (!needle || !*needle) return true;
+	if (!hay) return false;
+	for (const char *h = hay; *h; h++) {
+		const char *p = h, *q = needle;
+		while (*p && *q) {
+			char a = *p, b = *q;
+			if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+			if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+			if (a != b) break;
+			p++; q++;
+		}
+		if (!*q) return true;
+	}
+	return false;
+}
+
+static const char *row_label(row_id_t row) {
+	lv_obj_t *r = s.row_obj[row];
+	if (!r) return "";
+	lv_obj_t *lbl = lv_obj_get_child(r, 0);
+	if (!lbl) return "";
+	const char *t = lv_label_get_text(lbl);
+	return t ? t : "";
+}
+
+static void search_scroll_to_row(row_id_t row) {
+	/* find which page this row is on */
+	page_id_t pg = PG_MAIN;
+	for (size_t i = 0; i < sizeof SET_FIND / sizeof SET_FIND[0]; i++) {
+		if (SET_FIND[i].row == row) { pg = SET_FIND[i].page; break; }
+	}
+	if (pg == PG_MAIN) return;
+	lv_obj_t *col = s.col[pg];
+	lv_obj_t *r = s.row_obj[row];
+	if (!col || !r) return;
+	lv_obj_update_layout(col);
+	/* scroll row into view */
+	lv_coord_t y = lv_obj_get_y(r);
+	lv_coord_t h = lv_obj_get_height(r);
+	lv_coord_t ch = lv_obj_get_height(col);
+	lv_coord_t top = y - (ch - h) / 2;
+	if (top < 0) top = 0;
+	lv_obj_scroll_to_y(col, top, LV_ANIM_OFF);
+}
+
+static void search_open_result(lv_event_t *e) {
+	intptr_t idx = (intptr_t)lv_event_get_user_data(e);
+	if (idx < 0 || idx >= (intptr_t)(sizeof SET_FIND / sizeof SET_FIND[0])) return;
+	const set_find_t *it = &SET_FIND[idx];
+	search_close(true);
+	if (it->direct != 0) {
+		nav_go(it->direct, 0);
+		return;
+	}
+	screen_id_t sid = page_screen_id(it->page);
+	nav_go(sid, 0);
+	search_scroll_to_row(it->row);
+}
+
+static void search_clear_results(void) {
+	if (!s.search_results) return;
+	lv_obj_clean(s.search_results);
+}
+
+static void search_kb_show(bool on) {
+	if (!s.search_kb) return;
+	s.search_kb_up = on;
+	keyboard_show(s.search_kb, on);
+	if (s.search_ta) {
+		if (on) lv_obj_add_state(s.search_ta, LV_STATE_FOCUSED);
+		else lv_obj_remove_state(s.search_ta, LV_STATE_FOCUSED);
+	}
+	/* Resize results area so keyboard does not cover it. */
+	if (s.search_results) {
+		int32_t kh = on ? KBD_H : 0;
+		lv_obj_set_height(s.search_results, ROOT_H - KIT_TOPBAR_H - 72 - kh);
+	}
+}
+
+static void search_fill(const char *q) {
+	search_clear_results();
+	if (!s.search_results) return;
+	bool empty = !q || !*q;
+	int shown = 0;
+	for (size_t i = 0; i < sizeof SET_FIND / sizeof SET_FIND[0]; i++) {
+		const set_find_t *it = &SET_FIND[i];
+		const char *label = row_label(it->row);
+		if (!empty && !str_has_i(label, q) && !str_has_i(it->keywords, q)) continue;
+		lv_obj_t *btn = lv_obj_create(s.search_results);
+		lv_obj_remove_style_all(btn);
+		lv_obj_set_width(btn, 448);
+		lv_obj_set_height(btn, 56);
+		lv_obj_set_style_radius(btn, 12, 0);
+		lv_obj_set_style_pad_left(btn, 16, 0);
+		lv_obj_set_style_pad_right(btn, 16, 0);
+		style_bg(btn, ROLE_CARD);
+		lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+		lv_obj_remove_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+		lv_obj_add_event_cb(btn, search_open_result, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+		lv_obj_t *lbl = kit_label(btn, type_body, ROLE_TEXT, 416);
+		lv_label_set_text(lbl, label[0] ? label : it->keywords);
+		lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0);
+		shown++;
+		if (shown >= 30) break;
+	}
+	if (shown == 0) {
+		lv_obj_t *lbl = kit_label(s.search_results, type_secondary, ROLE_TEXT_DIM, 448);
+		lv_label_set_text(lbl, tr("No results"));
+	}
+}
+
+static void style_field(lv_obj_t *ta, int text_x) {
+	int pad = (FIELD_BOX_H - lv_font_get_line_height(type_body)) / 2;
+	style_text(ta, type_body, ROLE_TEXT);
+	style_bg(ta, ROLE_SURFACE);
+	lv_obj_set_style_radius(ta, 12, 0);
+	lv_obj_set_style_border_width(ta, 0, 0);
+	lv_obj_set_style_border_width(ta, 0, LV_STATE_FOCUSED);
+	lv_obj_set_style_outline_width(ta, 0, LV_STATE_FOCUS_KEY);
+	lv_obj_set_style_pad_left(ta, text_x, 0);
+	lv_obj_set_style_pad_right(ta, CLEAR_SIZE, 0);
+	lv_obj_set_style_pad_ver(ta, pad, 0);
+	lv_obj_set_scrollbar_mode(ta, LV_SCROLLBAR_MODE_OFF);
+	style_apply(ta, PROP_TEXT, ROLE_TEXT_DIM, LV_PART_TEXTAREA_PLACEHOLDER);
+	style_apply(ta, PROP_BORDER, ROLE_ACCENT, LV_PART_CURSOR | LV_STATE_FOCUSED);
+	lv_obj_set_style_border_width(ta, 2, LV_PART_CURSOR | LV_STATE_FOCUSED);
+	lv_obj_set_style_anim_duration(ta, 0, LV_PART_CURSOR | LV_STATE_FOCUSED);
+}
+
+static void on_search_text(lv_event_t *e) {
+	(void)e;
+	if (!s.search_ta) return;
+	search_fill(lv_textarea_get_text(s.search_ta));
+}
+
+static void on_search_kb_action(void *ud) {
+	(void)ud;
+	search_kb_show(false); /* keep results visible */
+}
+
+static void on_search_cancel(lv_event_t *e) {
+	(void)e;
+	search_close(true);
+}
+
+static void on_search_field_click(lv_event_t *e) {
+	(void)e;
+	if (s.search_kb && !keyboard_shown(s.search_kb)) search_kb_show(true);
+}
+
+static void search_open(void) {
+	if (!s.search_wrap || s.search_on) return;
+	s.search_on = true;
+	lv_obj_remove_flag(s.search_wrap, LV_OBJ_FLAG_HIDDEN);
+	if (s.search_hint) lv_obj_add_flag(s.search_hint, LV_OBJ_FLAG_HIDDEN);
+	if (s.search_ta) {
+		lv_textarea_set_text(s.search_ta, "");
+		/* move cursor to end */
+	}
+	search_fill("");
+	search_kb_show(true);
+}
+
+static void search_close(bool hide_kb) {
+	if (!s.search_on) return;
+	s.search_on = false;
+	if (hide_kb) search_kb_show(false);
+	if (s.search_wrap) lv_obj_add_flag(s.search_wrap, LV_OBJ_FLAG_HIDDEN);
+	if (s.search_hint) lv_obj_remove_flag(s.search_hint, LV_OBJ_FLAG_HIDDEN);
+	search_clear_results();
+}
+
+static void on_search_pressed(lv_event_t *e) {
+	(void)e;
+	if (s.search_on) return;
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) return;
+	lv_indev_get_point(indev, &s.touch_pt);
+}
+
+static void on_search_pressing(lv_event_t *e) {
+	(void)e;
+	if (s.search_on) return;
+	if (!s.col[PG_MAIN] || lv_obj_get_scroll_y(s.col[PG_MAIN]) > 2) return;
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) return;
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	int dy = (int)p.y - (int)s.touch_pt.y;
+	int dx = (int)p.x - (int)s.touch_pt.x;
+	if (dx < 0) dx = -dx;
+	if (dy > 55 && dx < 50) search_open();
+}
+
 /* ---- sheet callbacks -------------------------------------------------------- */
 
 static void on_music_dir_picked(const char *abs_or_null) {
@@ -499,6 +807,19 @@ static void timeout_chosen(void *ud, int choice) {
 	if (choice < 0 || choice >= TIMEOUT_N) return;
 	if (a && a->set_screen_timeout) a->set_screen_timeout(timeout_secs[choice]);
 	refresh_power();
+}
+
+static void corner_chosen(void *ud, int choice) {
+	(void)ud;
+	if (choice < 0 || choice >= CORNER_N) return;
+	int r = corner_radii[choice];
+	char val[16];
+	snprintf(val, sizeof val, "%d", r);
+	prefs_set("ui.corner_radius", val);
+	prefs_set("ui.rounded_corners", r > 0 ? "1" : "0");
+	corners_apply_radius(r);
+	statusbar_relayout();
+	refresh_display();
 }
 
 static void skip_chosen(void *ud, int choice) { /* ud: the preference */
@@ -683,6 +1004,7 @@ static void save_rgb(void) {
 	s.rgb_changed = false;
 }
 
+
 static void on_row(lv_event_t *e) {
 	row_id_t id = (row_id_t)(intptr_t)lv_event_get_user_data(e);
 	const ui_actions_t *a = ui_actions();
@@ -755,6 +1077,32 @@ static void on_row(lv_event_t *e) {
 		ui_set_np_on_play(!ui_np_on_play());
 		refresh_display();
 		break;
+	case ROW_ROUNDED: {
+		int r = corners_radius();
+		int cur = -1;
+		for (int i = 0; i < CORNER_N; i++)
+			if (corner_radii[i] == r) { cur = i; break; }
+		open_choice_ex(true, tr("Corner radius"), corner_names, CORNER_N, cur, corner_chosen);
+		break;
+	}
+	case ROW_BOLD_TEXT: {
+		bool on = strcmp(prefs_get("ui.bold_text", "0"), "1") != 0;
+		prefs_set("ui.bold_text", on ? "1" : "0");
+		theme_set_bold(on);
+		nav_relayout_headers();
+		refresh_display();
+		break;
+	}
+	case ROW_DYN_ACCENT: {
+		const char *v = prefs_get("ui.dynamic_accent", "");
+		if (!v || !*v) v = prefs_get("display.accent_dynamic", "0");
+		bool on = strcmp(v, "0") == 0;
+		prefs_set("ui.dynamic_accent", on ? "1" : "0");
+		if (on) nowplaying_apply_dyn_accent();
+		else backdrop_dyn_accent_sync("");
+		refresh_display();
+		break;
+	}
 	case ROW_COLOUR:
 		nav_go(SCR_COLOUR, 0);
 		break;
@@ -884,6 +1232,7 @@ static int32_t caret_width(void) {
 static void make_icon_row(lv_obj_t *card, row_id_t id, const char *glyph, const char *name, bool has_value, bool last) {
 	int32_t right = KIT_MARGIN + caret_width() + VALUE_GAP;
 	lv_obj_t *r = kit_setting_row(card, name, last);
+	s.row_obj[id] = r;
 	lv_obj_add_event_cb(r, on_row, LV_EVENT_CLICKED, (void *)(intptr_t)id);
 
 	lv_obj_t *n = lv_obj_get_child(r, 0);
@@ -902,6 +1251,9 @@ static void make_icon_row(lv_obj_t *card, row_id_t id, const char *glyph, const 
 	int32_t name_w = CARD_W - ICON_TEXT_X - right, value_w = name_w;
 	if (has_value) {
 		int32_t nw = lv_text_get_width(name, (uint32_t)strlen(name), type_body, 0);
+		/* room for bold (wider) too, else name wraps to an invisible 2nd line */
+		int32_t nwb = lv_text_get_width(name, (uint32_t)strlen(name), &inter_semibold_28, 0);
+		if (nwb > nw) nw = nwb;
 		if (nw > name_w - VALUE_GAP - VALUE_MIN_W) nw = name_w - VALUE_GAP - VALUE_MIN_W;
 		value_w = name_w - nw - VALUE_GAP;
 		name_w = nw;
@@ -926,12 +1278,16 @@ static void make_row(lv_obj_t *group, row_id_t id, const char *name, bool stacke
 	bool sw_row = is_switch(id);
 	int32_t right = KIT_MARGIN + (sw_row ? SWITCH_W + VALUE_GAP : has_caret ? caret_width() + VALUE_GAP : 0);
 	lv_obj_t *r = kit_setting_row(group, name, last); /* a row presses one step, to pressed */
+	s.row_obj[id] = r;
 	if (id == ROW_ADB) lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE); /* its switch alone takes the tap */
 	else lv_obj_add_event_cb(r, on_row, LV_EVENT_CLICKED, (void *)(intptr_t)id);
 
 	int32_t name_w = CARD_W - KIT_MARGIN - right, value_w = name_w;
 	if (has_value && !stacked) { /* the name as wide as its text, the value the rest */
 		int32_t nw = lv_text_get_width(name, (uint32_t)strlen(name), type_body, 0);
+		/* room for bold (wider) too, else name wraps to an invisible 2nd line */
+		int32_t nwb = lv_text_get_width(name, (uint32_t)strlen(name), &inter_semibold_28, 0);
+		if (nwb > nw) nw = nwb;
 		if (nw > name_w - VALUE_GAP - VALUE_MIN_W) nw = name_w - VALUE_GAP - VALUE_MIN_W;
 		value_w = name_w - nw - VALUE_GAP;
 		name_w = nw;
@@ -1075,6 +1431,10 @@ static void restore_scroll(page_id_t pg, int32_t scroll_y) {
 
 /* ---- per-page show / scroll callbacks --------------------------------------- */
 
+static void hide_main(void) {
+	search_close(true);
+}
+
 static void show_main(intptr_t arg, int32_t scroll_y) {
 	(void)arg;
 	refresh_main();
@@ -1133,6 +1493,7 @@ static int32_t scroll_system(void) { return lv_obj_get_scroll_y(s.col[PG_SYSTEM]
 void settings_create(void) {
 	/* Top-level Settings hub */
 	lv_obj_t *col = make_page(PG_MAIN, tr("Settings"), show_main, scroll_main);
+	s.scr[PG_MAIN].hide = hide_main;
 	spacer(col, TOP_GAP);
 	lv_obj_t *g = kit_card_group(col);
 	make_icon_row(g, ROW_WIFI, ICON_WIFI_HIGH, tr("Wi-Fi"), true, false);
@@ -1148,6 +1509,65 @@ void settings_create(void) {
 	g = kit_card_group(col);
 	make_icon_row(g, ROW_CAT_POWER, ICON_BATTERY_HIGH, tr("Power"), false, false);
 	make_icon_row(g, ROW_CAT_SYSTEM, ICON_GEAR_SIX, tr("System"), true, true);
+
+	/* slide-down search overlay (slice 7) */
+	lv_obj_add_event_cb(s.col[PG_MAIN], on_search_pressed, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(s.col[PG_MAIN], on_search_pressing, LV_EVENT_PRESSING, NULL);
+
+	s.search_wrap = lv_obj_create(s.scr[PG_MAIN].root);
+	lv_obj_remove_style_all(s.search_wrap);
+	lv_obj_set_pos(s.search_wrap, 0, KIT_TOPBAR_H);
+	lv_obj_set_size(s.search_wrap, 480, ROOT_H - KIT_TOPBAR_H);
+	style_bg(s.search_wrap, ROLE_BG_GROUPED);
+	lv_obj_add_flag(s.search_wrap, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_add_flag(s.search_wrap, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_remove_flag(s.search_wrap, LV_OBJ_FLAG_SCROLLABLE);
+
+	lv_obj_t *sbox = lv_obj_create(s.search_wrap);
+	lv_obj_remove_style_all(sbox);
+	lv_obj_set_pos(sbox, 16, 8);
+	lv_obj_set_size(sbox, 448, 52);
+	style_bg(sbox, ROLE_CARD);
+	lv_obj_set_style_radius(sbox, 14, 0);
+	lv_obj_remove_flag(sbox, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(sbox, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_event_cb(sbox, on_search_field_click, LV_EVENT_CLICKED, NULL);
+
+	s.search_ta = lv_textarea_create(sbox);
+	style_field(s.search_ta, 12);
+	lv_textarea_set_one_line(s.search_ta, true);
+	lv_textarea_set_placeholder_text(s.search_ta, tr("Search settings"));
+	lv_textarea_set_max_length(s.search_ta, 80);
+	lv_obj_set_pos(s.search_ta, 8, 2);
+	lv_obj_set_size(s.search_ta, 340, 48);
+	lv_obj_add_event_cb(s.search_ta, on_search_text, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_add_event_cb(s.search_ta, on_search_field_click, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t *cancel = lv_obj_create(sbox);
+	lv_obj_remove_style_all(cancel);
+	lv_obj_set_size(cancel, 84, 48);
+	lv_obj_align(cancel, LV_ALIGN_RIGHT_MID, -4, 0);
+	lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_remove_flag(cancel, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_event_cb(cancel, on_search_cancel, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *cl = kit_label(cancel, type_secondary, ROLE_ACCENT, 84);
+	lv_label_set_text(cl, tr("Close"));
+	lv_obj_set_style_text_align(cl, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_center(cl);
+
+	s.search_results = lv_obj_create(s.search_wrap);
+	lv_obj_remove_style_all(s.search_results);
+	lv_obj_set_pos(s.search_results, 16, 68);
+	lv_obj_set_size(s.search_results, 448, ROOT_H - KIT_TOPBAR_H - 76);
+	lv_obj_set_flex_flow(s.search_results, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(s.search_results, 8, 0);
+	lv_obj_set_style_pad_bottom(s.search_results, 16, 0);
+	lv_obj_add_flag(s.search_results, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_set_scroll_dir(s.search_results, LV_DIR_VER);
+
+	s.search_kb = keyboard_create(s.search_wrap, s.search_ta, tr("Done"), on_search_kb_action, NULL);
+	keyboard_show(s.search_kb, false);
+
 	nav_register(SCR_SETTINGS, &s.scr[PG_MAIN]);
 
 	/* Display */
@@ -1156,7 +1576,10 @@ void settings_create(void) {
 	g = group(col, tr("Appearance"));
 	picker_appearance_create(&s.app_picker, g, true);
 	make_row(g, ROW_ACCENT, tr("Accent"), false, true, true, false);
+	make_row(g, ROW_DYN_ACCENT, tr("Dynamic accent"), false, false, false, false);
 	make_row(g, ROW_NIGHT, tr("Night mode"), false, true, true, false);
+	make_row(g, ROW_ROUNDED, tr("Corner radius"), false, true, true, false);
+	make_row(g, ROW_BOLD_TEXT, tr("Bold text"), false, false, false, false);
 	make_row(g, ROW_COLOUR, tr("Screen calibration"), false, true, true, true);
 	gap(col);
 	g = group(col, tr("Open Now Playing"));

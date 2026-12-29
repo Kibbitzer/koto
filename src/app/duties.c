@@ -728,6 +728,14 @@ static void on_key(const key_event_t *k, void *ud) {
 	duties_key(k);
 }
 
+#if defined(R1_HOST)
+void duties_host_key(key_action_t action, bool pressed) {
+	key_event_t k = {.action = action, .pressed = pressed, .src = KEY_SRC_BUTTONS, .ms = mono_ms()};
+	k.at = k.ms;
+	on_key(&k, NULL);
+}
+#endif
+
 void duties_touch(void) {
 	if (d.started) send(SB_EV_TOUCH, 0, false);
 }

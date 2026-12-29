@@ -1,6 +1,6 @@
-/* Albums' Cover Flow view: the covers (flowdraw.h) stacked down the screen under a vertical drag, the centred album's
- * title and artist under them, and a fast-scroll bar where the page's A-Z strip is not (a sideways swipe is the page's,
- * as on a list). It owns its covers' memory (about 5 MB) and lets it go a minute after it was last in view. */
+/* Albums' Cover Flow view: covers stacked under a drag (vertical default, horizontal option), the centred album's
+ * title and artist under them, and a fast-scroll bar where the page's A-Z strip is not. It owns its covers' memory
+ * (about 5 MB) and lets it go a minute after it was last in view. */
 #ifndef R1_UI_COVERFLOW_H
 #define R1_UI_COVERFLOW_H
 
@@ -10,6 +10,11 @@
 
 #include "lvgl.h"
 #include "src/library/library.h"
+
+typedef enum {
+	COVERFLOW_VERTICAL = 0,
+	COVERFLOW_HORIZONTAL = 1,
+} coverflow_orient_t;
 
 typedef struct {
 	bool (*album)(size_t index, lib_album_t *out);
@@ -39,5 +44,8 @@ bool coverflow_center_area(lv_area_t *out);
 void coverflow_set_center_hidden(bool hidden);
 /* The mini player's place came or went (kit_content_bottom): the stage and labels take the room there is. */
 void coverflow_place_changed(void);
+/* Orientation (default vertical). Keeps place/count; redraws. */
+void coverflow_set_orient(coverflow_orient_t orient);
+coverflow_orient_t coverflow_orient(void);
 
 #endif

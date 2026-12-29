@@ -84,6 +84,10 @@ void duties_power_sheet(void);
 void duties_quit(int action, const char *why);
 /* After the main loop: 0 none, 1 power off, 2 reboot, 3 re-execute (system_finish). */
 int duties_exit_action(void);
+#if defined(R1_HOST)
+/* Host SDL bridge: inject a hardware-key action (p/u/i/b/n/m mapping). */
+void duties_host_key(key_action_t action, bool pressed);
+#endif
 /* Before player_shutdown: writes the clock to the RTC, removes and closes its
  * fds and deletes its LVGL timers. */
 void duties_shutdown(void);

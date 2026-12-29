@@ -225,6 +225,10 @@ media_kind_t media_kind_of(const char *path) {
 			return MEDIA_OPUS;
 		if (strcasecmp(ext, "ogg") == 0 || strcasecmp(ext, "oga") == 0)
 			return sniff(path);
+		if (strcasecmp(ext, "aac") == 0) {
+			media_kind_t k = sniff(path);
+			return k == MEDIA_MP4 ? MEDIA_MP4 : MEDIA_ADTS;
+		}
 		for (size_t k = 0; k < sizeof SKIP_EXT / sizeof *SKIP_EXT; k++)
 			if (strcasecmp(ext, SKIP_EXT[k]) == 0)
 				return MEDIA_NONE;
@@ -1503,6 +1507,86 @@ static bool dsd_read_tags(FILE *f, uint64_t size, media_tags_t *t, char *err, si
 	return true;
 }
 
+static bool adts_read_tags(FILE *f, uint64_t size, media_tags_t *t, char *err, size_t errlen) {
+	(void)err; (void)errlen;
+	snprintf(t->codec, sizeof t->codec, "AAC");
+	t->bits = 0;
+
+	uint64_t off = id3v2_read_leading(f, size, t);
+	if (off > size)
+		off = size;
+
+	static const uint32_t rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050,
+					 16000, 12000, 11025, 8000, 7350, 0, 0, 0};
+	uint8_t buf[1024];
+	uint8_t h[7];
+	uint64_t pos = off;
+	uint64_t frames = 0;
+	bool found = false;
+	uint64_t scan_end = off + 10240;
+	if (scan_end > size)
+		scan_end = size;
+	for (uint64_t p = off; p + 7 <= scan_end && !found;) {
+		size_t want = sizeof buf;
+		if (p + want > scan_end)
+			want = (size_t)(scan_end - p);
+		size_t n = read_at(f, p, buf, want);
+		if (n < 7)
+			break;
+		for (size_t i = 0; i + 7 <= n; i++) {
+			if (buf[i] != 0xff || (buf[i + 1] & 0xf6) != 0xf0)
+				continue;
+			unsigned sr_idx = (buf[i + 2] >> 2) & 0x0f;
+			unsigned ch = ((buf[i + 2] & 0x01) << 2) | ((buf[i + 3] >> 6) & 0x03);
+			uint32_t rate = rates[sr_idx];
+			if (rate == 0)
+				continue;
+			uint32_t fl = ((uint32_t)(buf[i + 3] & 0x03) << 11) | ((uint32_t)buf[i + 4] << 3) | ((uint32_t)buf[i + 5] >> 5);
+			if (fl < 7)
+				continue;
+			t->rate = rate;
+			if (ch > 0 && ch <= 7)
+				t->channels = (uint8_t)ch;
+			pos = p + i;
+			found = true;
+			break;
+		}
+		if (found)
+			break;
+		p += (n > 6) ? (n - 6) : n;
+	}
+
+	if (found && t->rate > 0) {
+		uint64_t p = pos;
+		while (p + 7 <= size && frames < 50000000ULL) {
+			if (read_at(f, p, h, sizeof h) != sizeof h)
+				break;
+			if (h[0] != 0xff || (h[1] & 0xf6) != 0xf0)
+				break;
+			unsigned sr_idx = (h[2] >> 2) & 0x0f;
+			uint32_t rate = rates[sr_idx];
+			if (rate == 0 || rate != t->rate)
+				break;
+			uint32_t fl = ((uint32_t)(h[3] & 0x03) << 11) | ((uint32_t)h[4] << 3) | ((uint32_t)h[5] >> 5);
+			if (fl < 7)
+				break;
+			frames++;
+			p += fl;
+		}
+		if (frames > 0)
+			t->duration_ms = frames * 1024 * 1000 / t->rate;
+	}
+
+	uint8_t v1[128];
+	if (size >= 128 && read_at(f, size - 128, v1, 128) == 128 && memcmp(v1, "TAG", 3) == 0) {
+		if (!t->title[0] && !t->artist[0] && !t->album[0] && !t->album_artist[0] && !t->genre[0] && !t->track &&
+			!t->disc && !t->year)
+			id3v1_fill(v1, t);
+	}
+
+	return true; /* no sync found: still ADTS by name, duration unknown */
+}
+
 /* --------------------------------------------------------------------------- */
 
 /* tags_read, with lyrics captured into it when lyrics is not NULL (tags_read_lyrics). */
@@ -1553,6 +1637,8 @@ static bool read_tags(const char *path, media_tags_t *t, struct tags_lyrics *lyr
 			ok = aiff_read_tags(path, f, (uint64_t)size, t, err, errlen);
 		else if (kind == MEDIA_DSF || kind == MEDIA_DFF)
 			ok = dsd_read_tags(f, (uint64_t)size, t, err, errlen);
+		else if (kind == MEDIA_ADTS)
+			ok = adts_read_tags(f, (uint64_t)size, t, err, errlen);
 		else
 			ok = mp3_read_tags(f, (uint64_t)size, t, err, errlen);
 		fclose(f);

@@ -48,6 +48,7 @@
 #include "src/app/podcasts.h"
 #include "src/app/radio.h"
 #include "src/app/spotify.h"
+#include "src/app/ytm.h"
 #include "src/app/spstream.h"
 #include "src/app/state.h"
 #include "src/app/system.h"
@@ -437,6 +438,7 @@ int main(int argc, char **argv) {
 	bt_start(loop); /* before the duties: a restored bt.on keeps bt_suspend away */
 	wifi_start(loop); /* up again if wifi.on */
 	spotify_start(loop); /* prefs and the queue's titles; the helper starts when asked */
+	ytm_start(loop, state_dir); /* YTM scaffold: stub auth/browse/download state */
 	lsend_start(loop); /* prefs and the id file; the helper starts when asked */
 	if (ud) { /* the podcasts' work: covers are fetched beside the library database */
 		char pdir[1024];
@@ -476,6 +478,7 @@ int main(int argc, char **argv) {
 	radio_shutdown(); /* radio-play stopped, Wi-Fi off if the radio turned it on */
 	pod_shutdown(); /* r1net stopped (a download's .part stays), Wi-Fi off if the podcasts turned it on */
 	lsend_shutdown(); /* the LocalSend helper stopped */
+	ytm_shutdown();
 	spotify_shutdown(); /* the helper stopped (it needs the network no more) */
 	wifi_shutdown(); /* the same for Wi-Fi */
 	alive_beat();

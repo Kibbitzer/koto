@@ -10,6 +10,7 @@
 
 #include "lvgl_private.h" /* lv_theme_t */
 #include "src/ui/fonts/fonts.h"
+#include "src/ui/style.h"
 
 /* msyh.ttf has Latin Extended, IPA, Greek and Cyrillic but no ideographs;
  * default.otf (Noto Sans S Chinese) has the ideographs but lacks letters
@@ -18,7 +19,7 @@
 #define DEFAULT_FONTS \
 	"/usr/resource/fonts/msyh.ttf:/usr/resource/fonts/default.otf:/usr/resource/fonts/Korean.ttf"
 #define MAX_FALLBACKS 8
-#define N_FONTS 14
+#define N_FONTS 17
 
 const lv_font_t *type_display = &inter_bold_40;
 const lv_font_t *type_tabs = &inter_bold_46;
@@ -35,9 +36,9 @@ const lv_font_t *type_np_secondary = &inter_regular_20;
 const lv_font_t *type_np_caption = &inter_medium_17;
 const lv_font_t *type_button = &inter_semibold_26; /* chained below */
 const lv_font_t *type_label = &inter_regular_24;   /* chained below */
-const lv_font_t *type_hub = &inter_regular_30;    /* fixed English names: no chain */
-const lv_font_t *type_status = &inter_regular_24; /* digits and Latin only: no chain */
-const lv_font_t *type_strip = &inter_medium_17;   /* ASCII letters only: no chain */
+const lv_font_t *type_hub = &inter_regular_30;
+const lv_font_t *type_status = &inter_regular_24;
+const lv_font_t *type_strip = &inter_medium_17;
 
 /* Each font that takes a chain: the public pointer, the generated (const)
  * font it copies, and the chain's pixel size. */
@@ -60,6 +61,9 @@ static const struct {
 	{&type_np_body, &inter_regular_24, 24},
 	{&type_np_secondary, &inter_regular_20, 20},
 	{&type_np_caption, &inter_medium_17, 17},
+	{&type_hub, &inter_regular_30, 30},
+	{&type_status, &inter_regular_24, 24},
+	{&type_strip, &inter_medium_17, 17},
 };
 
 /* The generated structs are const, so each is copied to take a fallback. */
@@ -129,6 +133,48 @@ static lv_font_t *open_font(int k, const char *path, int size) {
 	return lv_tiny_ttf_create_file_ex(lvpath, size, kerning, glyph_cache(size));
 }
 
+/* Bolder variant of the same size, for ui.bold_text. NULL: no bolder same-size variant,
+ * so the slot keeps its size and layout (no font generation). */
+static const lv_font_t *const bold_alt[N_FONTS] = {
+	[2] = &inter_bold_28,      /* type_title: Semibold 28 -> Bold 28 */
+	[3] = &inter_bold_28,      /* type_headline: Semibold 28 -> Bold 28 */
+	[4] = &inter_semibold_28,  /* type_body: Regular 28 -> Semibold 28 */
+	[5] = &inter_semibold_22,  /* type_secondary: Medium 22 -> Semibold 22 */
+	[6] = &inter_semibold_18,  /* type_caption: Medium 18 -> Semibold 18 */
+	[7] = &inter_bold_26,      /* type_button: Semibold 26 -> Bold 26 */
+	[8] = &inter_semibold_24,  /* type_label: Regular 24 -> Semibold 24 */
+	[9] = &inter_bold_28,      /* type_np_title: Semibold 28 -> Bold 28 */
+	[10] = &inter_bold_24,     /* type_np_headline: Semibold 24 -> Bold 24 */
+	[11] = &inter_semibold_24, /* type_np_body: Regular 24 -> Semibold 24 */
+	[12] = &inter_semibold_20, /* type_np_secondary: Regular 20 -> Semibold 20 */
+	[13] = &inter_semibold_17, /* type_np_caption: Medium 17 -> Semibold 17 */
+	[14] = &inter_semibold_30, /* type_hub: Regular 30 -> Semibold 30 */
+	[15] = &inter_semibold_24, /* type_status: Regular 24 -> Semibold 24 */
+	[16] = &inter_semibold_17, /* type_strip: Medium 17 -> Semibold 17 */
+};
+
+static bool bold_on;
+
+bool theme_bold_text(void) {
+	return bold_on;
+}
+
+static void fill_copies(void) {
+	for (int i = 0; i < N_FONTS; i++) {
+		const lv_font_t *chain = copies[i].fallback; /* kept: base or bold_alt has none of its own */
+		copies[i] = *(bold_on && bold_alt[i] ? bold_alt[i] : chained[i].src);
+		copies[i].fallback = chain;
+	}
+}
+
+void theme_set_bold(bool on) {
+	bold_on = on;
+	/* Public type_* pointers point at copies[], so changing its contents swaps the font
+	 * every existing label already uses; each slot keeps its own fallback chain (same size). */
+	fill_copies();
+	style_set_warmth(); /* repaint all screens/layers and tell them to refresh baked text */
+}
+
 static lv_theme_t no_scroll_theme;
 
 /* The object's first STYLE_CHANGED, which creation sends once its constructors are done. */
@@ -179,6 +225,7 @@ void theme_init(const char *ttf_paths) {
 		copies[i].fallback = NULL;
 		*chained[i].out = &copies[i];
 	}
+	if (bold_on) fill_copies(); /* a second theme_init keeps the active weight (and the chains built below) */
 	unmap_fonts();
 
 	if (!ttf_paths || !*ttf_paths)

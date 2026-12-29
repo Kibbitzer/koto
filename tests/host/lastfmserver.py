@@ -74,6 +74,7 @@ class LastFmServer:
         self.reject_batch_with = {}  # track -> the error code of a batch that holds it
         self.errors = []  # the error codes (or "garbage") of the next scrobble calls
         self.stalls = []  # the next scrobble calls' (hold seconds, accept first)
+        self.stalled_file = None  # made anew as a stalled call has come (a script's waitfile)
         self.delay = 0.0
         self.requests = []  # each scrobble call as it came: a list of plays (dicts), its session in each
         self.accepted = []  # the plays answered with code 0, in order; "sk" the session they came with
@@ -203,6 +204,8 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "track.scrobble":
             status, body = srv.scrobble(params)
             if status is None:  # a stall: nothing comes, then the connection goes
+                if srv.stalled_file:
+                    srv.stalled_file.touch()
                 time.sleep(body)
                 self.close_connection = True
                 return None

@@ -61,6 +61,7 @@ class Rig:
     def __init__(self, base, srv, pod=None):
         self.base = base
         self.srv = srv
+        self.stalled = srv.stalled_file = base / "stalled"
         srv.delay = 0.2  # `lastfmwait sending` always sees a send
         self.card = base / "card"
         self.card.mkdir()
@@ -122,6 +123,7 @@ class Rig:
         finally:
             fifo.close()
         assert r.returncode == 0, f"exit {r.returncode}\n{r.stdout}"
+        assert "waitfile: timeout" not in r.stdout, r.stdout
         assert "verify: cannot read" not in r.stdout, f"a verify command is unknown\n{r.stdout}"
         if not may_time_out:
             assert not re.search(r"^lastfmwait: .* timeout$", r.stdout, re.M), r.stdout
@@ -374,7 +376,7 @@ def check_wifi_drop(rig):
     srv = rig.srv
     rig.seed(SONGS)
     srv.stall_next(1, hold=2)  # no answer, then the connection goes: what a lost network looks like to r1net
-    out = rig.run([*WIFI, "lastfmwait sending 30000", "wait 300", "wifi off", "lastfmstate", "lastfmwait idle 30000",
+    out = rig.run([*WIFI, "lastfmwait sending 30000", f"waitfile {rig.stalled} 30000", "wifi off", "lastfmstate", "lastfmwait idle 30000",
                    "lastfmstate", "wifi on", "lastfmwait waiting=0 30000", "lastfmstate"],
                   settings=rig.signed_in(extra="wifi.on=1\n"))
     sending, ended, sent = states(out)
@@ -385,8 +387,9 @@ def check_wifi_drop(rig):
 
     rig.clear()
     rig.seed(SONGS)
+    rig.stalled.unlink()
     srv.stall_next(1, hold=120, accept=True)
-    out = rig.run([*WIFI, "lastfmwait sending 30000", "wait 800", "lastfmstate"])
+    out = rig.run([*WIFI, "lastfmwait sending 30000", f"waitfile {rig.stalled} 30000", "wait 300", "lastfmstate"])
     assert states(out)[-1]["sending"] == 1, out
     assert rig.rows() == list(SONGS), rig.rows()
     assert srv.titles() == list(SONGS), srv.titles()
@@ -403,7 +406,7 @@ def check_signout_mid_send(rig):
     srv = rig.srv
     rig.seed(SONGS)
     srv.stall_next(1)
-    out = rig.run([*WIFI, "lastfmwait sending 30000", "wait 300", "lastfm-signout", "lastfmstate", "wait 500",
+    out = rig.run([*WIFI, "lastfmwait sending 30000", f"waitfile {rig.stalled} 30000", "lastfm-signout", "lastfmstate", "wait 500",
                    "lastfmstate"], settings=rig.signed_in(extra="wifi.on=1\nlastfm.rejected=4\nlastfm.last_sent=5\n"))
     for s in states(out):
         assert s["signed_in"] == 0 and s["waiting"] == 0 and s["sending"] == 0 and s["user"] == "", s

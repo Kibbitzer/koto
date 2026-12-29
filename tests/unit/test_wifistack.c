@@ -427,6 +427,8 @@ static void test_wifistack_real_join(void) {
 	i = find(WIFI_EV_JOIN_DONE);
 	CHECK(i >= 0 && evs[i].join == WIFI_JOIN_OK);
 	wifistack_status(&st);
+	/* the level is the connection's own (SIGNAL_POLL), not the scan's, once the worker has asked */
+	for (long long end = test_now_ms() + WAIT_MS; st.level != -55 && test_now_ms() < end; wifistack_status(&st)) drain(l, 10);
 	CHECK(st.conn == WIFI_CONN_CONNECTED && strcmp(st.ssid, "Cafe") == 0 && strcmp(st.ip, "192.168.1.20") == 0 &&
 		  st.level == -55);
 	CHECK(wait_logged(mark, "GET_NETWORK 0 priority", WAIT_MS) > mark && wait_logged(mark, "SET_NETWORK 2 priority 5", WAIT_MS) > mark);

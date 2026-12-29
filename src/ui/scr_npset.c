@@ -31,9 +31,9 @@
 #define SWITCH_W 64
 #define TICK_D 36 /* the look in use: a ticked row of a sheet (sheet.c), the check in an accent disc */
 
-typedef enum { R_LOOK, R_MINI_STYLE, R_MINI_TRANS, R_LYRICS, R_COUNT } row_id_t;
+typedef enum { R_LOOK, R_MINI_STYLE, R_MINI_TRANS, R_LYRICS, R_ALT_LAYOUT, R_COUNT } row_id_t;
 
-static const char *const names[R_COUNT] = {TR_MARK("Customise"), TR_MARK("Style"), TR_MARK("Transition"), TR_MARK("Lyrics button")};
+static const char *const names[R_COUNT] = {TR_MARK("Customise"), TR_MARK("Style"), TR_MARK("Transition"), TR_MARK("Lyrics button"), TR_MARK("Alternate layout")};
 static const char *const mini_names[MINIBAR_STYLE_COUNT] = {TR_MARK("Match background"), TR_MARK("Blurred cover"), TR_MARK("Cover colour"), TR_MARK("Plain")}; /* indexed by minibar_style_t */
 
 /* The profiles card's rows: each saved profile, then Save. */
@@ -44,7 +44,7 @@ static struct {
 	lv_obj_t *col; /* the scrolling column */
 	lv_obj_t *value[R_COUNT]; /* NULL for the switch */
 	lv_obj_t *look_name, *look_hint; /* Customise's, and the line under its card while there is nothing to show it on */
-	lv_obj_t *lyrics_sw;
+	lv_obj_t *lyrics_sw, *alt_sw;
 	lv_obj_t *mini[3];  /* the Mini player section (its label's band, its card, the gap under it): none without one */
 	lv_obj_t *profiles; /* the card, made again at each refresh */
 	row_id_t open;      /* the row whose choice sheet is open */
@@ -54,6 +54,10 @@ static struct {
 /* np.lyrics_button: on unless "0". Not part of the look, so profiles leave it as it is. */
 static bool lyrics_button(void) {
 	return strcmp(prefs_get("np.lyrics_button", "1"), "0") != 0;
+}
+
+static bool alt_layout_pref(void) {
+	return strcmp(prefs_get("np.alt_layout", "0"), "0") != 0;
 }
 
 static void changed(const np_look_t *l);
@@ -71,6 +75,7 @@ static void refresh(void) {
 	lv_label_set_text(s.value[R_MINI_STYLE], tr(mini_names[minibar_style_parse(prefs_get("ui.mini", NULL))]));
 	lv_label_set_text(s.value[R_MINI_TRANS], tr(nowplaying_morph_label(nowplaying_morph_parse(prefs_get("ui.mini_morph", NULL)))));
 	lv_obj_set_state(s.lyrics_sw, LV_STATE_CHECKED, lyrics_button());
+	lv_obj_set_state(s.alt_sw, LV_STATE_CHECKED, alt_layout_pref());
 	for (size_t i = 0; i < sizeof s.mini / sizeof s.mini[0]; i++) lv_obj_set_flag(s.mini[i], LV_OBJ_FLAG_HIDDEN, nav_np_swipe());
 	make_profiles();
 }
@@ -127,6 +132,11 @@ static void on_row(lv_event_t *e) {
 		prefs_set("np.lyrics_button", lyrics_button() ? "0" : "1");
 		nowplaying_lyrics_pref();
 		lv_obj_set_state(s.lyrics_sw, LV_STATE_CHECKED, lyrics_button());
+		break;
+	case R_ALT_LAYOUT:
+		prefs_set("np.alt_layout", alt_layout_pref() ? "0" : "1");
+		nowplaying_layout_changed();
+		lv_obj_set_state(s.alt_sw, LV_STATE_CHECKED, alt_layout_pref());
 		break;
 	case R_MINI_STYLE:
 		open_choice(id, mini_names, MINIBAR_STYLE_COUNT, (int)minibar_style_parse(prefs_get("ui.mini", NULL)));
@@ -258,12 +268,14 @@ static void make_row(lv_obj_t *card, row_id_t id, bool last) {
 	const char *nm = tr(names[id]);
 	lv_obj_t *r = kit_setting_row(card, nm, last);
 	lv_obj_add_event_cb(r, on_row, LV_EVENT_CLICKED, (void *)(intptr_t)id);
-	if (id == R_LYRICS) {
+	if (id == R_LYRICS || id == R_ALT_LAYOUT) {
 		int32_t name_w = CARD_W - 2 * KIT_MARGIN - SWITCH_W - VALUE_GAP;
 		lv_obj_set_width(lv_obj_get_child(r, 0), name_w);
-		s.lyrics_sw = kit_switch(r);
-		lv_obj_remove_flag(s.lyrics_sw, LV_OBJ_FLAG_CLICKABLE); /* the row takes the tap */
-		lv_obj_align(s.lyrics_sw, LV_ALIGN_RIGHT_MID, -KIT_MARGIN, 0);
+		lv_obj_t *sw = kit_switch(r);
+		lv_obj_remove_flag(sw, LV_OBJ_FLAG_CLICKABLE); /* the row takes the tap */
+		lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -KIT_MARGIN, 0);
+		if (id == R_LYRICS) s.lyrics_sw = sw;
+		else s.alt_sw = sw;
 		return;
 	}
 	s.value[id] = add_value(r, nm);
@@ -309,7 +321,8 @@ void npset_page_create(void) {
 	make_row(card, R_MINI_TRANS, true);
 	s.mini[2] = spacer(col, GROUP_GAP);
 	card = section(col, tr("Buttons"));
-	make_row(card, R_LYRICS, true);
+	make_row(card, R_LYRICS, false);
+	make_row(card, R_ALT_LAYOUT, true);
 	spacer(col, GROUP_GAP);
 	s.profiles = section(col, tr("Profiles"));
 	spacer(col, GROUP_GAP);

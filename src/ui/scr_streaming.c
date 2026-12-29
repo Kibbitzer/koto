@@ -13,7 +13,7 @@
 
 static struct {
 	nav_screen_t scr;
-	lv_obj_t *row[SVC_COUNT], *podcasts, *radio;
+	lv_obj_t *row[SVC_COUNT], *podcasts, *radio, *ytm;
 	char line[SVC_COUNT][sizeof(((ui_sp_state_t *)0)->user) + 16]; /* what the rows show, so a refresh that changes nothing sets nothing */
 } s;
 
@@ -47,11 +47,16 @@ static void on_radio(lv_event_t *e) {
 	nav_go(SCR_RADIO, 0);
 }
 
+static void on_ytm(lv_event_t *e) {
+	(void)e;
+	nav_go(SCR_YTM, 0);
+}
+
 static void show(intptr_t arg, int32_t scroll_y) {
 	(void)arg;
 	(void)scroll_y;
 	kit_hub_rows_place(s.row, SVC_COUNT, ROWS_TOP);
-	kit_hub_rows_place((lv_obj_t *const[]){s.podcasts, s.radio}, 2, ROWS_TOP + SVC_COUNT * kit_hub_row_h());
+	kit_hub_rows_place((lv_obj_t *const[]){s.podcasts, s.radio, s.ytm}, 3, ROWS_TOP + SVC_COUNT * kit_hub_row_h());
 	refresh();
 	kit_hub_row_set_enabled(s.podcasts, ui_userdata() != NULL); /* the shows live in the card's user.db */
 	kit_hub_row_set_enabled(s.radio, ui_userdata() != NULL);    /* and the stations */
@@ -76,6 +81,7 @@ void streaming_create(void) {
 			ROWS_TOP + i * KIT_ROW_HUB_H, false, on_row, (void *)(intptr_t)i);
 	}
 	s.podcasts = kit_hub_row(root, ICON_MICROPHONE, tr("Podcasts"), ROWS_TOP + SVC_COUNT * KIT_ROW_HUB_H, false, on_podcasts, NULL);
-	s.radio = kit_hub_row(root, ICON_RADIO, tr("Radio"), ROWS_TOP + (SVC_COUNT + 1) * KIT_ROW_HUB_H, true, on_radio, NULL);
+	s.radio = kit_hub_row(root, ICON_RADIO, tr("Radio"), ROWS_TOP + (SVC_COUNT + 1) * KIT_ROW_HUB_H, false, on_radio, NULL);
+	s.ytm = kit_hub_row(root, ICON_MUSIC_NOTES, "YouTube Music", ROWS_TOP + (SVC_COUNT + 2) * KIT_ROW_HUB_H, true, on_ytm, NULL);
 	nav_register(SCR_STREAMING, &s.scr);
 }

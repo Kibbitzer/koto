@@ -10,6 +10,7 @@
 
 #include "lvgl_private.h" /* lv_theme_t */
 #include "src/ui/fonts/fonts.h"
+#include "src/ui/style.h"
 
 /* msyh.ttf has Latin Extended, IPA, Greek and Cyrillic but no ideographs;
  * default.otf (Noto Sans S Chinese) has the ideographs but lacks letters
@@ -127,6 +128,32 @@ static lv_font_t *open_font(int k, const char *path, int size) {
 	char lvpath[1100]; /* the LVGL stdio filesystem is drive 'A' */
 	snprintf(lvpath, sizeof lvpath, "A:%s", path);
 	return lv_tiny_ttf_create_file_ex(lvpath, size, kerning, glyph_cache(size));
+}
+
+/* Bolder variant of the same size, for ui.bold_text. NULL: no bolder same-size variant,
+ * so the slot keeps its size and layout (no font generation). */
+static const lv_font_t *const bold_alt[N_FONTS] = {
+	[3] = &inter_semibold_28,  /* type_body: Regular 28 -> Semibold 28 */
+	[7] = &inter_semibold_24,  /* type_label: Regular 24 -> Semibold 24 */
+	[10] = &inter_semibold_24, /* type_np_body: Regular 24 -> Semibold 24 */
+};
+
+void theme_set_bold(bool on) {
+	/* Public type_* pointers point at copies[], so changing its contents swaps the font
+	 * every existing label already uses; each slot keeps its own fallback chain (same size). */
+	const lv_font_t *fallback[N_FONTS];
+	for (int i = 0; i < N_FONTS; i++) {
+		fallback[i] = copies[i].fallback;
+		if (!bold_alt[i]) continue;
+		copies[i] = *chained[i].src;
+		copies[i].fallback = NULL;
+	}
+	if (on) for (int i = 0; i < N_FONTS; i++) {
+		if (!bold_alt[i]) continue;
+		copies[i] = *bold_alt[i];
+		copies[i].fallback = fallback[i];
+	}
+	style_set_warmth(); /* repaint all screens/layers and tell them to refresh baked text */
 }
 
 static lv_theme_t no_scroll_theme;

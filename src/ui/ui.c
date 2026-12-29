@@ -14,6 +14,7 @@
 #include "src/core/utf8.h"
 #include "src/device/display.h"
 #include "src/ui/backdrop.h"
+#include "src/ui/corners.h"
 #include "src/ui/coverflow.h"
 #include "src/ui/cpanel.h"
 #include "src/ui/emptypage.h"
@@ -67,6 +68,7 @@
 #include "src/ui/scr_setup.h"
 #include "src/ui/scr_sp_lists.h"
 #include "src/ui/scr_spotify.h"
+#include "src/ui/scr_ytm.h"
 #include "src/ui/scr_more.h"
 #include "src/ui/scr_recap.h"
 #include "src/ui/scr_streaming.h"
@@ -257,7 +259,7 @@ bool ui_go(const char *page) {
 		{"folders", SCR_FOLDERS, true}, {"files", SCR_FILES, true}, {"search", SCR_SEARCH, true}, {"podsearch", SCR_POD_SEARCH, false}, {"settings", SCR_SETTINGS, false},
 		{"display", SCR_SET_DISPLAY, false}, {"colour", SCR_COLOUR, false}, {"controls", SCR_SET_CONTROLS, false}, {"power", SCR_SET_POWER, false}, {"library-settings", SCR_SET_LIBRARY, false}, {"system", SCR_SET_SYSTEM, false},
 		{"bluetooth", SCR_BLUETOOTH, false}, {"lastfm", SCR_LASTFM, false}, {"lastfm-signin", SCR_LASTFM_SIGNIN, false}, {"wifi", SCR_WIFI, false}, {"datetime", SCR_DATETIME, false}, {"lists", SCR_LISTS, false}, {"accenton", SCR_ACCENT_ON, false},
-		{"streaming", SCR_STREAMING, false}, {"podcasts", SCR_PODCASTS, false}, {"radio", SCR_RADIO, false}, {"radio-search", SCR_RADIO_SEARCH, false}, {"spotify", SCR_SPOTIFY, false}, {"tidal", SCR_TIDAL, false}, {"localsend", SCR_LOCALSEND, false}, {"more", SCR_MORE, false}, {"listening-stats", SCR_LISTENING_STATS, false}, {"recap", SCR_RECAP, false}, {"ambient", SCR_AMBIENT, false}, {"sound", SCR_SOUND, false}, {"lockset", SCR_LOCKSET, false}, {"npset", SCR_NPSET, false}, {"npprofname", SCR_NPPROF_NAME, false}, {"cptiles", SCR_CPTILES, false}, {"buttons", SCR_BUTTONS, false}, {"night", SCR_NIGHT, false}, {"pageset", SCR_PAGESET, false}, {"eq", SCR_EQ, false}, {"filepick", SCR_FILEPICK, true}, {"loading", SCR_LOADING, false}, {"setup", SCR_SETUP, false},
+		{"streaming", SCR_STREAMING, false}, {"podcasts", SCR_PODCASTS, false}, {"radio", SCR_RADIO, false}, {"radio-search", SCR_RADIO_SEARCH, false}, {"spotify", SCR_SPOTIFY, false}, {"tidal", SCR_TIDAL, false}, {"ytm", SCR_YTM, false}, {"localsend", SCR_LOCALSEND, false}, {"more", SCR_MORE, false}, {"listening-stats", SCR_LISTENING_STATS, false}, {"recap", SCR_RECAP, false}, {"ambient", SCR_AMBIENT, false}, {"sound", SCR_SOUND, false}, {"lockset", SCR_LOCKSET, false}, {"npset", SCR_NPSET, false}, {"npprofname", SCR_NPPROF_NAME, false}, {"cptiles", SCR_CPTILES, false}, {"buttons", SCR_BUTTONS, false}, {"night", SCR_NIGHT, false}, {"pageset", SCR_PAGESET, false}, {"eq", SCR_EQ, false}, {"filepick", SCR_FILEPICK, true}, {"loading", SCR_LOADING, false}, {"setup", SCR_SETUP, false},
 	};
 	if (!page) return false;
 	if (strcmp(page, "home") == 0) {
@@ -1102,7 +1104,10 @@ void ui_create(library_t *lib, userdata_t *ud, const ui_actions_t *act) {
 	theme_no_scroll_install(); /* before any label or image is made */
 	style_init(palette_parse(prefs_get("display.appearance", "dark")),
 	           palette_accent_parse(prefs_get("display.accent", "")), accent_on_saved()); /* and before any takes a style */
+	theme_set_bold(strcmp(prefs_get("ui.bold_text", "0"), "1") == 0);
 	rows_init(); /* lists rebind on a switch, so covers re-round on the new background */
+
+	corners_init(); /* rounded screen corners overlay (ui.rounded_corners) */
 
 	lv_obj_t *scr = lv_screen_active();
 	style_bg(scr, ROLE_BG);
@@ -1168,6 +1173,7 @@ void ui_create(library_t *lib, userdata_t *ud, const ui_actions_t *act) {
 	ambient_page_create();
 	spotify_page_create();
 	sp_lists_create();
+	ytm_page_create(SCR_YTM);
 	dac_create();
 	eqedit_create();
 	statusbar_create(scr); /* over the nav pages, under the mini player and Now Playing */

@@ -94,6 +94,13 @@ void backdrop_set_look(const backdrop_look_t *look);
  * the rows left (a fraction) to the power power / 100 (100 to 200), made at half size (it is a blur).
  * Nothing when memory runs out (it takes about 2 x the layer's pixels for a moment). Pure. */
 enum { BACKDROP_REFL_PAD = 24, BACKDROP_REFL_GAP = 4 };
+
+/* Dynamic accent from current track art. Pref "ui.dynamic_accent"="1" (or legacy "display.accent_dynamic")
+ * enables (default off); fallback is user accent pref "display.accent". Call on track/art change (main/LVGL thread). */
+uint32_t backdrop_dominant_color(const uint16_t *thumb160); /* dominant cover color 0xRRGGBB (not contrast-clamped), 0 if grey/none */
+uint32_t backdrop_accent_color(const uint16_t *thumb160);    /* readable accent 0xRRGGBB from 160x160 thumb, 0 if none */
+void backdrop_dyn_accent_apply_from_thumb(const uint16_t *thumb160, const char *cover_key);
+void backdrop_dyn_accent_sync(const char *cover_key); /* reads thumb by key; ""/NULL/no-art/grey -> fallback */
 void backdrop_reflect(const uint16_t *cover, int size, int radius, uint16_t *dst, int h, int peak, int power);
 /* The reflection lying on a floor in front of the upright cover, laid in place over dst: dst is w x h, its top row at
  * the cover's foot, its middle column under the cover's. The whole cover, mirrored, over the first rows rows (at most

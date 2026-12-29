@@ -4,9 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "src/app/player.h"
 #include "src/core/lang.h"
+#include "src/decoders/tags.h"
 #include "src/library/lrc.h"
 #include "src/ui/kit.h"
+#include "src/ui/lyricsearch.h"
 #include "src/ui/style.h"
 #include "src/ui/theme.h"
 
@@ -29,6 +32,7 @@ struct lyricsview {
 		lv_image_dsc_t dsc;
 	} fade[2]; /* top, bottom */
 	lv_obj_t *box; /* scrolls; its children are the lines (or the one "No lyrics" label) */
+	lv_obj_t *search_btn;
 	lv_style_t row; /* the lines' width cap: they wrap in the box */
 	int32_t w, h;
 	void (*seek)(uint64_t ms);
@@ -136,6 +140,12 @@ static void on_scroll(lv_event_t *e) {
 	}
 }
 
+static void on_search(lv_event_t *e) {
+	lyricsview_t *v = lv_event_get_user_data(e);
+	lv_event_stop_bubbling(e);
+	if (v) lyricsearch_open(v);
+}
+
 /* A tap level with a synced line, beside a short one's text too, seeks to it, and goes no further (Now Playing's tap
  * would close the view); one above the first or below the last does, as a hold anywhere. */
 static void on_tap(lv_event_t *e) {
@@ -196,6 +206,25 @@ lyricsview_t *lyricsview_create(lv_obj_t *parent, int32_t x, int32_t y, int32_t 
 		lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
 		lv_obj_set_pos(o, 0, i ? h - FADE_BOTTOM : 0);
 		lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+	}
+
+	/* Search/download entry point (minimal hook inside lyrics view). */
+	v->search_btn = lv_obj_create(f);
+	lv_obj_remove_style_all(v->search_btn);
+	lv_obj_set_size(v->search_btn, 150, 44);
+	lv_obj_align(v->search_btn, LV_ALIGN_BOTTOM_RIGHT, -12, -8);
+	lv_obj_set_style_bg_opa(v->search_btn, LV_OPA_20, 0);
+	lv_obj_set_style_bg_color(v->search_btn, lv_color_hex(0xffffff), 0);
+	lv_obj_set_style_radius(v->search_btn, 12, 0);
+	lv_obj_add_flag(v->search_btn, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_remove_flag(v->search_btn, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_event_cb(v->search_btn, on_search, LV_EVENT_CLICKED, v);
+	{
+		lv_obj_t *l = lv_label_create(v->search_btn);
+		lv_obj_set_style_text_color(l, lv_color_hex(0xffffff), 0);
+		lv_obj_set_style_text_font(l, type_body, 0);
+		lv_label_set_text(l, "Find lyrics");
+		lv_obj_center(l);
 	}
 
 	v->tick = lv_timer_create(on_tick, TICK_MS, v);

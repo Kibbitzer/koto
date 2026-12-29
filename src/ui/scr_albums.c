@@ -27,7 +27,7 @@
 #define TOGGLE_X (SORT_X - KIT_BAR_TARGET)
 
 /* The sheet's rows, in order: the sorts first. */
-enum { R_SORT0, R_SHOW = R_SORT0 + SORTS, R_FAV, R_GENRE, R_COUNT };
+enum { R_SORT0, R_SHOW = R_SORT0 + SORTS, R_FAV, R_GENRE, R_FLOW_H, R_COUNT };
 
 static const struct {
 	const char *pref, *label;
@@ -147,6 +147,7 @@ static void load_prefs(void) {
 	if (!s.save_fav_due)
 		s.favourites = strcmp(prefs_get("albums.favourites", "0"), "1") == 0;
 	snprintf(s.genre_key, sizeof s.genre_key, "%s", prefs_get("albums.genre", ""));
+	coverflow_set_orient(strcmp(prefs_get("albums.coverflow_h", "0"), "1") == 0 ? COVERFLOW_HORIZONTAL : COVERFLOW_VERTICAL);
 }
 
 static void save_prefs_cb(void *ud) {
@@ -293,6 +294,16 @@ static void on_sheet(void *ud, int choice) {
 		nav_go(SCR_GENRES, GENRES_ALBUMS);
 		return;
 	}
+	if (choice == R_FLOW_H) {
+		bool h = coverflow_orient() != COVERFLOW_HORIZONTAL;
+		coverflow_set_orient(h ? COVERFLOW_HORIZONTAL : COVERFLOW_VERTICAL);
+		prefs_set("albums.coverflow_h", h ? "1" : "0");
+		if (s.view == V_FLOW) { /* apply now; toggle can happen while flow visible */
+			coverflow_show();
+			coverflow_set_count(s.count);
+		}
+		return;
+	}
 	if (choice == R_FAV) {
 		s.favourites = !s.favourites;
 		s.save_fav_due = true;
@@ -317,6 +328,7 @@ static void on_sort(lv_event_t *e) {
 		[R_SHOW] = {.kind = SHEET_ROW_LABEL, .text = tr("Show")},
 		[R_FAV] = {.kind = SHEET_ROW_CHECK, .text = tr("Favourites only"), .checked = s.favourites},
 		[R_GENRE] = {.kind = SHEET_ROW_VALUE, .text = tr("Genre"), .value = s.genre_key[0] ? s.genre_name : tr("All")},
+		[R_FLOW_H] = {.kind = SHEET_ROW_CHECK, .text = tr("Horizontal cover flow"), .checked = coverflow_orient() == COVERFLOW_HORIZONTAL},
 	};
 	for (int i = 0; i < SORTS; i++) rows[R_SORT0 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(sorts[i].label), .checked = i == s.sort};
 	sheet_open_rows(tr("Sort & filter"), rows, R_COUNT, on_sheet, NULL);

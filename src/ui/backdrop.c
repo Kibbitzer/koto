@@ -6,7 +6,10 @@
 #include <string.h>
 
 #include "lvgl.h"
+#include "src/core/prefs.h"
 #include "src/ui/nighttint.h"
+#include "src/ui/palette.h"
+#include "src/ui/style.h"
 #include "src/ui/thumbs.h"
 
 /* The small image is 48x80, a tenth of the frame each way; the blur runs on it, so it costs nothing next to the
@@ -803,9 +806,29 @@ static void hold_rows(const uint16_t in[3][SW * SH], backdrop_small_t *out, int 
 /* backdrop_strip with the small image sh rows high (1..SH): a taller area keeps more of the cover's shape. min_luma is
  * the strip's floor (luma, green's 0..63); min_lum and max_lum the page's (WCAG luminance, 0 and 1 for none), which
  * hold for saturated colours too: a pure red at a grey's luma is far brighter. */
+void backdrop_dyn_accent_apply_from_thumb(const uint16_t *thumb160, const char *cover_key);
+static void dyn_apply_from_src(const uint16_t *src, int size) {
+	static uint16_t tmp[SRC * SRC];
+	if (!src || size < 16) {
+		backdrop_dyn_accent_apply_from_thumb(NULL, NULL);
+		return;
+	}
+	if (size == SRC) {
+		backdrop_dyn_accent_apply_from_thumb(src, NULL);
+		return;
+	}
+	/* Downsample any square src to 160x160 for accent extraction. */
+	for (int y = 0; y < SRC; y++) {
+		int sy = y * size / SRC;
+		for (int x = 0; x < SRC; x++) tmp[y * SRC + x] = src[sy * size + (x * size / SRC)];
+	}
+	backdrop_dyn_accent_apply_from_thumb(tmp, NULL);
+}
+
 static void blur_rows(const uint16_t *src, int size, uint16_t *dst, int h, int sh, int keep_pct, uint16_t toward, int min_luma,
 	double min_lum, double max_lum, backdrop_kind_t kind, const backdrop_tune_t *tune) {
 	static backdrop_small_t small;
+	dyn_apply_from_src(src, size);
 	make_planes(src, size, sh, kind, tune);
 	hold_rows(plane, &small, 0, sh, keep_pct, toward, min_luma, min_lum, max_lum, tune ? tune->grey_floor : 0);
 	upscale_rows(small.c, sh, dst, h, 0, h, NULL);
@@ -1797,6 +1820,40 @@ void backdrop_fade_over(const uint16_t *thumb160, double max_lum, uint32_t fade[
 	}
 }
 
+uint32_t backdrop_dominant_color(const uint16_t *thumb160) {
+	if (!thumb160) return 0;
+	/* Same hue-bucket pick as tint_over; return mean colour (no contrast clamp). */
+	uint32_t weight[BUCKETS] = {0}, count[BUCKETS] = {0}, sum[BUCKETS][3] = {{0}};
+	uint32_t samples = 0;
+	for (int y = 0; y < SRC; y += 2)
+		for (int x = 0; x < SRC; x += 2) {
+			uint16_t c = thumb160[y * SRC + x];
+			int r = (c >> 11) << 3 | (c >> 13), g = (c >> 5 & 63) << 2 | (c >> 9 & 3), b = (c & 31) << 3 | (c >> 2 & 7);
+			samples++;
+			int hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+			int chroma = hi - lo;
+			if (chroma < GREY_CHROMA) continue;
+			int h;
+			if (hi == r) h = (60 * (g - b) + 360 * chroma) / chroma % 360;
+			else if (hi == g) h = (60 * (b - r) + 120 * chroma) / chroma;
+			else h = (60 * (r - g) + 240 * chroma) / chroma;
+			int k = h / (360 / BUCKETS);
+			weight[k] += (uint32_t)chroma;
+			count[k]++;
+			sum[k][0] += (uint32_t)r;
+			sum[k][1] += (uint32_t)g;
+			sum[k][2] += (uint32_t)b;
+		}
+	int best = -1;
+	for (int k = 0; k < BUCKETS; k++)
+		if (count[k] >= samples / 32 && count[k] > 0 && (best < 0 || weight[k] > weight[best])) best = k;
+	if (best < 0) return 0;
+	uint32_t r = (sum[best][0] + count[best] / 2) / count[best];
+	uint32_t g = (sum[best][1] + count[best] / 2) / count[best];
+	uint32_t b = (sum[best][2] + count[best] / 2) / count[best];
+	return (r << 16) | (g << 8) | b;
+}
+
 /* The brightest of the frame the look makes of the thumb: the clock reads over every part of it, with nothing laid under
  * the text. Each channel at its level above, which the dither may show. */
 static double brightest(const uint16_t *thumb160) {
@@ -1817,6 +1874,102 @@ uint32_t backdrop_tint(const uint16_t *thumb160) {
 
 void backdrop_fade(const uint16_t *thumb160, uint32_t fade[2]) {
 	backdrop_fade_over(thumb160, brightest(thumb160), fade);
+}
+
+/* ---- dynamic accent ------------------------------------------------------ */
+
+static struct {
+	bool have;
+	uint32_t rgb;
+	char key[64];
+} dyn;
+
+static bool dyn_enabled(void) {
+	const char *v = prefs_get("ui.dynamic_accent", "");
+	if (v && *v) return strcmp(v, "1") == 0;
+	v = prefs_get("display.accent_dynamic", "0");
+	return v && strcmp(v, "1") == 0;
+}
+
+static accent_t dyn_user_accent(void) {
+	return palette_accent_parse(prefs_get("display.accent", ""));
+}
+
+static bool rgb_is_grey(uint32_t rgb) {
+	int r = (rgb >> 16) & 0xff, g = (rgb >> 8) & 0xff, b = rgb & 0xff;
+	int hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+	int lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+	return hi - lo < GREY_CHROMA;
+}
+
+static accent_t rgb_to_accent(uint32_t rgb) {
+	int r = (rgb >> 16) & 0xff, g = (rgb >> 8) & 0xff, b = rgb & 0xff;
+	double rd = r / 255.0, gd = g / 255.0, bd = b / 255.0;
+	double hi = fmax(rd, fmax(gd, bd)), lo = fmin(rd, fmin(gd, bd)), d = hi - lo;
+	if (d <= 0.0001) return dyn_user_accent();
+	double h;
+	if (hi == rd) h = (gd - bd) / d + (gd < bd ? 6 : 0);
+	else if (hi == gd) h = (bd - rd) / d + 2;
+	else h = (rd - gd) / d + 4;
+	h /= 6.0;
+	int deg = (int)lround(h * 360.0) % 360;
+	if (deg < 0) deg += 360;
+	return (accent_t)deg;
+}
+
+static void dyn_apply_user(void) {
+	accent_t a = dyn_user_accent();
+	if (style_accent() != a) style_set_accent(a);
+	dyn.have = false;
+	dyn.rgb = 0;
+	dyn.key[0] = '\0';
+}
+
+uint32_t backdrop_accent_color(const uint16_t *thumb160) {
+	if (!thumb160) return 0;
+	return backdrop_tint(thumb160);
+}
+
+void backdrop_dyn_accent_apply_from_thumb(const uint16_t *thumb160, const char *cover_key) {
+	if (!dyn_enabled()) {
+		if (dyn.have) dyn_apply_user();
+		return;
+	}
+	if (!thumb160) {
+		dyn_apply_user();
+		return;
+	}
+	uint32_t rgb = backdrop_accent_color(thumb160);
+	if (rgb == 0 || rgb == 0xFFFFFF || rgb == 0x000000 || rgb_is_grey(rgb)) {
+		dyn_apply_user();
+		return;
+	}
+	accent_t a = rgb_to_accent(rgb);
+	dyn.rgb = rgb;
+	dyn.have = true;
+	snprintf(dyn.key, sizeof dyn.key, "%s", cover_key ? cover_key : "");
+	if (style_accent() != a) style_set_accent(a);
+}
+
+void backdrop_dyn_accent_sync(const char *cover_key) {
+	if (!dyn_enabled()) {
+		if (dyn.have) dyn_apply_user();
+		return;
+	}
+	if (!cover_key || !*cover_key) {
+		dyn_apply_user();
+		return;
+	}
+	if (dyn.have && strcmp(dyn.key, cover_key) == 0) return;
+	uint16_t *tmp = malloc((size_t)SRC * SRC * sizeof *tmp);
+	if (!tmp) {
+		dyn_apply_user();
+		return;
+	}
+	bool ok = backdrop_copy_fn && backdrop_copy_fn(cover_key, SRC, tmp);
+	if (ok) backdrop_dyn_accent_apply_from_thumb(tmp, cover_key);
+	else dyn_apply_user(); /* no cached art yet */
+	free(tmp);
 }
 
 /* ---- the chunked build --------------------------------------------------- */
@@ -1927,6 +2080,10 @@ bool backdrop_draft(const char *cover_key, const uint16_t **px, bool *made) {
 }
 
 bool backdrop_get(const char *cover_key, const uint16_t **px, void (*ready)(void)) {
+	if (!dyn_enabled()) {
+		if (dyn.have) dyn_apply_user();
+	} else if (!cover_key || !*cover_key)
+		dyn_apply_user();
 	if (!cover_key || !*cover_key || strlen(cover_key) >= sizeof bd.key) {
 		backdrop_release();
 		return false;
@@ -1991,4 +2148,8 @@ void backdrop_release(void) {
 
 void backdrop_art_ready(void) {
 	if (bd.buf && bd.key[0] && !bd.have_src) try_source();
+	if (dyn_enabled()) {
+		/* cover art arrived; retry accent for current backdrop key (lockscreen). */
+		if (bd.key[0]) backdrop_dyn_accent_sync(bd.key);
+	}
 }

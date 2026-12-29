@@ -28,6 +28,8 @@ void nowplaying_close(void);
 void nowplaying_close_now(void);
 /* ui.np (np_bg_t) was set: the page and its sheets paint the new background. */
 void nowplaying_background_changed(void);
+/* np.alt_layout pref changed: reposition Now Playing layout. */
+void nowplaying_layout_changed(void);
 /* One pointer reading while the layer is closed. True means it is a pull-up from the mini
  * player that the layer now owns (nav and LVGL leave it alone). */
 bool nowplaying_pull_up(bool pressed, int32_t x, int32_t y, uint32_t now);
@@ -47,6 +49,8 @@ void nowplaying_set_blocked(bool on);
 /* On: an on-screen keyboard is up (keyboard_show) over the bar's place, and the pull-up does nothing
  * either. Kept apart from nowplaying_set_blocked so that neither clears the other. */
 void nowplaying_set_keyboard(bool up);
+/* Re-apply dynamic accent from current track art (after toggle). */
+void nowplaying_apply_dyn_accent(void);
 /* Something is loaded, so nowplaying_open opens. */
 bool nowplaying_loaded(void);
 /* Customise (npcustom): opens Now Playing without its gestures, its header, its lyrics and what is from the transport down,

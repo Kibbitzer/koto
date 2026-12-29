@@ -5,13 +5,20 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "src/ui/corners.h"
 #include "src/ui/fonts/fonts.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
 #include "src/ui/theme.h"
 
-#define LEFT_X 12
-#define RIGHT_X 468 /* the right group ends here */
+static int sb_margin(void) {
+	int m = 12 + corners_radius() / 2;
+	if (m < 12) m = 12;
+	if (m > 40) m = 40;
+	return m;
+}
+#define LEFT_X (sb_margin())
+#define RIGHT_X (480 - sb_margin())
 #define SHELL_W 38
 #define SHELL_H 19
 #define BORDER 2
@@ -128,6 +135,12 @@ static void layout(void) {
 	lv_obj_set_x(sb.vol_icon, x - lv_obj_get_width(sb.vol_icon));
 	x -= lv_obj_get_width(sb.vol_icon) + GAP_VOL_NUM;
 	lv_obj_set_x(sb.vol_num, x - lv_obj_get_width(sb.vol_num));
+}
+
+void statusbar_relayout(void) {
+	if (!sb.bar) return;
+	lv_obj_update_layout(sb.content);
+	layout();
 }
 
 static void paint_fill(void) {

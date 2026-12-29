@@ -2,6 +2,8 @@
 #ifndef R1_UI_THEME_H
 #define R1_UI_THEME_H
 
+#include <stdbool.h>
+
 #include "lvgl.h"
 
 /* Builds the Inter type styles below, each with a chain of tiny_ttf fallbacks of
@@ -17,6 +19,10 @@ void theme_init(const char *ttf_path);
  * every draw. Nothing in the app scrolls a label or an image. Takes effect for objects created after
  * the call; safe to call again. */
 void theme_no_scroll_install(void);
+
+/* Apply the ui.bold_text preference: bump text fonts one weight step where a bolder variant of
+ * the same size exists, keeping fallback chains intact. Call after theme_init. */
+void theme_set_bold(bool on);
 
 /* Copies of the Inter fonts (fonts/fonts.h) that carry the chain at their own
  * size. display Bold 40, title Semibold 28, headline Semibold 28, body Regular 28,

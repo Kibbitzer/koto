@@ -14,6 +14,7 @@
 
 /* In ui_create after the nav screens and before minibar_create. */
 void statusbar_create(lv_obj_t *parent);
+void statusbar_relayout(void);
 void statusbar_set_volume(int step);
 int statusbar_volume(void); /* the step shown, -1 for none (the host checks read it) */
 /* The USB DAC's One volume: the host holds the level, so the speaker shows with no number. */

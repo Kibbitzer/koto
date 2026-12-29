@@ -491,7 +491,7 @@ def case_import(rig):
     (rig.card / "LocalSend").mkdir()
     (rig.card / "LocalSend/phone.opml").write_text("<opml/>")
     (rig.card / "notes.txt").write_text("x")
-    out = rig.run([*WIFI, "pod files", f"pod import {opml}", "wait 100", "pod state", "podwait idle 30000"])
+    out = rig.run([*WIFI, "pod files", f"pod import {opml}", *["wait 100", "pod state"] * 10, "podwait idle 30000"])
     files = re.findall(r"^podfile: (.*)$", out, re.M)
     assert sorted(files) == sorted(str(rig.card / f) for f in ("subs.opml", "Podcasts/old.OPML",
                                                                 "LocalSend/phone.opml")), files

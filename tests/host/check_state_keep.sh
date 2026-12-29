@@ -35,6 +35,7 @@ EOS
 printf '%s\n' 'wait 2000' 'playing' 'wait 600000' >"$tmp/verify.txt"
 run() { # state_dir
 	local i
+	: >"$tmp/log" # not the last run's "playing"
 	R1_STATE_DIR=$1 R1_VERIFY=$tmp/verify.txt "$bin" >"$tmp/log" 2>&1 &
 	for ((i = 0; i < 600; i++)); do
 		grep -q '^playing: ' "$tmp/log" && break

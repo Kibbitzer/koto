@@ -14,6 +14,7 @@
  *                              and its helpers spent waiting for a core (below); not the library scan
  *   await playing <0|1> ms     wait until the mini player's state is that, for at most ms;
  *                              "await: timed out" if it never was
+ *   await shown ms <text>      wait until reveal finds the label, for at most ms
  *   await scanned ms           wait until no library scan runs, as the library and the UI both tell it (ui_scanning),
  *                              for at most ms; "await: timed out" if one still ran
  *   await pagebg ms            wait until the album pages' backdrop is settled (pagebg_settled: no page moves, no
@@ -323,6 +324,7 @@
 #define DRAG_STEP_MS 40		/* the most a drag moves on between two reads: a late one is not a leap */
 #define UNREAD_MAX_MS 10000 /* a gesture whose reads never come (the pointer sleeps with the screen) is given up */
 #define WAIT_MORE_MAX_MS 10000 /* the most a wait is made longer */
+#define WAIT_MORE_MIN_MS 100 /* a shorter wait is there to catch an animation midway: as it is */
 #define SCAN_THREAD "library" /* long work in the background that no plain wait is for (await scanned is) */
 
 typedef enum { ACT_NONE, ACT_TAP, ACT_TAPS, ACT_DRAG, ACT_HOLD, ACT_WAIT, ACT_AWAIT, ACT_LSWAIT, ACT_PODWAIT,
@@ -874,6 +876,7 @@ static bool unread(void) {
 /* The wait's time is up: longer by what koto's other threads and its helpers have waited for a core since it began?
  * Not between the parts of a hold or a double press, which the script itself times. */
 static bool wait_more(void) {
+	if (v.ms < WAIT_MORE_MIN_MS) return false;
 	const char *next = v.next < v.n ? v.lines[v.next] : "";
 	if (strncmp(next, "key ", 4) == 0 || strncmp(next, "finger ", 7) == 0) return false;
 	uint32_t ms = (uint32_t)(corewait_since(getpid(), SCAN_THREAD) / 1000000u);
@@ -1419,7 +1422,9 @@ static void step(lv_timer_t *t) {
 		v.mid_shot[0] = '\0';
 	}
 	if (v.act == ACT_AWAIT) {
-		bool met = v.x1 == 2 ? !ui_scanning() && !(ui_library() && library_scan_running(ui_library()))
+		lv_area_t a;
+		bool met = v.x1 == 3   ? reveal(v.wait_path, &a)
+				   : v.x1 == 2 ? !ui_scanning() && !(ui_library() && library_scan_running(ui_library()))
 				   : v.x1 ? pagebg_settled()
 						  : ui_is_playing() == (v.x0 != 0);
 		if (!met && lv_tick_elaps(v.t0) < v.dur) return;
@@ -1519,6 +1524,11 @@ static void step(lv_timer_t *t) {
 		} else if (sscanf(l, "await playing %d %d", &v.x0, &v.ms) == 2 && v.ms >= 0) {
 			v.act = ACT_AWAIT;
 			v.x1 = 0;
+			v.dur = (uint32_t)v.ms;
+		} else if (sscanf(l, "await shown %d %511[^\n]", &v.ms, arg) == 2 && v.ms >= 0) {
+			v.act = ACT_AWAIT;
+			v.x1 = 3;
+			snprintf(v.wait_path, sizeof v.wait_path, "%s", arg);
 			v.dur = (uint32_t)v.ms;
 		} else if (sscanf(l, "await scanned %d", &v.ms) == 1 && v.ms >= 0) {
 			v.act = ACT_AWAIT;

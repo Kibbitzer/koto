@@ -243,11 +243,11 @@ def check_large_cover(rig):
 def check_list_retry(rig):
     """A list that fails is asked for again by itself: one that comes back shows without a tap; one that does not says so."""
     failing = [*WIFI, "go spotify", "wait 800", "spfake list-fail playlists", "tapon Playlists", "wait 500", "dump"]
-    out, _ = rig.play("list_retry", [*failing, "spfake list-ok", "wait 1200", "dump"], env={"R1_SPOTIFY_RETRY_MS": "1000"})
+    out, _ = rig.play("list_retry", [*failing, "spfake list-ok", "wait 3500", "dump"], env={"R1_SPOTIFY_RETRY_MS": "3000"})
     waiting, came = dumps(out)
     assert "Road" not in waiting and not any("load" in t for t in waiting), out
     assert "Road" in came, out
-    assert "playlists failed: server (list-fail)" in out and "playlists: again in 1000 ms" in out, out
+    assert "playlists failed: server (list-fail)" in out and "playlists: again in 3000 ms" in out, out
     out, _ = rig.play("list_retry_ends", [*failing, "wait 500", "dump", "wait 1500", "spfake list-ok", "tapon Couldn't load. Tap to retry", "wait 500", "dump"])
     _, failed, came = dumps(out)
     assert "Couldn't load. Tap to retry" in failed and "Road" in came, out

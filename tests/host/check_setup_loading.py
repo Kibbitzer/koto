@@ -40,7 +40,7 @@ def check(initial, change, expect_prompt, leave=False):
                 commands += [f"scanevent covers 5 10 {made}", "wait 100"]
             commands += ["dump", "depth", "scanevent done 1", "wait 500", "dump", "quit"]
         else:
-            commands += ["wait 850", "dump", "wait 800", "dump", "quit"]
+            commands += ["await shown 30000 Library ready", "dump", "await shown 30000 Home", "wait 400", "dump", "quit"]
         script = base / "verify.txt"
         script.write_text("\n".join(commands) + "\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith("R1_")}

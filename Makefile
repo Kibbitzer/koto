@@ -280,16 +280,17 @@ build/host/src/engine/output_alsa.o build/host/src/engine/output_bt.o build/host
 # About's version and build date, in build/version.h (system.c only). The version is git describe over the v<x.y.z>
 # tags, without the v: the tag v1.0.0 shows "1.0.0", three commits on it "1.0.0-3-gabc1234", no such tag (pre-snap is
 # not one) the commit's hash; "-dirty" after it while tracked files have uncommitted changes; "unknown" without git.
-# The file is rewritten only when its text changes (every make looks), so system.o rebuilds when HEAD moves, when the
-# tree turns dirty or clean, and at a new date, and not otherwise.
-R1_VERSION := $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo unknown))
+# Always rewritten so the build timestamp is always current; system.o rebuilds each make.
+R1_VERSION_BASE := $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo unknown))
 R1_BUILD_DATE := $(shell date -u +%Y-%m-%d)
+R1_BUILD_DT := $(shell date +%Y%m%d%H%M%S)
+R1_VERSION := $(R1_VERSION_BASE)-$(R1_BUILD_DT)
 VERSION_H := build/version.h
 .PHONY: FORCE
 $(VERSION_H): FORCE
 	@mkdir -p $(@D)
-	@printf '#define R1_VERSION "%s"\n#define R1_BUILD_DATE "%s"\n' '$(R1_VERSION)' '$(R1_BUILD_DATE)' >$@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; echo "version: $(R1_VERSION) ($(R1_BUILD_DATE))"; fi
+	@printf '#define R1_VERSION "%s"\n#define R1_BUILD_DATE "%s"\n#define R1_BUILD_DT "%s"\n' '$(R1_VERSION)' '$(R1_BUILD_DATE)' '$(R1_BUILD_DT)' >$@.tmp
+	@mv -f $@.tmp $@; echo "version: $(R1_VERSION) ($(R1_BUILD_DATE))"
 build/host/src/app/system.o build/target/src/app/system.o: $(VERSION_H)
 build/host/$(SQLITE_SRC:.c=.o): HOST_CFLAGS := $(filter-out $(NO_WARN),$(HOST_CFLAGS)) $(SQLITE_FLAGS) $(SQLITE_HOST_QUIET)
 build/host/$(VENDOR_SRC:.c=.o): HOST_CFLAGS := $(filter-out $(NO_WARN),$(HOST_CFLAGS))

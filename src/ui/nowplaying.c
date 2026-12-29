@@ -3477,7 +3477,7 @@ static void set_y(void *var, int32_t v) {
 	(void)var;
 	if (v < 0) v = 0;
 	if (v > H) v = H;
-	int32_t r = v <= 0 ? 0 : v >= CORNER_RAMP ? KIT_R_MINI : (v * KIT_R_MINI + CORNER_RAMP - 1) / CORNER_RAMP;
+	int32_t r = minibar_shown() ? 0 : (v <= 0 ? 0 : v >= CORNER_RAMP ? KIT_R_MINI : (v * KIT_R_MINI + CORNER_RAMP - 1) / CORNER_RAMP);
 	set_corner_radius(r);
 	lv_obj_set_y(np.layer, v);
 	bool sheet_up = queue_page_is_open() || chapters_page_is_open();

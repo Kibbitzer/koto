@@ -1727,6 +1727,9 @@ static void place_badge(const char *text, logo_t logo) {
 	lv_obj_set_pos(np.format_target, right + 8 - tw, cy - 32);
 	lv_obj_remove_flag(np.format, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(np.format_target, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_move_foreground(np.format_logo);
+	lv_obj_move_foreground(np.format);
+	lv_obj_move_foreground(np.format_target);
 	place_source(alt ? 0 : right - w);
 }
 

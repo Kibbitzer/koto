@@ -1,5 +1,61 @@
 # Changes
 
+## 0.9.4 (beta, unreleased)
+
+### Menus and messages
+- Hold a song, album or playlist and its menu shows the cover and artist at the top. **Play next**,
+  **Queue** and **Favourite** (or **Like**) are large buttons side by side, and the rest are in a
+  list with icons under them. Spotify and TIDAL songs have the same menu.
+- Sort and filter menus stay open while you choose, so you can set several things at once: in
+  Albums, Artists, Tracks, Playlists and Audiobooks, and **Show hidden files** in Files. Tap outside
+  to close one. **Reset**, beside **Filters**, clears the filters in Albums, Artists and Tracks.
+- With **Favourites only** on and nothing to show, the page has a button that shows everything again.
+- A question has its two buttons side by side, red for the one that takes something away. Deleting a
+  playlist says that its songs stay on the card.
+- Playback speeds and sleep timer times are buttons in a row or a grid, not a long list.
+- Menus slide away when they close, and one you swipe down too little goes back up from where you
+  let go.
+- A message that says something failed has a red icon, so it stands out from the others.
+
+### Spotify and TIDAL
+- Search the whole catalogue: tap the magnifier at the top of the Spotify or TIDAL page, type, and tap
+  **Search**. Artists, albums, playlists and songs come up together. A song plays with the others found
+  after it, and hold or swipe one as anywhere else. Your last searches are kept for each service.
+
+### Search
+- With three or more artists, albums and playlists above the songs, a **Tracks** button at the top
+  goes straight to the songs.
+- When a result is there because of its artist or album, that is highlighted under the title.
+- A search that starts with "The" or "A" no longer brings up everything with the rest of it
+  somewhere in the name.
+
+### Library
+- Switching between the list and the grid keeps your place, in Audiobooks, Finished and on an
+  artist's page, instead of going back to the top.
+- After playing a song from a History list, tap **PLAYING FROM** on Now Playing to go back to it.
+
+### Fixes
+- With repeat all on, a song added with **Play next** after you went back past the start of the queue
+  could land behind ones added earlier. Turning shuffle on just as a **Play next** song started could
+  leave the queue in another order than the one that played.
+- Moving to another place in a paused book or podcast is kept, even right after koto starts, and
+  Play starts exactly there instead of a little before.
+- Skipping quickly through podcast episodes could save the place of one under another.
+- A podcast or book that played to its end, or that you marked while it was stopped, starts from the
+  beginning again and saves its place as it plays.
+- Renaming or moving a podcast episode's file in Files while it is in the queue no longer stops its
+  place being saved.
+- With the sleep timer set to the end of a chapter or the queue, the volume follows when you move
+  about in the last seconds, and comes back up when you go back before the fade.
+- MP3s with an APE tag at the end no longer lose their last moment.
+- Lyrics files with spaces around their times, or `[OFFSET:]` in capitals, are read properly.
+- Playlists with file paths in quotes open. A song whose file or folder name starts with `#` or ends
+  in a space no longer goes missing from a playlist koto saves.
+- "( Unabridged )" is left off the end of a book's title with spaces inside the brackets too.
+- Long details under a title no longer end in a stray dot or half a character.
+- LocalSend: declining, or leaving the page just as the last file arrived, could show an error on
+  the sending device.
+
 ## 0.9.3 (beta)
 
 **Updating from 0.9.1 or 0.9.2?** Join Wi-Fi and open **Settings > System > Updates**. From 0.9.0,
@@ -125,8 +181,6 @@ copy `r1.upt` to the top level of the SD card and choose **Settings > System > U
   devices until Bluetooth is back.
 - A radio station could stay silent after a pause, or stop just after it was started.
 - Holding a song and then sliding no longer queues it under its menu.
-- LocalSend: declining, or leaving the page just as the last file arrived, could show an error on
-  the sending device.
 - Podcast feeds with a bare "&" or older text encodings can be added, and a podcast download that
   resumes no longer joins two different versions of a file.
 - A downloaded update is checked again just before it is installed, and a damaged `r1.upt` can no

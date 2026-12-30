@@ -2418,6 +2418,8 @@ static void bind(bool reread_heart) {
 		/* A stream's logo says the service: its name alone ("Spotify", no rate yet) is not repeated. */
 		logo_t logo = service_logo(np.path);
 		if (logo.glyph && !np.codec[0] && !np.rate && !np.bits && !strchr(np.badge, ' ')) shown[0] = '\0';
+		printf("np: badge codec='%s' raw='%s' rate=%u bits=%u dsd=%d dop=%d fmt='%s' shown='%s'\n",
+			np.codec, np.badge, (unsigned)np.rate, (unsigned)np.bits, (int)np.dsd, (int)np.dop, fmt, shown);
 		place_badge(shown, logo);
 		snprintf(np.bound_path, sizeof np.bound_path, "%s", np.path);
 		np.bound = true;

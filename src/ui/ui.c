@@ -1188,12 +1188,8 @@ void ui_create(library_t *lib, userdata_t *ud, const ui_actions_t *act) {
 	ambient_page_create();
 	spotify_page_create();
 	sp_lists_create();
-<<<<<<< HEAD
 	sp_search_create();
 	ytm_page_create(SCR_YTM);
-=======
-	ytm_page_create(SCR_YTM);
->>>>>>> 5fc1b60 (feat(ui): round-2 fixes and UI options (coverflow/corners/accent/np/ytm/lyrics))
 	dac_create();
 	eqedit_create();
 	statusbar_create(scr); /* over the nav pages, under the mini player and Now Playing */

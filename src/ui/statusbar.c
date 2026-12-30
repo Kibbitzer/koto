@@ -12,13 +12,16 @@
 #include "src/ui/theme.h"
 
 static int sb_margin_right(void) {
-	int m = 6 + corners_radius() / 4;
-	if (m < 6) m = 6;
-	if (m > 20) m = 20;
+	int m = 10 + corners_radius() / 4;
+	if (m < 10) m = 10;
+	if (m > 24) m = 24;
 	return m;
 }
 static int sb_margin_left(void) {
-	return sb_margin_right();
+	int m = 12 + corners_radius() / 4; /* slightly larger: keep away from edge (asymmetric) */
+	if (m < 12) m = 12;
+	if (m > 24) m = 24;
+	return m;
 }
 #define LEFT_X (sb_margin_left())
 #define RIGHT_X (480 - sb_margin_right())

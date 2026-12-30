@@ -124,6 +124,29 @@ static double contrast(double a, double b) {
 	return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
 }
 
+static void test_backdrop_accent_color(void) {
+	static uint16_t thumb[160 * 160];
+	for (int i = 0; i < 160 * 160; i++) thumb[i] = 0xFFFF;
+	CHECK(backdrop_accent_color(thumb) == 0);
+	for (int i = 0; i < 160 * 160; i++) thumb[i] = 0x0000;
+	CHECK(backdrop_accent_color(thumb) == 0);
+	for (int y = 0; y < 160; y++)
+		for (int x = 0; x < 160; x++)
+			thumb[y * 160 + x] = rgb565(x * 255 / 159, x * 255 / 159, x * 255 / 159);
+	CHECK(backdrop_accent_color(thumb) == 0);
+	for (int y = 0; y < 160; y++)
+		for (int x = 0; x < 160; x++) {
+			if (x < 27 && y < 27) thumb[y * 160 + x] = rgb565(230, 120, 30);
+			else if ((x + y) % 3 == 0) thumb[y * 160 + x] = 0xFFFF;
+			else if ((x + y) % 3 == 1) thumb[y * 160 + x] = 0x0000;
+			else thumb[y * 160 + x] = rgb565(128, 128, 128);
+		}
+	uint32_t a = backdrop_accent_color(thumb);
+	int r = (a >> 16) & 255, g = (a >> 8) & 255, b = a & 255;
+	CHECK(a != 0);
+	CHECK(r > 120 && g < r && b < g);
+}
+
 static void test_backdrop_tint_contrast(void) {
 	static uint16_t thumb[160 * 160];
 	static backdrop_small_t small;
@@ -1757,6 +1780,7 @@ void run_backdrop_tests(void) {
 	RUN(test_backdrop_upscale_finish);
 	RUN(test_backdrop_tint_contrast);
 	RUN(test_backdrop_tint_over);
+	RUN(test_backdrop_accent_color);
 	RUN(test_backdrop_fade);
 	RUN(test_backdrop_key_change);
 	RUN(test_pagebg_build);

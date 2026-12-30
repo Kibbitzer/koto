@@ -211,6 +211,29 @@ lv_obj_t *lyricsview_obj(const lyricsview_t *v) {
 	return v->frame;
 }
 
+void lyricsview_resize(lyricsview_t *v, int32_t y, int32_t h) {
+	if (!v) return;
+	if (v->h == h && lv_obj_get_y(v->frame) == y) return;
+	v->h = h;
+	lv_obj_set_y(v->frame, y);
+	lv_obj_set_height(v->frame, h);
+	lv_obj_set_height(v->box, h);
+	lv_obj_set_y(v->fade[1].img, h - FADE_BOTTOM);
+	int32_t lh = lv_font_get_line_height(type_body);
+	if (v->lrc.n == 0) {
+		lv_obj_set_style_pad_top(v->box, (v->h - lh) / 2, 0);
+		lv_obj_set_style_pad_bottom(v->box, 0, 0);
+	} else if (v->synced) {
+		lv_obj_set_style_pad_top(v->box, v->h / 3, 0);
+		lv_obj_set_style_pad_bottom(v->box, v->h - v->h / 3, 0);
+	} else {
+		lv_obj_set_style_pad_top(v->box, FADE_TOP, 0);
+		lv_obj_set_style_pad_bottom(v->box, FADE_BOTTOM, 0);
+	}
+	lv_obj_update_layout(v->box);
+	update(v);
+}
+
 static lv_obj_t *line(lyricsview_t *v, const char *text, lv_opa_t opa) {
 	lv_obj_t *l = lv_label_create(v->box);
 	lv_obj_add_style(l, &v->row, 0);

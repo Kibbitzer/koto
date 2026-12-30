@@ -25,12 +25,12 @@ extern int flow_h, flow_cover;
 /* Ignored past FLOW_H_MAX or FLOW_COVER_MAX, or for a cover not a multiple of 4. */
 void flow_set_layout(int h, int cover);
 
-/* A cover made ready to draw: stored by row (the renderer walks the stage's rows), with copies half and a quarter as
- * tall for a cover tipped away (they would shimmer sampled from the whole). */
+/* A cover made ready to draw: stored row-major, `w[level]` rows (the main axis, mipped) by `h` columns (the cross
+ * axis, full size). Vertical: main = height (tall mips); horizontal: main = width (wide mips). */
 typedef struct {
 	const uint16_t *px[FLOW_LEVELS];
-	int w[FLOW_LEVELS]; /* rows */
-	int h, levels;      /* h: pixels a row */
+	int w[FLOW_LEVELS]; /* main-axis rows (mipped) */
+	int h, levels;      /* h: cross-axis columns */
 } flow_tex_t;
 
 typedef struct {
@@ -42,6 +42,7 @@ typedef struct {
 /* The bytes flow_tex_make fills for an s x s cover (s a multiple of 4). */
 size_t flow_tex_bytes(int s);
 void flow_tex_make(flow_tex_t *t, const uint16_t *src, int s, uint16_t *mem);
+void flow_tex_make_h(flow_tex_t *t, const uint16_t *src, int s, uint16_t *mem);
 /* A cover of one colour: no memory but *px, which must outlive t. */
 void flow_tex_flat(flow_tex_t *t, const uint16_t *px);
 /* The whole stage (FLOW_W x FLOW_H, stride FLOW_W): n cards in any order (at most 2 * FLOW_REACH + 1) over bg. The

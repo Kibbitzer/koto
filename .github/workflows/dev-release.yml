@@ -1,0 +1,114 @@
+name: Dev release
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RUST_TOOLCHAIN: nightly-2026-10-18
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools genisoimage p7zip-full fakeroot qemu-user python3-pytest python3-cryptography autoconf automake libtool gettext openssl pkg-config libsdl2-dev
+
+      - name: Cache toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/x-tools/mipsel-r1-linux-gnu
+            ~/.cache/r1player-ctng
+          key: toolchain-${{ runner.os }}-v1
+
+      - name: Seed GMP tarball
+        run: |
+          set -e
+          dir="$HOME/.cache/r1player-ctng/src"
+          tarball="$dir/gmp-6.2.1.tar.xz"
+          mkdir -p "$dir"
+          if ! printf '%s  %s\n' "c99be0950a1d05a0297d65641dd35b75b74466f7bf03c9e8a99895a3b2f9a0856cd17887738fa51cf7499781b65c049769271cbcb77d057d2e9f1ec52e07dd84" "$tarball" | sha512sum -c - >/dev/null 2>&1; then
+            rm -f "$tarball"
+            curl -fsSL --retry 5 -o "$tarball" https://gmplib.org/download/gmp/gmp-6.2.1.tar.xz
+            printf '%s  %s\n' "c99be0950a1d05a0297d65641dd35b75b74466f7bf03c9e8a99895a3b2f9a0856cd17887738fa51cf7499781b65c049769271cbcb77d057d2e9f1ec52e07dd84" "$tarball" | sha512sum -c -
+          fi
+
+      - name: Build toolchain if missing
+        run: |
+          if [ ! -x "$HOME/x-tools/mipsel-r1-linux-gnu/bin/mipsel-r1-linux-gnu-gcc" ]; then
+            ./toolchain/build.sh
+          fi
+
+      - name: Download stock firmware
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/r1-2.0.upt" https://github.com/Kibbitzer/koto/releases/download/stock-r1-2.0/r1-2.0.upt
+
+      - name: Cache sysroot
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/sysroot
+            ~/.cache/r1player-sysroot
+          key: sysroot-${{ runner.os }}-v1
+
+      - name: Build sysroot if missing
+        run: |
+          if [ ! -d build/sysroot/usr/include/alsa ]; then
+            make sysroot R1_STOCK_UPT="$RUNNER_TEMP/r1-2.0.upt"
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rust-src
+
+      - name: Compute version
+        run: echo "VERSION=0.10.${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: Create tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          TAG="v${VERSION}"
+          if git rev-parse "${TAG}" >/dev/null 2>&1; then
+            echo "tag ${TAG} already exists"
+          else
+            git tag -a "${TAG}" -m "dev build ${VERSION}"
+          fi
+          echo "TAG=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Build image
+        run: make image ALLOW_DIRTY=1 ALLOW_NO_KEYS=1 R1_STOCK_UPT="$RUNNER_TEMP/r1-2.0.upt"
+
+      - name: Sign release
+        env:
+          KOTO_UPDATE_KEY_CONTENT: ${{ secrets.KOTO_UPDATE_KEY }}
+        run: |
+          printf '%s\n' "$KOTO_UPDATE_KEY_CONTENT" > "$RUNNER_TEMP/koto-update-key.pem"
+          chmod 600 "$RUNNER_TEMP/koto-update-key.pem"
+          KOTO_UPDATE_KEY="$RUNNER_TEMP/koto-update-key.pem" python3 tools/release.py sign --image build/koto.upt --version "$VERSION" --out build/release
+
+      - name: Push tag
+        run: git push origin "${TAG}"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${TAG}" build/release/r1.upt build/release/update.txt \
+            --title "dev build ${VERSION}" \
+            --notes "Automated dev firmware build ${VERSION}." \
+            --repo "${{ github.repository }}"

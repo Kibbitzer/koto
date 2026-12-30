@@ -71,6 +71,42 @@ void flow_tex_make(flow_tex_t *t, const uint16_t *src, int s, uint16_t *mem) {
 	}
 }
 
+void flow_tex_make_h(flow_tex_t *t, const uint16_t *src, int s, uint16_t *mem) {
+	/* Transpose so the main axis (width) becomes the row dimension, then mip it like the vertical builder. */
+	for (int x = 0; x < s; x++)
+		for (int y = 0; y < s; y++)
+			mem[x * s + y] = src[y * s + x];
+	t->h = s;
+	t->levels = FLOW_LEVELS;
+	t->px[0] = mem;
+	t->w[0] = s;
+	uint16_t *d = mem + s * s;
+	bool aligned = ((uintptr_t)mem & 3) == 0 && (s & 1) == 0;
+	for (int l = 1; l < FLOW_LEVELS; l++) {
+		const uint16_t *a = t->px[l - 1];
+		t->px[l] = d;
+		t->w[l] = t->w[l - 1] / 2;
+		if (aligned) {
+			int words = s / 2;
+			for (int x = 0; x < t->w[l]; x++, a += 2 * s, d += s) {
+				for (int y = 0; y < words; y++) {
+					uint32_t u, v;
+					memcpy(&u, a + 2 * y, sizeof u);
+					memcpy(&v, a + s + 2 * y, sizeof v);
+					uint32_t out = (u & v) + (((u ^ v) & 0xF7DEF7DEu) >> 1);
+					memcpy(d + 2 * y, &out, sizeof out);
+				}
+			}
+		} else {
+			for (int x = 0; x < t->w[l]; x++, a += 2 * s)
+				for (int y = 0; y < s; y++) {
+					uint16_t p = a[y], q = a[y + s];
+					*d++ = (uint16_t)((p & q) + (((p ^ q) & 0xF7DE) >> 1));
+				}
+		}
+	}
+}
+
 void flow_tex_flat(flow_tex_t *t, const uint16_t *px) {
 	*t = (flow_tex_t){.px = {px}, .w = {1}, .h = 1, .levels = 1};
 }
@@ -484,28 +520,228 @@ static inline uint16_t shade_h(uint16_t c, uint32_t light) {
 	return (uint16_t)(v | v >> 16);
 }
 
-/* Horizontal: main axis = screen X (scroll), cross axis = screen Y.
- * Keep art upright: screen X -> cover X (perspective), screen Y -> cover Y.
- * Render columns into column-major scratch (contiguous writes), then blit rows contiguously. */
+static inline uint16_t texel_h(placed_h_t *q, const uint16_t *src, int y, int32_t top16) {
+	int32_t dx16 = y * 16 + 8 - top16;
+	int vi = dx16 <= 0 ? 0 : (int)((uint32_t)dx16 * (q->step >> 4) >> 16);
+	if (vi >= q->tex->h) vi = q->tex->h - 1;
+	if (vi < 0) vi = 0;
+	return shade(src[vi], (q->light + 8) >> 4);
+}
+
+/* Texture row for the horizontal orientation: main axis = width, so a mip row is `u * th` long. */
+static const uint16_t *texture_row_h(const placed_h_t *q, float un, uint16_t *tmp) {
+	const flow_tex_t *t = q->tex;
+	int w = t->w[q->level];
+	float pos = un * w;
+	int u = (int)pos;
+	u = u < 0 ? 0 : u >= w ? w - 1 : u;
+	const uint16_t *src = t->px[q->level] + (size_t)u * t->h;
+	if (!q->filter) return src;
+	float delta = pos - (u + 0.5f);
+	int next = u + (delta < 0 ? -1 : 1);
+	if (next < 0 || next >= w) return src;
+	uint32_t a = (uint32_t)(fabsf(delta) * q->filter * 32 + 0.5f);
+	if (!a) return src;
+	const uint16_t *other = t->px[q->level] + (size_t)next * t->h;
+	const uint32_t half = (16u << 21) | (16u << 11) | 16u;
+	for (int x = 0; x < t->h; x++) tmp[x] = mix32(SPREAD(src[x]), other[x], a, half);
+	return tmp;
+}
+
+static void body_h(uint16_t *dst, int x, int y0, int y1, const uint16_t *src, uint32_t v0, uint32_t step, uint32_t light, int th) {
+	uint16_t *d = dst + (size_t)y0 * FLOW_W + x;
+	if (light >= FULL_LIGHT) {
+		if (step == 1u << 16) {
+			int vi0 = (int)(v0 >> 16);
+			for (int y = y0; y < y1; y++) {
+				int vi = vi0 + (y - y0);
+				if (vi < 0) vi = 0;
+				if (vi >= th) vi = th - 1;
+				*d = src[vi];
+				d += FLOW_W;
+			}
+		} else {
+			uint32_t v = v0;
+			for (int y = y0; y < y1; y++, v += step) {
+				int vi = (int)(v >> 16);
+				if (vi < 0) vi = 0;
+				if (vi >= th) vi = th - 1;
+				*d = src[vi];
+				d += FLOW_W;
+			}
+		}
+		return;
+	}
+	if (!(light & 15)) {
+		uint32_t ll = light >> 4;
+		uint32_t v = v0;
+		for (int y = y0; y < y1; y++, v += step) {
+			int vi = (int)(v >> 16);
+			if (vi < 0) vi = 0;
+			if (vi >= th) vi = th - 1;
+			*d = shade_h(src[vi], ll);
+			d += FLOW_W;
+		}
+		return;
+	}
+	uint32_t v = v0;
+	for (int y = y0; y < y1; y++, v += step) {
+		int vi = (int)(v >> 16);
+		if (vi < 0) vi = 0;
+		if (vi >= th) vi = th - 1;
+		*d = shade_h(src[vi], (light + bayer[y & 3][x & 3]) >> 4);
+		d += FLOW_W;
+	}
+}
+
+static bool card_is_corner_h(placed_h_t *q, int x) {
+	if (x < q->l || x >= q->r || !q->tex) return false;
+	float den = q->den0 + q->den * x;
+	int32_t h16 = (int32_t)(q->high * den * 16 + 0.5f);
+	if (h16 < 16) return false;
+	const flow_tex_t *t = q->tex;
+	int tw = t->w[q->level];
+	float un = (q->num0 + q->num * x) / den + 0.5f;
+	int u = (int)(un * (float)tw);
+	if (u < 0) u = 0;
+	if (u >= tw) u = tw - 1;
+	int corner = (int)(CORNER_R * ((float)h16 / 16.0f / (float)FLOW_COVER) + 0.5f);
+	float edge_u_px = (u < tw / 2 ? (u + 0.5f) : ((float)tw - 0.5f - (float)u)) * ((float)h16 / 16.0f / (float)tw);
+	return corner > 1 && edge_u_px < (float)corner;
+}
+
+static void draw_card_col(uint16_t *dst, placed_h_t *q, int x) {
+	float den = q->den0 + q->den * x;
+	int32_t h16 = (int32_t)(q->high * den * 16 + 0.5f);
+	if (h16 < 16) return;
+	int32_t top16 = (int32_t)(HCENTRE_C * 16) - h16 / 2;
+	int32_t foot16 = top16 + h16;
+	int y0 = (top16 + 15) >> 4;
+	int y1 = foot16 >> 4;
+	if (y0 < 0) y0 = 0;
+	if (y1 > FLOW_H) y1 = FLOW_H;
+	if (y0 >= y1) return;
+
+	const flow_tex_t *t = q->tex;
+	int tw = t->w[q->level];
+	int th = t->h;
+	float un = (q->num0 + q->num * x) / den + 0.5f;
+	uint16_t tmp[FLOW_COVER_MAX];
+	const uint16_t *src = texture_row_h(q, un, tmp);
+	row_step_h(q, h16);
+	const uint32_t step = q->step;
+
+	int u = (int)(un * (float)tw);
+	if (u < 0) u = 0;
+	if (u >= tw) u = tw - 1;
+	int corner = (int)(CORNER_R * ((float)h16 / 16.0f / (float)FLOW_COVER) + 0.5f);
+	float edge_u_px = (u < tw / 2 ? (u + 0.5f) : ((float)tw - 0.5f - (float)u)) * ((float)h16 / 16.0f / (float)tw);
+	bool do_corner = corner > 1 && edge_u_px < (float)corner;
+
+	if (!do_corner) {
+		uint32_t v0 = (uint32_t)(y0 * 16 - top16 + 8) * (step >> 4);
+		body_h(dst, x, y0, y1, src, v0, step, q->light, th);
+		/* fractional top/bottom edge blending */
+		int over = (top16 + 15) >> 4;
+		int part = over * 16 - top16;
+		if (part && over > 0 && over - 1 < FLOW_H)
+			dst[(size_t)(over - 1) * FLOW_W + x] = blend32(shade(src[0], (q->light + 8) >> 4), dst[(size_t)(over - 1) * FLOW_W + x], (uint32_t)(part * 2));
+		part = foot16 & 15;
+		if (part && y1 >= 0 && y1 < FLOW_H)
+			dst[(size_t)y1 * FLOW_W + x] = blend32(shade(src[th - 1], (q->light + 8) >> 4), dst[(size_t)y1 * FLOW_W + x], (uint32_t)(part * 2));
+		return;
+	}
+
+	/* Rounded corner column: 2D SDF over the cross axis. */
+	float cx = (float)corner - edge_u_px;
+	float cx2 = cx * cx;
+	float w_scr = (float)h16 / 16.0f;
+	float inv_h = (float)FLOW_COVER / w_scr;
+	float half_aa = 0.5f * inv_h;
+	float r_in = (float)corner - half_aa;
+	float r_out = (float)corner + half_aa;
+	if (r_in < 0) r_in = 0;
+	float r_in2 = r_in * r_in;
+	float r_out2 = r_out * r_out;
+	float inv_band = r_out2 > r_in2 ? 32.0f / (r_out2 - r_in2) : 32.0f;
+	float y_top = (float)top16 * (1.0f / 16.0f);
+	float y_bot = (float)foot16 * (1.0f / 16.0f);
+	float cap_px = (corner + half_aa) * w_scr * (1.0f / (float)FLOW_COVER);
+
+	int t0 = (int)floorf(y_top - 0.5f);
+	int t1 = (int)ceilf(y_top + cap_px);
+	int b0 = (int)floorf(y_bot - cap_px);
+	int b1 = (int)ceilf(y_bot + 0.5f);
+	if (t0 < 0) t0 = 0;
+	if (b1 > FLOW_H) b1 = FLOW_H;
+	if (t1 > b0) t1 = b0 = (t0 + b1) / 2;
+	if (t1 > FLOW_H) t1 = FLOW_H;
+	if (b0 < 0) b0 = 0;
+
+	for (int y = t0; y < t1; y++) { /* top corner */
+		float dv = ((float)y + 0.5f - y_top) * inv_h;
+		float cy = (float)corner - dv;
+		float r2 = cx2 + (cy > 0 ? cy * cy : 0);
+		if (r2 >= r_out2) continue;
+		uint16_t fg = texel_h(q, src, y, top16);
+		if (r2 <= r_in2) dst[(size_t)y * FLOW_W + x] = fg;
+		else {
+			uint32_t cov = (uint32_t)((r_out2 - r2) * inv_band);
+			if (cov > 32) cov = 32;
+			if (cov) dst[(size_t)y * FLOW_W + x] = blend32(fg, dst[(size_t)y * FLOW_W + x], cov);
+		}
+	}
+	if (t1 < b0) { /* opaque middle */
+		uint32_t v0 = (uint32_t)(t1 * 16 - top16 + 8) * (step >> 4);
+		body_h(dst, x, t1, b0, src, v0, step, q->light, th);
+	}
+	for (int y = b0; y < b1; y++) { /* bottom corner */
+		float dv = (y_bot - ((float)y + 0.5f)) * inv_h;
+		float cy = (float)corner - dv;
+		float r2 = cx2 + (cy > 0 ? cy * cy : 0);
+		if (r2 >= r_out2) continue;
+		uint16_t fg = texel_h(q, src, y, top16);
+		if (r2 <= r_in2) dst[(size_t)y * FLOW_W + x] = fg;
+		else {
+			uint32_t cov = (uint32_t)((r_out2 - r2) * inv_band);
+			if (cov > 32) cov = 32;
+			if (cov) dst[(size_t)y * FLOW_W + x] = blend32(fg, dst[(size_t)y * FLOW_W + x], cov);
+		}
+	}
+}
+
+/* shade_edge needs q as placed_t*; horizontal uses placed_h_t. Provide a small adapter by calling shade with light. */
+/* (blend uses shade_edge in vertical; here we inline shade via q->light where needed.) */
+
+/* Horizontal: main axis = screen X (scroll), cross axis = screen Y. */
 void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 	dim_to = SPREAD(bg);
 	side_dim = (bg >> 5 & 0x3F) >= 32 ? SIDE_DIM_LIGHT : SIDE_DIM;
 	placed_h_t ps[MAX_CARDS];
 	int np = place_h(ps, cards, n);
-	static uint16_t *sbuf;
-	static size_t sbuf_n;
-	size_t need = (size_t)FLOW_W * (size_t)FLOW_H;
-	if (sbuf_n != need) {
-		uint16_t *nb = (uint16_t *)realloc(sbuf, need * sizeof *sbuf);
-		if (!nb) return;
-		sbuf = nb;
-		sbuf_n = need;
+	for (int y = 0; y < FLOW_H; y++) {
+		uint16_t *row = dst + (size_t)y * FLOW_W;
+		for (int x = 0; x < FLOW_W; x++) row[x] = bg;
 	}
 	for (int x = 0; x < FLOW_W; x++) {
-		uint16_t *col = sbuf + (size_t)x * FLOW_H;
-		for (int y = 0; y < FLOW_H; y++) col[y] = bg;
 		bool swap = swap_front_h(ps, np, x);
-		int left_cov = HCENTRE_C, right_cov = HCENTRE_C;
+		/* corner column? */
+		bool corner_col = false;
+		if (CORNER_R > 0) {
+			for (int i = 0; i < np; i++) {
+				placed_h_t *q = &ps[swap && i < 2 ? 1 - i : i];
+				if (card_is_corner_h(q, x)) { corner_col = true; break; }
+			}
+		}
+		if (corner_col) {
+			for (int y = 0; y < FLOW_H; y++) dst[(size_t)y * FLOW_W + x] = bg;
+			for (int j = np - 1; j >= 0; j--) {
+				placed_h_t *q = &ps[swap && j < 2 ? 1 - j : j];
+				if (x >= q->l && x < q->r && q->tex) draw_card_col(dst, q, x);
+			}
+			continue;
+		}
+		int top_cov = HCENTRE_C, bot_cov = HCENTRE_C;
 		bool cov_none = true;
 		for (int i = 0; i < np; i++) {
 			placed_h_t *q = &ps[swap && i < 2 ? 1 - i : i];
@@ -518,67 +754,49 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 			int y1 = (top16 + h16) >> 4;
 			if (y0 < 0) y0 = 0;
 			if (y1 > FLOW_H) y1 = FLOW_H;
-			if (!cov_none && y0 >= left_cov && y1 <= right_cov) continue;
+			if (!cov_none && y0 >= top_cov && y1 <= bot_cov) continue;
 
-			/* cover X from screen X (perspective), cover Y from screen Y (linear) */
 			float un = (q->num0 + q->num * x) / den + 0.5f;
 			const flow_tex_t *t = q->tex;
 			int tw = t->w[q->level];
 			int th = t->h;
-			int u = (int)(un * tw);
+			int u = (int)(un * (float)tw);
 			if (u < 0) u = 0;
 			if (u >= tw) u = tw - 1;
 
 			row_step_h(q, h16);
 			const uint32_t step = q->step;
-			uint32_t v0 = (uint32_t)(y0 * 16 - top16 + 8) * (step >> 4);
-			int upto = cov_none ? y1 : (left_cov < y1 ? left_cov : y1);
-			uint32_t light = q->light >= FULL_LIGHT ? 32 : ((uint32_t)q->light + 8) >> 4;
-			int corner = (int)(CORNER_R * ((float)h16 / 16.0f / (float)FLOW_COVER) + 0.5f);
-			float edge_u_px = (u < tw / 2 ? (u + 0.5f) : (tw - 0.5f - u)) * ((float)h16 / 16.0f / (float)tw);
-			for (int y = y0; y < upto; y++, v0 += step) {
-				int vi = (int)(v0 >> 16);
-				if (vi < 0) vi = 0;
-				if (vi >= th) vi = th - 1;
-				if (corner > 1 && edge_u_px < (float)corner) {
-					int dy = y - y0; int dy2 = y1 - 1 - y; if (dy2 < dy) dy = dy2;
-					if (dy < corner) {
-						float cx = (float)corner - edge_u_px;
-						float cy = (float)corner - (float)dy;
-						if (cx * cx + cy * cy > (float)(corner * corner)) continue;
-					}
-				}
-				uint16_t c = t->px[q->level][vi * tw + u];
-				col[y] = (light >= 32) ? c : shade_h(c, light);
+
+			uint16_t tmp[FLOW_COVER_MAX];
+			const uint16_t *src = texture_row_h(q, un, tmp);
+
+			int upto = cov_none ? y1 : (top_cov < y1 ? top_cov : y1);
+			int from = (!cov_none && bot_cov > y0) ? bot_cov : y0;
+
+			if (y0 < upto) {
+				uint32_t v0 = (uint32_t)(y0 * 16 - top16 + 8) * (step >> 4);
+				body_h(dst, x, y0, upto, src, v0, step, q->light, th);
 			}
-			if (!cov_none) {
-				int from = right_cov > y0 ? right_cov : y0;
+			if (!cov_none && from < y1) {
 				uint32_t vv = (uint32_t)(from * 16 - top16 + 8) * (step >> 4);
-				for (int y = from; y < y1; y++, vv += step) {
-					int vi = (int)(vv >> 16);
-					if (vi < 0) vi = 0;
-					if (vi >= th) vi = th - 1;
-					if (corner > 1 && edge_u_px < (float)corner) {
-						int dy = y - y0; int dy2 = y1 - 1 - y; if (dy2 < dy) dy = dy2;
-						if (dy < corner) {
-							float cx = (float)corner - edge_u_px;
-							float cy = (float)corner - (float)dy;
-							if (cx * cx + cy * cy > (float)(corner * corner)) continue;
-						}
-					}
-					uint16_t c = t->px[q->level][vi * tw + u];
-					col[y] = (light >= 32) ? c : shade_h(c, light);
-				}
+				body_h(dst, x, from, y1, src, vv, step, q->light, th);
 			}
-			if (cov_none || y0 < left_cov) left_cov = y0;
-			if (cov_none || y1 > right_cov) right_cov = y1;
+			/* fractional top/bottom edge blending */
+			{
+				int32_t foot16 = top16 + h16;
+				int over = (top16 + 15) >> 4;
+				int part = over * 16 - top16;
+				if (part && over > 0 && (cov_none || over - 1 < top_cov) && over - 1 < FLOW_H)
+					dst[(size_t)(over - 1) * FLOW_W + x] = blend32(shade(src[0], (q->light + 8) >> 4), dst[(size_t)(over - 1) * FLOW_W + x], (uint32_t)(part * 2));
+				part = foot16 & 15;
+				if (part && y1 < FLOW_H && (cov_none || y1 >= bot_cov))
+					dst[(size_t)y1 * FLOW_W + x] = blend32(shade(src[th - 1], (q->light + 8) >> 4), dst[(size_t)y1 * FLOW_W + x], (uint32_t)(part * 2));
+			}
+
+			if (cov_none || y0 < top_cov) top_cov = y0;
+			if (cov_none || y1 > bot_cov) bot_cov = y1;
 			cov_none = false;
 		}
-	}
-	for (int y = 0; y < FLOW_H; y++) {
-		uint16_t *row = dst + (size_t)y * FLOW_W;
-		const uint16_t *s = sbuf + y;
-		for (int x = 0; x < FLOW_W; x++, s += FLOW_H) row[x] = *s;
 	}
 }
 

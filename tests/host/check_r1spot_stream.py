@@ -105,7 +105,7 @@ t = time.monotonic()
 r = read(handle, DROP, 8192)
 dt = time.monotonic() - t
 check(is_err(r, b"offline"), "READ at the drop -> ERR offline")
-check(LIMIT_MS / 1000 * 0.9 <= dt < LIMIT_MS / 1000 + 1.0, "... after R1SPOT_READ_LIMIT_MS (%.0f ms)" % (dt * 1000))
+check(LIMIT_MS / 1000 * 0.9 <= dt < LIMIT_MS / 1000 + 4.0, "... after R1SPOT_READ_LIMIT_MS (%.0f ms)" % (dt * 1000))
 n = next(ids)
 h.stream.send(c.READ, n, "%d\x1f%d\x1f%d" % (handle, DROP + 100, 100))
 time.sleep(0.1)

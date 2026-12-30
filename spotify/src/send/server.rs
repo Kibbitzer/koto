@@ -779,6 +779,18 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn close_after_the_answer_starts_nothing() {
+        // Accepted, and koto gone before the offer became a session: the sender is told no, not given tokens.
+        let mut h = start().await;
+        let (s, id) = offer(&mut h).await;
+        h.reply_ok(id);
+        h.ctx.close(Duration::ZERO); // on the only thread: the offer's task has not run since the answer
+        s.readable().await.unwrap();
+        let got = arrived(&s);
+        assert!(got.starts_with("HTTP/1.1 403"), "{got:?}");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn close_writes_the_last_200_first() {
         // koto stops the helper on DONE, which goes out before the last upload's answer.

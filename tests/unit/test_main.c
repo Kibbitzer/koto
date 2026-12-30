@@ -125,16 +125,26 @@ void run_amblogic_tests(void);
 void run_recapsnd_tests(void);
 void run_lang_tests(void);
 
+#define OWED_MAX_NS 2000000000LL
+
 int64_t test_now_ms(void) {
 	static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-	static int64_t wall, now; /* ns */
+	static int64_t wall, now, owed; /* ns */
 	struct timespec ts;
 	pthread_mutex_lock(&mu);
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	int64_t t = (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 	if (t - wall >= 1000000) { /* the /proc walk once a ms at most */
 		int64_t waited = (int64_t)corewait_since(0, NULL), passed = wall ? t - wall : 0;
-		if (passed > waited) now += passed - waited; /* several threads may wait at once: never back */
+		/* The kernel counts a wait once it is over, so one may be longer than what has passed since the last look:
+		 * the clock stands still for the rest of it. Never back, and never for long: several threads may have
+		 * waited at once. */
+		owed += waited;
+		if (owed > OWED_MAX_NS + passed) owed = OWED_MAX_NS + passed;
+		int64_t off = owed < passed ? owed : passed;
+		owed -= off;
+		if (wall) now += passed - off;
+		else owed = 0;
 		wall = t;
 	}
 	t = now / 1000000;

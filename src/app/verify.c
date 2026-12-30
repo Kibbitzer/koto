@@ -875,16 +875,15 @@ static bool unread(void) {
 
 /* The wait's time is up: longer by what koto's other threads and its helpers have waited for a core since it began?
  * Not between the parts of a hold or a double press, which the script itself times. */
-static bool wait_more(void) {
-	if (v.ms < WAIT_MORE_MIN_MS) return false;
+static void wait_more(void) {
+	if (v.ms < WAIT_MORE_MIN_MS) return;
 	const char *next = v.next < v.n ? v.lines[v.next] : "";
-	if (strncmp(next, "key ", 4) == 0 || strncmp(next, "finger ", 7) == 0) return false;
+	if (strncmp(next, "key ", 4) == 0 || strncmp(next, "finger ", 7) == 0) return;
 	uint32_t ms = (uint32_t)(corewait_since(getpid(), SCAN_THREAD) / 1000000u);
 	if (ms > WAIT_MORE_MAX_MS - v.more) ms = WAIT_MORE_MAX_MS - v.more;
 	v.more += ms;
 	if (ms) ui_toast_more(ms); /* what the wait is there to see stays as much longer */
 	v.dur += ms;
-	return ms > 0;
 }
 
 static void put_be32(FILE *f, uint32_t x) {
@@ -1502,15 +1501,15 @@ static void step(lv_timer_t *t) {
 		fflush(stdout);
 		v.dur = 0;
 	}
-	if (v.act == ACT_WAIT && v.dur > 0 && lv_tick_elaps(v.t0) >= v.dur && !wait_more() && unread()) {
-		lv_timer_set_period(t, STEP_MS);
-		return;
-	}
+	if (v.act == ACT_WAIT && v.dur > 0 && lv_tick_elaps(v.t0) >= v.dur) wait_more();
 	if (v.act != ACT_NONE && lv_tick_elaps(v.t0) < v.dur) {
 		if (v.act == ACT_WAIT) lv_timer_set_period(t, v.dur - lv_tick_elaps(v.t0)); /* the rest of it */
 		return;
 	}
-	if (v.act != ACT_NONE && v.act != ACT_WAIT && unread()) return;
+	if (v.act != ACT_NONE && (v.act != ACT_WAIT || v.dur > 0) && unread()) {
+		if (v.act == ACT_WAIT) lv_timer_set_period(t, STEP_MS);
+		return;
+	}
 	if (v.act == ACT_WAIT) {
 		lv_timer_set_period(t, STEP_MS);
 		if (v.sdl_timer) lv_timer_resume(v.sdl_timer);

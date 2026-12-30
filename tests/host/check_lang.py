@@ -82,23 +82,22 @@ class Rig:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("R1_")}
         self.env.update(SDL_VIDEODRIVER="dummy", R1_PCM="null", R1_KEYS="/nonexistent", R1_NO_REEXEC="1")
         self.scan(self.card, self.db)
-        self.count = 0
 
     def scan(self, card, db):
-        code, out = run([str(BIN), "--scan"], dict(self.env, R1_LIBRARY_ROOT=str(card), R1_LIBRARY_DB=str(db)), 120)
+        code, out = run([str(BIN), "--scan"], dict(self.env, R1_LIBRARY_ROOT=str(card), R1_LIBRARY_DB=str(db)))
         assert code == 0, f"scan failed\n{out}"
 
     def play(self, script, card=None, db=None, lang="pseudo"):
         """One koto run on a state directory of its own (settings.ini: setup.done=1, ui.lang); its output."""
-        self.count += 1
-        d = self.base / f"run{self.count}"
-        d.mkdir()
+        d = Path(tempfile.mkdtemp(prefix="run-", dir=self.base))  # the runs are side by side
         (d / "settings.ini").write_text("setup.done=1\n" + (f"ui.lang={lang}\n" if lang else ""))
         (d / "verify.txt").write_text("\n".join(["wait 300", "await scanned 30000", *script, "quit"]) + "\n")
         shutil.copy(db or self.db, d / "library.db")
         env = dict(self.env, R1_STATE_DIR=str(d), R1_VERIFY=str(d / "verify.txt"), R1_LIBRARY_DB=str(d / "library.db"),
                    R1_LIBRARY_ROOT=str(card or self.card))
-        return run([str(BIN)], env)[1]
+        out = run([str(BIN)], env)[1]
+        assert "await: timed out" not in out, f"a wait was never met\n{out}"
+        return out
 
 
 def ui_go_pages():

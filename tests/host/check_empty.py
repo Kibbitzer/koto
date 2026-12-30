@@ -37,6 +37,7 @@ class Rig:
         r = subprocess.run([str(BIN)], env=self.env, text=True, capture_output=True, timeout=300)
         out = r.stdout + r.stderr
         assert r.returncode == 0, out[-3000:]
+        assert "await: timed out" not in out and "waitfile: timeout" not in out, out[-3000:]
         dumps, now = [], set()
         for line in out.splitlines():
             if line == "dump: end":

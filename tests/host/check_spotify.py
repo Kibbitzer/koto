@@ -78,6 +78,7 @@ def run(command, env, timeout=300):
     if result.returncode:
         raise AssertionError(out)
     assert "verify: cannot read" not in out, f"a verify command is unknown\n{out}"
+    assert "await: timed out" not in out, f"a wait was never met\n{out}"
     return out
 
 

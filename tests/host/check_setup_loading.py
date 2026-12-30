@@ -52,6 +52,7 @@ def check(initial, change, expect_prompt, leave=False):
         run = subprocess.run([str(BIN)], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              timeout=300)
         out = run.stdout
+        assert "await: timed out" not in out, out
         if leave:
             assert run.returncode == 0 and out.count("dump: end") == 7 and "tapon: none" not in out, out
             _, listing, early, covers, home, progress, done, _ = out.split("dump: end")

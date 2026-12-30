@@ -24,6 +24,7 @@ def run(command, env, timeout=300):
     if r.returncode:
         raise AssertionError(out)
     assert "verify: cannot read" not in out, f"unknown verify command\n{out}"
+    assert "await: timed out" not in out, f"a wait was never met\n{out}"
     return out
 
 

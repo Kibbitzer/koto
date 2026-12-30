@@ -123,7 +123,7 @@ class Rig:
         finally:
             fifo.close()
         assert r.returncode == 0, f"exit {r.returncode}\n{r.stdout}"
-        assert "waitfile: timeout" not in r.stdout, r.stdout
+        assert "waitfile: timeout" not in r.stdout and "await: timed out" not in r.stdout, r.stdout
         assert "verify: cannot read" not in r.stdout, f"a verify command is unknown\n{r.stdout}"
         if not may_time_out:
             assert not re.search(r"^lastfmwait: .* timeout$", r.stdout, re.M), r.stdout

@@ -259,7 +259,7 @@ def check_lists_and_play(rig):
     out, _ = rig.play("play", [*TIDAL_PAGE, "wait 600", *listed("tidal:playlists"), "splist tidal:playlists",
                                *listed("tidal:albums"), "splist tidal:albums", *listed("tidal:album:9"),
                                "splist tidal:album:9", "spplay tidal:album:9 0", "await playing 1 30000", "np", "wait 400",
-                               "dump", "await playing 0 30000", "queue"], settings="ui.np=blur\n", env=server.env(), setup=save_account)
+                               "dump", "await playing 0 30000", "queue"], settings="ui.np=blur\n", env=server.env(), setup=save_account, paced=True)
     ls = splists(out)
     assert [t for _, t, _ in ls[1][2]] == ["Road"] and [t for _, t, _ in ls[3][2]] == ["Al"], f"lists: {ls}\n{out}"
     assert [i for i, _, _ in ls[5][2]] == ["101", "102", "103"], f"lists: the album {ls[5]}\n{out}"

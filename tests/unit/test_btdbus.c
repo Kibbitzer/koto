@@ -193,8 +193,14 @@ typedef struct {
 	bool done;
 	bool error;
 	char text[64];
-	long long at;
+	long long at, wall; /* test_now_ms, and the clock */
 } reply_t;
+
+static long long wall_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static void on_reply(DBusPendingCall *p, void *ud) {
 	reply_t *r = ud;
@@ -208,6 +214,7 @@ static void on_reply(DBusPendingCall *p, void *ud) {
 	}
 	dbus_message_unref(m);
 	r->at = test_now_ms();
+	r->wall = wall_ms();
 	r->done = true;
 }
 
@@ -251,11 +258,11 @@ static void test_btdbus_timeout(const char *addr) {
 	if (!a || !b) goto out;
 	btdbus_set_filter(a, on_call, NULL);
 	reply_t r = {0};
-	long long start = test_now_ms();
+	long long start = test_now_ms(), wall = wall_ms();
 	CHECK(call_async(b, a, "Silent", 200, &r));
 	run_until(l, &r.done, 1000);
 	CHECK(r.done && r.error && strcmp(r.text, DBUS_ERROR_NO_REPLY) == 0);
-	CHECK(r.at - start >= 150 && r.at - start < 1000);
+	CHECK(r.wall - wall >= 150 && r.at - start < 1000);
 out:
 	btdbus_close(a);
 	btdbus_close(b);

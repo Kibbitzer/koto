@@ -201,19 +201,25 @@ impl Ctx {
         }
     }
 
-    /// The offer `id` is still open (answered, and the sender has not cancelled since).
-    fn is_offering(&self, id: u32) -> bool {
-        matches!(self.lock().state, State::Offering { id: i, .. } if i == id)
+    /// The offer `id`, which koto took, can still go on: not once koto has gone (403), nor when the sender has
+    /// cancelled since (409).
+    fn still_open(&self, g: &Inner, id: u32) -> Result<(), StatusCode> {
+        if *self.stop.borrow() {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        match g.state {
+            State::Offering { id: i, .. } if i == id => Ok(()),
+            _ => Err(StatusCode::CONFLICT),
+        }
     }
 
-    /// The offer `id` becomes the running session `s`; false when it is no longer open (the sender cancelled).
-    fn start_session(&self, id: u32, s: &Arc<Session>) -> bool {
+    /// The offer `id` becomes the running session `s`, if it can still go on. `close` either sees the session or
+    /// has set `stop` before this looks.
+    fn start_session(&self, id: u32, s: &Arc<Session>) -> Result<(), StatusCode> {
         let mut g = self.lock();
-        if !matches!(g.state, State::Offering { id: i, .. } if i == id) {
-            return false;
-        }
+        self.still_open(&g, id)?;
         g.state = State::Running(s.clone());
-        true
+        Ok(())
     }
 
     /// `prepare-upload`: asks koto and waits for the answer; the session and its tokens when accepted, None
@@ -271,9 +277,8 @@ impl Ctx {
             }
         }
         if p.files.is_empty() {
-            if !self.is_offering(id) {
-                return Err(StatusCode::CONFLICT); // the sender cancelled as the answer came; the guard says GONE
-            }
+            let open = self.still_open(&self.lock(), id);
+            open?; // cancelled as the answer came: the guard, which locks too, says GONE
             guard.armed = false;
             eprintln!("r1send: offer {id}: every file exists: nothing to receive");
             self.send(wire::done(0, 0, "", &folder, skipped));
@@ -281,9 +286,7 @@ impl Ctx {
             return Ok(None);
         }
         let s = Arc::new(Session::new(peer, PathBuf::from(&folder), p, mode, skipped, self.out.clone()));
-        if !self.start_session(id, &s) {
-            return Err(StatusCode::CONFLICT); // as above
-        }
+        self.start_session(id, &s)?; // as above
         guard.armed = false;
         s.watch_idle(self.idle);
         let resp = PrepareResponse { session_id: s.id.clone(), files: s.tokens() };

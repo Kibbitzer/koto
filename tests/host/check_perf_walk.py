@@ -31,7 +31,7 @@ KEYS = {"163": "next", "165": "prev", "114": "voldown", "115": "volup"}
 LAYOUTS = ["default", "swipe", "stress", "stress-swipe"]
 
 
-def verify_script(text, shots):
+def verify_script(text, shots, d):
     """The scenario in R1_VERIFY's commands: (the script, its page and sheet expectations in order)."""
     out, wants, n, last = ["pageslide start", "wait 1500"], [], 0, ""
     for raw in text.splitlines():
@@ -66,7 +66,7 @@ def verify_script(text, shots):
         elif cmd in ("drag", "flick", "sdrag", "sflick"):
             out.append("drag " + " ".join(a))
         elif cmd == "hold":
-            out.append(f"{line} {shots or '/dev/shm'}/perf-walk-hold-{os.getpid()}.png")
+            out.append(f"{line} {shots or d}/hold.png")
         elif cmd == "key":
             out += [f"key {KEYS[a[0]]} down", "wait 60", f"key {KEYS[a[0]]} up"]
         else:
@@ -104,7 +104,7 @@ def walk(base, lib, name, profile, keep_shots):
         (d / "state" / rel).parent.mkdir(exist_ok=True)
         (d / "state" / rel).write_text(text)
     text = bench.build_scenario_text(name, profile)[1]
-    script, wants = verify_script(text, shots)
+    script, wants = verify_script(text, shots, d)
     (d / "verify.txt").write_text(script)
     env = {k: v for k, v in os.environ.items() if not k.startswith("R1_")}
     env.update(SDL_VIDEODRIVER="dummy", R1_PCM="null", R1_KEYS="/nonexistent", R1_NO_REEXEC="1", R1_NO_AUTOSCAN="1",

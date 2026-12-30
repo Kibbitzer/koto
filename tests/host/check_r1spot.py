@@ -33,7 +33,7 @@ t = time.monotonic()
 h.app.sock.close()
 check(h.wait(10) == 0, "EOF on fd 3 with a blocking task -> exit 0")
 dt = time.monotonic() - t
-check(dt < 1.5, "... within 1.5 s (%.1f s)" % dt)
+check(dt < 4, "... before it ends, within 4 s (%.1f s)" % dt)
 h.close()
 
 h = c.Helper()

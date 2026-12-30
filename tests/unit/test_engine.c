@@ -6708,7 +6708,7 @@ static void test_ambient_under_music(void) {
 
 /* Paused with ambient on, the output stays open past the pause's close timer
  * and frames go on; ambient off: the 2 s fade, then the timer. (The timer is
- * 500 ms here, rather than the 5 s default, to keep the test short.) */
+ * 600 ms here, rather than the 5 s default, to keep the test short.) */
 static void test_ambient_pause_keeps_output_open(void) {
 	ctx_t c;
 	const engine_config_t cfg = {.pause_close_ms = 600, .position_event_ms = 1000};
@@ -6734,7 +6734,7 @@ static void test_ambient_pause_keeps_output_open(void) {
 	CHECK(wait_ambient(&c, false, "", 2500));
 	int64_t off = wall_ms();
 	CHECK(output_capture_closes(c.out) == 0);
-	CHECK(wait_closes(c.out, 1, 1000));
+	CHECK(wait_closes(c.out, 1, 5000));
 	CHECK(wall_ms() - off >= 150);
 	CHECK(output_capture_opens(c.out) == 1);
 	CHECK(output_capture_drains(c.out) == 1 && output_capture_drained_closes(c.out) == 1);

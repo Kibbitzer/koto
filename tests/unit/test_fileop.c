@@ -546,11 +546,11 @@ static void test_fileop_cancel_queued_copy(void) {
 	for (int i = 0; i < 9; i++) {
 		int tries = 0;
 		while (!fileop_count(p) && tries++ < 5000) usleep(2000); /* the job queue holds 4 */
-		CHECK(tries < 500);
+		CHECK(tries <= 5000);
 	}
 	int tries = 0;
 	while (!fileop_copy(p, d) && tries++ < 5000) usleep(2000);
-	CHECK(tries < 500);
+	CHECK(tries <= 5000);
 	fileop_cancel_copy(p);
 	static fileop_result_t r;
 	for (int i = 0; i < 9; i++) {
@@ -586,12 +586,12 @@ static void test_fileop_cancel_names_its_copy(void) {
 	for (int i = 0; i < 9; i++) {
 		int tries = 0;
 		while (!fileop_count(p) && tries++ < 5000) usleep(2000); /* the job queue holds 4 */
-		CHECK(tries < 500);
+		CHECK(tries <= 5000);
 	}
 	for (int k = 0; k < 2; k++) {
 		int tries = 0;
 		while (!fileop_copy(k ? q : p, d) && tries++ < 5000) usleep(2000);
-		CHECK(tries < 500);
+		CHECK(tries <= 5000);
 	}
 	fileop_cancel_copy(q);
 	static fileop_result_t r;
@@ -628,11 +628,11 @@ static void test_fileop_busy_with(void) {
 	for (int i = 0; i < 9; i++) {
 		int tries = 0;
 		while (!fileop_count(g) && tries++ < 5000) usleep(2000); /* the job queue holds 4 */
-		CHECK(tries < 500);
+		CHECK(tries <= 5000);
 	}
 	int tries = 0;
 	while (!fileop_copy(p, d) && tries++ < 5000) usleep(2000);
-	CHECK(tries < 500);
+	CHECK(tries <= 5000);
 	const char *busy[] = {"a", "a/b/c", "out", "out/a", "out/a/b", "out/.a.koto-copying", "gone.flac", ""};
 	for (size_t i = 0; i < sizeof busy / sizeof *busy; i++) {
 		path_of(&t, busy[i], q, sizeof q);

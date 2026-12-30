@@ -1,5 +1,5 @@
 /* The sort button of a list page's top bar (spec 7.4): a funnel icon button that opens the page's
- * "Sort & filter" sheet, with a small accent dot at the glyph's corner while a filter is on. */
+ * sort and filter pop-up, with a small accent dot at the glyph's corner while a filter is on. */
 #ifndef R1_UI_SORTSHEET_H
 #define R1_UI_SORTSHEET_H
 
@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "lvgl.h"
+#include "src/ui/sheet.h"
 
 #define SORTSHEET_DOT 10  /* the accent disc's diameter */
 #define SORTSHEET_RING 2  /* the ring around it, in the page background */
@@ -17,5 +18,9 @@
 lv_obj_t *sortsheet_button(lv_obj_t *header, int32_t x, lv_event_cb_t cb, void *ud);
 /* Shows or hides the dot of a button made by sortsheet_button. */
 void sortsheet_set_dot(lv_obj_t *button, bool on);
+
+/* Sort choices precede the Filters heading. Its Reset action reports the heading index. */
+sheet_row_t sortsheet_filters(bool active);
+void sortsheet_select(int first, int count, int selected);
 
 #endif

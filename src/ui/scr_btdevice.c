@@ -444,7 +444,7 @@ static void on_save(void *ud) {
 	for (size_t n = strlen(name); n && name[n - 1] == ' '; n--) name[n - 1] = '\0';
 	if (!a || !a->bt_rename) return;
 	if (!a->bt_rename(s.addr, name)) { /* "": the device's own name again */
-		ui_toast(tr("Couldn't rename it"));
+		ui_toast_status(TOAST_ERROR, tr("Couldn't rename it"));
 		return;
 	}
 	ui_toast(tr("Renamed"));

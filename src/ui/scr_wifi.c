@@ -323,5 +323,5 @@ void wifi_page_join_result(int result, const char *ssid) {
 		nav_go(SCR_WIFI_JOIN, 0);
 		return;
 	}
-	ui_toast(tr("Couldn't connect"));
+	ui_toast_status(TOAST_ERROR, tr("Couldn't connect"));
 }

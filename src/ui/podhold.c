@@ -67,10 +67,10 @@ static void on_episode(void *ud, int choice) {
 	if (ep.does[choice] == EP_MARK && a && a->episode_mark) a->episode_mark(ep.id, !ep.played);
 	else if (ep.does[choice] == EP_DELETE) {
 		if (podhold_loaded(ep.id)) { /* the player has its file open */
-			ui_toast(tr("Can't delete what's playing"));
+			ui_toast_status(TOAST_ERROR, tr("Can't delete what's playing"));
 			return;
 		}
-		if (!pod_delete_download(ep.id)) ui_toast(tr("Couldn't delete the download"));
+		if (!pod_delete_download(ep.id)) ui_toast_status(TOAST_ERROR, tr("Couldn't delete the download"));
 	} else {
 		return;
 	}
@@ -131,11 +131,11 @@ static void on_confirm(void *ud, int choice) {
 	(void)ud;
 	if (choice != 0 && choice != 1) return; /* a tap outside */
 	if (choice == 1 && show_loaded(sh.id)) { /* the player has one of its files open */
-		ui_toast(tr("Can't delete what's playing"));
+		ui_toast_status(TOAST_ERROR, tr("Can't delete what's playing"));
 		return;
 	}
 	userdata_t *u = ui_userdata();
-	if (!pod_unsubscribe(sh.id, choice == 1)) ui_toast(tr("Couldn't unsubscribe"));
+	if (!pod_unsubscribe(sh.id, choice == 1)) ui_toast_status(TOAST_ERROR, tr("Couldn't unsubscribe"));
 	else if (sh.gone && !(u && userdata_show_get(u, sh.id, NULL))) sh.gone();
 }
 

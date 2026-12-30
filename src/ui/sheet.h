@@ -17,9 +17,10 @@ typedef void (*sheet_fn)(void *ud, int choice);
 #define SHEET_STEP_UP (-3)
 
 typedef enum {
-	SHEET_ROW_LABEL,  /* a section label (44 px); never chosen */
+	SHEET_ROW_LABEL,  /* a section label (44 px) with an optional action */
 	SHEET_ROW_ACTION, /* a plain row */
 	SHEET_ROW_CHECK,  /* a choice: a tick at the right when checked */
+	SHEET_ROW_SWITCH, /* a toggle, operated by tapping anywhere on the row */
 	SHEET_ROW_VALUE,  /* a row that opens something: its value (may be NULL) and a chevron (no_caret: none, inert) */
 	SHEET_ROW_STEPPER, /* text centred (the value), with a minus and a plus pill at the margins (held, they repeat) */
 	/* These stand beside each other, those of a kind that follow one another as a group: */
@@ -32,9 +33,9 @@ typedef enum {
 typedef struct {
 	sheet_row_kind_t kind;
 	const char *text;
-	const char *value; /* VALUE rows */
-	bool checked;      /* CHECK rows and CHIPs; a TILE: its icon is lit (a favourite's heart) */
-	const char *icon;  /* TILE, and ACTION rows (left of the text; all of a card's or none): an ICON_*, NULL none */
+	const char *value; /* VALUE rows, or a LABEL's optional trailing action (visible when checked) */
+	bool checked;      /* CHECK, SWITCH and CHIP rows; a TILE: its icon is lit (a favourite's heart) */
+	const char *icon;  /* TILE and ACTION rows (left of the text; all of a card's or none): an ICON_*, NULL none */
 	uint32_t dot;      /* CHECK rows: 0 none, else 0x1000000 | rgb */
 	bool dim;          /* the whole row ROLE_TEXT_DIM and inert (a tap does nothing, the sheet stays) */
 	bool red;          /* ACTION rows and BUTTONs: the text in ROLE_REMOVE_TEXT (a destructive choice) */
@@ -42,7 +43,7 @@ typedef struct {
 	bool no_caret;     /* VALUE rows: no chevron, and inert as dim is (a value shown, nothing to open) */
 } sheet_row_t;
 
-#define SHEET_ROW_H 72 /* every row of a sheet; pages' text rows stay KIT_ROW_TEXT_H */
+#define SHEET_ROW_H 72 /* standard row of a bottom sheet; pages' text rows stay KIT_ROW_TEXT_H */
 #define SHEET_MAX_ROWS 12
 #define SHEET_MAX_OPTIONS SHEET_MAX_ROWS
 #define SHEET_SLIDE_MS 200 /* 0: the sheet appears at once (the device check's fallback) */
@@ -61,9 +62,9 @@ void sheet_set_row_text(size_t row, const char *text);
 /* Sets the open sheet's body text, without a rebuild (the rows keep their place, and a press on one stays live): a
  * body of as many lines as the one it replaces. Nothing if no sheet is open or it has no body. */
 void sheet_update_body(const char *body);
-/* Checks a check row or a chip, or not, without a rebuild; nothing for any other row or no sheet. */
+/* Update a check, switch, chip or the visibility of a label action without rebuilding. */
 void sheet_set_checked(size_t row, bool on);
-/* For the next open only: a tap on a check row or a chip calls fn with its index and the sheet stays open
+/* For the next open only: a tap on a check row, switch or chip calls fn with its index and the sheet stays open
  * (fn moves the tick with sheet_set_checked); a tap outside or a swipe still closes it (fn gets -1). */
 void sheet_set_keep_open(void);
 /* For the next open only: the sheet shows at its place at once, without the slide up (a sheet open already, shown

@@ -216,11 +216,11 @@ void npbook_bookmark(void) {
 		char at[16];
 		fmt_duration(at, sizeof at, chapter_ms);
 		/* TR: toast; %s is the position in the chapter, "12:03". */
-		ui_toast(tr("Bookmark saved \xC2\xB7 %s"), at);
+		ui_toast_status(TOAST_SUCCESS, tr("Bookmark saved \xC2\xB7 %s"), at);
 		break;
 	}
 	case UI_BOOKMARK_NEAR: ui_toast(tr("Already bookmarked")); break;
-	case UI_BOOKMARK_FAILED: ui_toast(tr("Could not save the bookmark")); break;
+	case UI_BOOKMARK_FAILED: ui_toast_status(TOAST_ERROR, tr("Could not save the bookmark")); break;
 	}
 }
 

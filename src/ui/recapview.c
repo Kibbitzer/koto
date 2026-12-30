@@ -533,7 +533,7 @@ static void on_playlist(lv_event_t *e) {
 	library_t *lib = ui_library();
 	userdata_t *ud = ui_userdata();
 	if (!lib || !ud) {
-		ui_toast(tr("Could not make the playlist"));
+		ui_toast_status(TOAST_ERROR, tr("Could not make the playlist"));
 		return;
 	}
 	switch (recap_make_playlist(lib, ud, s.p, &id)) {
@@ -543,7 +543,7 @@ static void on_playlist(lv_event_t *e) {
 		break;
 	case RECAP_PL_EXISTS: open_playlist(id); break;
 	case RECAP_PL_EMPTY: ui_toast(tr("Songs not on the card")); break;
-	case RECAP_PL_ERROR: ui_toast(tr("Could not make the playlist")); break;
+	case RECAP_PL_ERROR: ui_toast_status(TOAST_ERROR, tr("Could not make the playlist")); break;
 	}
 }
 

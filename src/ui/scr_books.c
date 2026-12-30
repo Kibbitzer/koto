@@ -639,6 +639,7 @@ static void on_toggle(lv_event_t *e) {
 }
 
 static void choose(int sort, int show) {
+	if (sort == s.sort && show == s.show) return;
 	if (sort != s.sort) prefs_set("books.sort", sorts[sort].pref);
 	if (show != s.show) prefs_set("books.show", shows[show].pref);
 	s.sort = sort;
@@ -654,16 +655,22 @@ static void on_sheet(void *ud, int choice) {
 	(void)ud;
 	if (choice >= R_SORT0 && choice < R_SORT0 + SORTS) choose(choice - R_SORT0, s.show);
 	else if (choice >= R_SHOW0 && choice < R_SHOW0 + SHOWS) choose(s.sort, choice - R_SHOW0);
+	else if (choice == R_SHOW) choose(s.sort, 0);
+	else return;
+	sortsheet_select(R_SORT0, SORTS, s.sort);
+	sortsheet_select(R_SHOW0, SHOWS, s.show);
+	sheet_set_checked(R_SHOW, s.show != 0);
 }
 
 static void on_sort(lv_event_t *e) {
-	sheet_row_t rows[R_COUNT] = {[R_SHOW] = {.kind = SHEET_ROW_LABEL, .text = tr("Show")}};
+	sheet_row_t rows[R_COUNT] = {[R_SHOW] = sortsheet_filters(s.show != 0)};
 	for (int i = 0; i < SORTS; i++)
 		rows[R_SORT0 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(sorts[i].label), .checked = i == s.sort};
 	for (int i = 0; i < SHOWS; i++)
 		rows[R_SHOW0 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(shows[i].label), .checked = i == s.show};
 	sheet_pop_from(lv_event_get_current_target_obj(e));
-	sheet_open_rows(tr("Sort & filter"), rows, R_COUNT, on_sheet, NULL);
+	sheet_set_keep_open();
+	sheet_open_rows(tr("Sort by"), rows, R_COUNT, on_sheet, NULL);
 }
 
 static void show(intptr_t arg, int32_t scroll_y) {

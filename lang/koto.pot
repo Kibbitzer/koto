@@ -1849,6 +1849,9 @@ msgstr ""
 msgid "Filter %ld: no Q"
 msgstr ""
 
+msgid "Filters"
+msgstr ""
+
 msgid "Find a podcast"
 msgstr ""
 
@@ -3349,6 +3352,9 @@ msgstr ""
 msgid "Reset"
 msgstr ""
 
+msgid "Reset filters"
+msgstr ""
+
 msgid "Reset listening stats"
 msgstr ""
 
@@ -3766,7 +3772,7 @@ msgstr ""
 msgid "Sort"
 msgstr ""
 
-msgid "Sort & filter"
+msgid "Sort by"
 msgstr ""
 
 msgid "Sort without articles"

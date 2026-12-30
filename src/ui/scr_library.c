@@ -184,10 +184,14 @@ static void on_shuffle(lv_event_t *e) {
 	if (ui_library()) library_counts(ui_library(), &c);
 	bool aa = c.albums > 0, at = c.tracks > 0; /* an empty card, or a first scan with nothing found yet: dim */
 	sheet_row_t rows[4] = {
-		[SH_FAV_ALBUMS] = {.kind = fa ? SHEET_ROW_ACTION : SHEET_ROW_VALUE, .text = tr("Favourite albums"), .dim = !fa},
-		[SH_FAV_TRACKS] = {.kind = ft ? SHEET_ROW_ACTION : SHEET_ROW_VALUE, .text = tr("Favourite tracks"), .dim = !ft},
-		[SH_ALBUMS] = {.kind = aa ? SHEET_ROW_ACTION : SHEET_ROW_VALUE, .text = tr("All albums"), .dim = !aa},
-		[SH_TRACKS] = {.kind = at ? SHEET_ROW_ACTION : SHEET_ROW_VALUE, .text = tr("All tracks"), .dim = !at},
+		[SH_FAV_ALBUMS] = {.kind = SHEET_ROW_ACTION, .icon = ICON_VINYL_RECORD,
+			.text = tr("Favourite albums"), .dim = !fa},
+		[SH_FAV_TRACKS] = {.kind = SHEET_ROW_ACTION, .icon = ICON_MUSIC_NOTE,
+			.text = tr("Favourite tracks"), .dim = !ft},
+		[SH_ALBUMS] = {.kind = SHEET_ROW_ACTION, .icon = ICON_VINYL_RECORD,
+			.text = tr("All albums"), .dim = !aa},
+		[SH_TRACKS] = {.kind = SHEET_ROW_ACTION, .icon = ICON_MUSIC_NOTE,
+			.text = tr("All tracks"), .dim = !at},
 	};
 	sheet_open_rows(tr("Shuffle"), rows, 4, on_shuffle_sheet, NULL);
 }

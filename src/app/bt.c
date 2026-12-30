@@ -561,7 +561,7 @@ static void connect_done(const bt_event_t *ev) {
 		char name[64];
 		name_of(ev->addr, name, sizeof name);
 		/* TR: %s is a Bluetooth device's name. */
-		ui_toast(tr("Couldn't connect to %s"), name);
+		ui_toast_status(TOAST_ERROR, tr("Couldn't connect to %s"), name);
 	}
 	changed(); /* the page's "Connecting…" ends */
 }
@@ -577,7 +577,7 @@ static void pair_done(const bt_event_t *ev) {
 		char name[64];
 		name_of(ev->addr, name, sizeof name);
 		/* TR: %s is a Bluetooth device's name. */
-		ui_toast(tr("Couldn't pair with %s"), name);
+		ui_toast_status(TOAST_ERROR, tr("Couldn't pair with %s"), name);
 	}
 	changed(); /* the page's "Pairing…" ends */
 }

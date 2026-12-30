@@ -987,11 +987,11 @@ static bool save_file(plfile_t *p) {
 		return false;
 	}
 	if (err == PL_UNREADABLE) { /* saving would lose the lines it could not read */
-		ui_toast(tr("Playlist is damaged"));
+		ui_toast_status(TOAST_ERROR, tr("Playlist is damaged"));
 		return false;
 	}
 	if (err != PL_OK) {
-		ui_toast(tr("Could not save the playlist"));
+		ui_toast_status(TOAST_ERROR, tr("Could not save the playlist"));
 		return false;
 	}
 	if (library_playlist_saved(lib, s.file) == 0) fprintf(stderr, "playlist row not saved: %s\n", s.file);
@@ -1060,7 +1060,7 @@ static void remove_at(size_t i) {
 			at = j;
 			break;
 		}
-	if (!ok) ui_toast(tr("Could not save the playlist"));
+	if (!ok) ui_toast_status(TOAST_ERROR, tr("Could not save the playlist"));
 	else if ((at != (size_t)-1 && plfile_remove_at(&p, at)) || s.dirty) ok = save_file(&p); /* which says so itself */
 	plfile_free(&p);
 	if (!ok && s.dirty) return; /* the moves are not in the file: they stay on the page, for Done to save */
@@ -1154,7 +1154,7 @@ static bool end_edit(bool save) {
 	if (save && s.dirty && ui_library()) {
 		plfile_t p;
 		bool ok = plfile_load(s.file, library_root(ui_library()), &p) == PL_OK && order_like_shown(&p);
-		if (!ok) ui_toast(tr("Could not save the playlist"));
+		if (!ok) ui_toast_status(TOAST_ERROR, tr("Could not save the playlist"));
 		else ok = save_file(&p); /* which says so itself */
 		plfile_free(&p);
 		if (!ok) return false;
@@ -1182,7 +1182,7 @@ static void on_delete_chosen(void *ud, int choice) {
 	(void)ud;
 	if (choice != 0 || !ui_library() || s.favourites) return;
 	if (plfile_delete(s.file) != PL_OK) {
-		ui_toast(tr("Could not delete the playlist"));
+		ui_toast_status(TOAST_ERROR, tr("Could not delete the playlist"));
 		return;
 	}
 	library_playlist_removed(ui_library(), s.id);

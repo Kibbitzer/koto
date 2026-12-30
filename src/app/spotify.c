@@ -303,7 +303,7 @@ static void reap_add(pid_t pid) {
 
 static void queue_load_failed(void) {
 	/* TR: Play next or Add to queue could not load an album or playlist. */
-	ui_toast(tr("Couldn't load the songs"));
+	ui_toast_status(TOAST_ERROR, tr("Couldn't load the songs"));
 }
 
 static void list_clear(list_t *l) {
@@ -504,7 +504,7 @@ static const char *field_text(const char *const *s, const size_t *len, size_t nf
 
 /* l did not come. One whose items show keeps them, and is asked for again when it is old next. */
 static void list_fail(list_t *l, ui_sp_fail_t why) {
-	if (l->refreshing) ui_toast(tr("Couldn't refresh"));
+	if (l->refreshing) ui_toast_status(TOAST_ERROR, tr("Couldn't refresh"));
 	l->refreshing = false;
 	l->tries = 0;
 	l->due_ms = 0;
@@ -940,19 +940,19 @@ static void save_failed(bool artist, bool on) {
 	if (artist) {
 		if (on) {
 			/* TR: The streaming service refused a follow request. */
-			ui_toast(tr("Couldn't follow the artist"));
+			ui_toast_status(TOAST_ERROR, tr("Couldn't follow the artist"));
 		} else {
 			/* TR: The streaming service refused an unfollow request. */
-			ui_toast(tr("Couldn't unfollow the artist"));
+			ui_toast_status(TOAST_ERROR, tr("Couldn't unfollow the artist"));
 		}
 		return;
 	}
 	if (on) {
 		/* TR: Spotify could not add an album to the library. */
-		ui_toast(tr("Couldn't save the album"));
+		ui_toast_status(TOAST_ERROR, tr("Couldn't save the album"));
 	} else {
 		/* TR: Spotify could not remove an album from the library. */
-		ui_toast(tr("Couldn't remove the album"));
+		ui_toast_status(TOAST_ERROR, tr("Couldn't remove the album"));
 	}
 }
 
@@ -991,9 +991,9 @@ static const char *playlist_name(svc_t *sp, const char *pl) {
 static void edit_failed(bool add, const char *name) {
 	if (!name[0]) ui_toast(add ? tr("Couldn't add to the playlist") : tr("Couldn't remove from the playlist"));
 	/* TR: %s is a Spotify playlist's name. */
-	else if (add) ui_toast(tr("Couldn't add to %s"), name);
+	else if (add) ui_toast_status(TOAST_ERROR, tr("Couldn't add to %s"), name);
 	/* TR: %s is a Spotify playlist's name. */
-	else ui_toast(tr("Couldn't remove from %s"), name);
+	else ui_toast_status(TOAST_ERROR, tr("Couldn't remove from %s"), name);
 }
 
 /* Whether a list held has the song. */
@@ -1182,7 +1182,7 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 			ui_toast(tr("Added to %s"), name);
 			LOG("created %.*s\n", (int)sl[0], s[0]);
 		} else {
-			ui_toast(tr("Couldn't create the playlist"));
+			ui_toast_status(TOAST_ERROR, tr("Couldn't create the playlist"));
 			LOG("create failed: %s\n", ok ? "bad reply" : code);
 		}
 		notify();
@@ -1786,7 +1786,7 @@ sp_err_t spotify_engine_error(const char *path, const char *message) {
 			account_notice();
 			return SP_ERR_STOP;
 		}
-		ui_toast(tr("Couldn't play this song"));
+		ui_toast_status(TOAST_ERROR, tr("Couldn't play this song"));
 		return SP_ERR_HANDLED;
 	}
 	if (strcmp(message, "source gone") == 0) {
@@ -1807,7 +1807,7 @@ sp_err_t spotify_engine_error(const char *path, const char *message) {
 	if (spotify_path(path) && (strncmp(message, "cannot open: ", 13) == 0 || strcmp(message, "read error") == 0 ||
 							   strcmp(message, "seek failed") == 0)) {
 		LOG("%s\n", message);
-		ui_toast(tr("Couldn't play this song"));
+		ui_toast_status(TOAST_ERROR, tr("Couldn't play this song"));
 		return SP_ERR_HANDLED;
 	}
 	return SP_ERR_DEFAULT;
@@ -2100,7 +2100,7 @@ bool spotify_ui_refresh(const char *key) {
 		l->refreshing = true; /* on its way, asked for by itself */
 	} else if (l && l->state == UI_SP_READY) {
 		if (now_ms() < l->retry_ms || !helper_for_request(sp)) { /* a rate limit, or no helper: the list stays as it is */
-			ui_toast(tr("Couldn't refresh"));
+			ui_toast_status(TOAST_ERROR, tr("Couldn't refresh"));
 			return false;
 		}
 		l->refreshing = true;
@@ -2240,7 +2240,7 @@ bool spotify_ui_pl_create(const char *path, const char *name) {
 	sp->last_use_ms = now_ms();
 	const char *f[2] = {name, id};
 	if (!helper_for_request(sp) || !request(sp, SP_PL_CREATE, f, 2, PK_CREATE, id)) {
-		ui_toast(tr("Couldn't create the playlist"));
+		ui_toast_status(TOAST_ERROR, tr("Couldn't create the playlist"));
 		return false;
 	}
 	LOG("CREATE playlist\n");

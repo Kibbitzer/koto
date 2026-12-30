@@ -408,46 +408,53 @@ static void toast_look(bool undo) {
 	lv_obj_set_style_pad_hor(ui.toast, undo ? 0 : TOAST_PAD_H - EDGE_W, 0);
 }
 
-/* Shows text, with glyph (NULL: none) left of it, for TOAST_MS from now. */
-static void toast_show(const char *glyph, const char *text) {
+/* Use the actual glyph font when reserving space for wrapped messages. */
+static void toast_message(const lv_font_t *font, role_t role, const char *glyph, const char *fmt, va_list ap) {
+	if (!ui.toast) return;
+	char text[256];
+	vsnprintf(text, sizeof text, fmt, ap);
+	utf8_cut_end(text);
 	ui.undo = NULL;
 	toast_look(false);
 	int32_t text_w = TOAST_W - 2 * TOAST_PAD_H;
 	if (glyph && *glyph) {
 		lv_point_t g;
-		lv_text_get_size(&g, glyph, &icons_r24, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		lv_text_get_size(&g, glyph, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 		text_w -= g.x + TOAST_ICON_GAP;
+		style_text(ui.toast_icon, font, role);
 		lv_label_set_text(ui.toast_icon, glyph);
 		lv_obj_remove_flag(ui.toast_icon, LV_OBJ_FLAG_HIDDEN);
 	} else {
-		lv_label_set_text(ui.toast_icon, "");
 		lv_obj_add_flag(ui.toast_icon, LV_OBJ_FLAG_HIDDEN);
 	}
-	lv_obj_set_style_max_width(ui.toast_text, text_w, 0); /* it wraps there: the pill is at most TOAST_W */
+	lv_obj_set_style_text_font(ui.toast_text, glyph ? type_label : type_body, 0);
+	lv_obj_set_style_max_width(ui.toast_text, text_w, 0);
 	lv_label_set_text(ui.toast_text, text);
 	toast_up(TOAST_MS);
 }
 
 void ui_toast(const char *fmt, ...) {
-	if (!ui.toast) return;
-	char text[256];
 	va_list ap;
 	va_start(ap, fmt);
-	vsnprintf(text, sizeof text, fmt, ap);
+	toast_message(&icons_r24, ROLE_TEXT, NULL, fmt, ap);
 	va_end(ap);
-	utf8_cut_end(text); /* a long one: cut between characters */
-	toast_show(NULL, text);
+}
+
+void ui_toast_status(toast_kind_t kind, const char *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	if (kind == TOAST_SUCCESS) toast_message(&icons_f32, ROLE_ACCENT, ICON_CHECK_CIRCLE, fmt, ap);
+	else if (kind == TOAST_ERROR) toast_message(&icons_f24, ROLE_REMOVE_TEXT, ICON_X_CIRCLE, fmt, ap);
+	else if (kind == TOAST_BATTERY_LOW) toast_message(&icons_r28, ROLE_REMOVE_TEXT, ICON_BATTERY_LOW, fmt, ap);
+	else toast_message(&icons_r28, ROLE_ACCENT, ICON_BATTERY_CHARGING, fmt, ap);
+	va_end(ap);
 }
 
 void ui_toast_icon(const char *glyph, const char *fmt, ...) {
-	if (!ui.toast) return;
-	char text[256];
 	va_list ap;
 	va_start(ap, fmt);
-	vsnprintf(text, sizeof text, fmt, ap);
+	toast_message(&icons_r24, ROLE_TEXT, glyph, fmt, ap);
 	va_end(ap);
-	utf8_cut_end(text);
-	toast_show(glyph, text);
 }
 
 void ui_toast_undo(const char *said, const char *what, void (*undo)(void)) {
@@ -1954,7 +1961,7 @@ void ui_library_event(const lib_event_t *ev) {
 		queue_page_library_changed();
 		loading_library_event(ev);
 		nav_foreach(notify_library); /* the playlist lists, with the rows just applied */
-		ui_toast(tr("Library scan failed: %s"), ev->message);
+		ui_toast_status(TOAST_ERROR, tr("Library scan failed: %s"), ev->message);
 		settings_scan_changed();
 		emptypage_scan_ended(false);
 		cpanel_changed();

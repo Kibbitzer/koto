@@ -528,7 +528,7 @@ void system_start(loop_t *loop) {
 	system_usb_eval();
 	if (sys.export_failed) { /* after the sheet comes back: opening it hides a toast */
 		sys.export_failed = false;
-		ui_toast(tr("Couldn't share the card"));
+		ui_toast_status(TOAST_ERROR, tr("Couldn't share the card"));
 	}
 }
 

@@ -128,10 +128,11 @@ def check_sorts(rig):
     sheet = rig.run(*opened, *shot("sort"), "dumpg")
 
     def pick(*choices):
-        """Each choice in its own opening of the sheet, then the list's titles in view."""
-        lines = [*PAGE]
+        """Make all choices in one opening, then dismiss the menu to see the list."""
+        lines = [*opened]
         for c in choices:
-            lines += ["tap %d %d" % at(base, FUNNEL), "wait 600", "tap %d %d" % at(sheet, c), "wait 600"]
+            lines += ["tap %d %d" % at(sheet, c), "wait 400"]
+        lines += ["tap 8 400", "wait 300"]
         out = rig.run(*lines, *shot("-".join(choices).replace(" ", "")), "dumpg")
         return books(out)
 

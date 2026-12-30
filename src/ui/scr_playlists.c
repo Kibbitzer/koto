@@ -90,7 +90,7 @@ static void delete_chosen(void *ud, int choice) {
 	library_t *lib = ui_library();
 	if (choice != 0 || !lib) return;
 	if (plfile_delete(sh.file) != PL_OK) {
-		ui_toast(tr("Could not delete the playlist"));
+		ui_toast_status(TOAST_ERROR, tr("Could not delete the playlist"));
 		return;
 	}
 	library_playlist_removed(lib, sh.id);

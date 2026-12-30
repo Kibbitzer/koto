@@ -37,7 +37,7 @@ static const struct {
 static void clear_chosen(void *ud, int choice) {
 	(void)ud;
 	if (choice != 0 || !ui_userdata()) return;
-	if (!userdata_clear_plays(ui_userdata())) ui_toast(tr("Could not clear the history"));
+	if (!userdata_clear_plays(ui_userdata())) ui_toast_status(TOAST_ERROR, tr("Could not clear the history"));
 }
 
 void history_open_clear(void) {

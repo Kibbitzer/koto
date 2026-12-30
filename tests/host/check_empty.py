@@ -147,7 +147,7 @@ def check_folders_page(rig):
 
 def check_favourites_no_music(rig):
     _, dumps = rig.run(*page("albums"), *page("tracks"), *page("artists"))
-    assert all(MUSIC <= d for d in dumps), dumps
+    assert all(MUSIC <= d and "Reset filters" not in d for d in dumps), dumps
     return "Favourites only on an empty card: there is no music, not no favourite"
 
 
@@ -158,7 +158,14 @@ def check_favourites(rig):
     assert {"No favourite tracks yet", "Long-press a track to add it."} <= tracks, tracks
     assert "No artists with favourites yet" in artists, artists
     assert "No audiobooks yet" in books and "1 album · 1 track" in home, (books, home)
-    return "Favourites only with none: how to add one, not that there is no music"
+    assert all("Reset filters" in d for d in (albums, tracks, artists))
+    lines = [line for name in ("albums", "tracks", "artists")
+             for line in [f"go {name}", "wait 500", "tapon Reset filters", "wait 400", "dump"]]
+    out, restored = rig.run(*lines)
+    assert "tapon: none" not in out and all("Reset filters" not in d for d in restored), out
+    saved = (rig.base / "state/settings.ini").read_text().splitlines()
+    assert all(f"{name}.favourites=0" in saved for name in ("albums", "tracks", "artists")), saved
+    return "Empty favourites filters can be reset from Albums, Tracks and Artists"
 
 
 LONG = "Music/Collections/Lossless albums/Classical and Jazz/New arrivals"

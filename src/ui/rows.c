@@ -1414,10 +1414,10 @@ static struct {
 static void unfav_undo(void) {
 	userdata_t *u = ui_userdata();
 	if (!u || !userdata_restore_favourite(u, unfav.key, unfav.album, unfav.added)) {
-		ui_toast(tr("Could not save the favourite"));
+		ui_toast_status(TOAST_ERROR, tr("Could not save the favourite"));
 		return;
 	}
-	ui_toast(tr("Back in Favourites"));
+	ui_toast_status(TOAST_SUCCESS, tr("Back in Favourites"));
 	ui_favourites_changed();
 }
 
@@ -1432,12 +1432,12 @@ static bool set_favourite(const char *key, bool album, bool on, const char *titl
 	}
 	int64_t now = (int64_t)time(NULL), added = on ? 0 : userdata_favourite_added(u, key, album);
 	if (!(album ? userdata_set_favourite_album(u, key, on, now) : userdata_set_favourite(u, key, on, now))) {
-		ui_toast(tr("Could not save the favourite"));
+		ui_toast_status(TOAST_ERROR, tr("Could not save the favourite"));
 		return false;
 	}
 	ui_favourites_stale();
 	if (on || !added) {
-		ui_toast(on ? tr("Added to Favourites") : tr("Removed from Favourites"));
+		ui_toast_status(TOAST_SUCCESS, on ? tr("Added to Favourites") : tr("Removed from Favourites"));
 		return true;
 	}
 	snprintf(unfav.key, sizeof unfav.key, "%s", key);

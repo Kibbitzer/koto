@@ -2610,7 +2610,7 @@ static void queue_undo(void) {
 	pq_remove_tracks(&app.q, first, n);
 	episode_renumbered();
 	save_soon();
-	ui_toast(tr("Removed from queue"));
+	ui_toast_status(TOAST_SUCCESS, tr("Removed from queue"));
 	ui_queue_changed();
 }
 
@@ -3127,7 +3127,7 @@ static bool act_file_move(const char *old_abs, const char *new_abs) {
 		return false;
 	}
 	if (filemove_run(app.lib, app.ud, from, to, queue_paths_moved, buttons_moved, NULL) == FM_RENAME_FAILED) {
-		ui_toast(tr("Couldn't move '%s'"), base_name(from));
+		ui_toast_status(TOAST_ERROR, tr("Couldn't move '%s'"), base_name(from));
 		return false;
 	}
 	ui_favourites_changed();

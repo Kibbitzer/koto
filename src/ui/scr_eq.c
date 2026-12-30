@@ -141,10 +141,14 @@ static void on_add(lv_event_t *e) {
 		ui_toast(tr("Equalizer list full"));
 		return;
 	}
-	const char *const options[] = {tr("New graphic"), tr("New parametric"), tr("Import from card\xe2\x80\xa6")};
+	const sheet_row_t options[] = {
+		{.kind = SHEET_ROW_ACTION, .text = tr("New graphic"), .icon = ICON_SLIDERS_HORIZONTAL},
+		{.kind = SHEET_ROW_ACTION, .text = tr("New parametric"), .icon = ICON_WAVEFORM},
+		{.kind = SHEET_ROW_ACTION, .text = tr("Import from card\xe2\x80\xa6"), .icon = ICON_FOLDER_SIMPLE},
+	};
 	sheet_pop_from(lv_event_get_current_target_obj(e));
 	/* TR: the title of the menu that makes a new equalizer preset */
-	sheet_open(tr("Add a preset"), options, 3, on_add_choice, NULL);
+	sheet_open_rows(tr("Add a preset"), options, 3, on_add_choice, NULL);
 }
 
 /* ---- the page -------------------------------------------------------------- */

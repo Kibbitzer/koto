@@ -226,6 +226,12 @@ static void update_controls(void) {
 	update_strip();
 }
 
+static void on_sheet(void *ud, int choice);
+
+static void reset_filters(void) {
+	on_sheet(NULL, R_SHOW);
+}
+
 /* What an empty list says: the favourites', else the library's (scanning, or no music on the card). */
 static void update_empty(size_t n) {
 	if (n) {
@@ -233,7 +239,8 @@ static void update_empty(size_t n) {
 		return;
 	}
 	emptypage_say_t say = {.glyph = ICON_HEART};
-	if (!s.favourites || emptypage_no_music()) {
+	bool filtered = s.favourites && !emptypage_no_music();
+	if (!filtered) {
 		emptypage_library(EMPTY_ALBUMS, &say); /* an empty genre is ignored (check_genre) */
 	} else {
 		size_t any = 0;
@@ -247,6 +254,7 @@ static void update_empty(size_t n) {
 		else snprintf(say.head, sizeof say.head, "%s", tr("No favourite albums yet"));
 		snprintf(say.text, sizeof say.text, "%s", tr("Long-press an album to add it."));
 	}
+	if (filtered) say.primary = (emptypage_button_t){tr("Reset filters"), NULL, reset_filters};
 	emptypage_show(&s.empty, s.scr.root, KIT_TOPBAR_H, EMPTYPAGE_H, &say);
 }
 
@@ -293,13 +301,21 @@ static void on_sheet(void *ud, int choice) {
 		nav_go(SCR_GENRES, GENRES_ALBUMS);
 		return;
 	}
-	if (choice == R_FAV) {
-		s.favourites = !s.favourites;
+	if (choice == R_FAV || choice == R_SHOW) {
+		if (choice == R_SHOW && s.genre_key[0]) {
+			s.genre_key[0] = s.applied_genre[0] = '\0';
+			prefs_set("albums.genre", "");
+		}
+		s.favourites = choice == R_FAV && !s.favourites;
+		sheet_set_checked(R_FAV, s.favourites);
+		sheet_set_checked(R_SHOW, s.favourites || s.genre_key[0]);
 		s.save_fav_due = true;
 		schedule_prefs_save();
 		s.applied_fav = s.favourites;
 	} else if (choice >= R_SORT0 && choice < R_SORT0 + SORTS) {
+		if (s.sort == choice - R_SORT0) return;
 		s.sort = choice - R_SORT0;
+		sortsheet_select(R_SORT0, SORTS, s.sort);
 		s.save_sort_due = true;
 		schedule_prefs_save();
 		s.applied_sort = s.sort;
@@ -313,13 +329,14 @@ static void on_sheet(void *ud, int choice) {
 
 static void on_sort(lv_event_t *e) {
 	sheet_pop_from(lv_event_get_current_target_obj(e));
+	sheet_set_keep_open();
 	sheet_row_t rows[R_COUNT] = {
-		[R_SHOW] = {.kind = SHEET_ROW_LABEL, .text = tr("Show")},
-		[R_FAV] = {.kind = SHEET_ROW_CHECK, .text = tr("Favourites only"), .checked = s.favourites},
+		[R_SHOW] = sortsheet_filters(s.favourites || s.genre_key[0]),
+		[R_FAV] = {.kind = SHEET_ROW_SWITCH, .text = tr("Favourites only"), .checked = s.favourites},
 		[R_GENRE] = {.kind = SHEET_ROW_VALUE, .text = tr("Genre"), .value = s.genre_key[0] ? s.genre_name : tr("All")},
 	};
 	for (int i = 0; i < SORTS; i++) rows[R_SORT0 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(sorts[i].label), .checked = i == s.sort};
-	sheet_open_rows(tr("Sort & filter"), rows, R_COUNT, on_sheet, NULL);
+	sheet_open_rows(tr("Sort by"), rows, R_COUNT, on_sheet, NULL);
 }
 
 /* The next view, at the same album. */

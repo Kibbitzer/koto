@@ -122,6 +122,12 @@ static void update_controls(void) {
 	vlist_set_fastscroll_allowed(active(), inset == 0); /* the fast-scroll bar, where the strip is not */
 }
 
+static void on_sheet(void *ud, int choice);
+
+static void reset_filters(void) {
+	on_sheet(NULL, s.artist ? ART_SHOW : ALL_SHOW);
+}
+
 /* What an empty list says: the favourites', else for every track the library's (scanning, or no music on
  * the card); an artist's list with no tracks (the artist gone) says nothing. */
 static void update_empty(size_t n) {
@@ -131,7 +137,8 @@ static void update_empty(size_t n) {
 		return;
 	}
 	emptypage_say_t say = {.glyph = ICON_HEART};
-	if (!s.favourites || (!s.artist && emptypage_no_music())) {
+	bool filtered = s.favourites && (s.artist || !emptypage_no_music());
+	if (!filtered) {
 		emptypage_library(EMPTY_TRACKS, &say); /* an empty genre is ignored (check_genre) */
 	} else {
 		if (s.artist) snprintf(say.head, sizeof say.head, tr("No favourite tracks by %s"), fmt_shown_name(s.label, shown, sizeof shown));
@@ -139,6 +146,7 @@ static void update_empty(size_t n) {
 		else snprintf(say.head, sizeof say.head, "%s", tr("No favourite tracks yet"));
 		snprintf(say.text, sizeof say.text, "%s", tr("Long-press a track to add it."));
 	}
+	if (filtered) say.primary = (emptypage_button_t){tr("Reset filters"), NULL, reset_filters};
 	emptypage_show(&s.empty, s.scr.root, KIT_TOPBAR_H, EMPTYPAGE_H, &say);
 }
 
@@ -244,17 +252,27 @@ static void on_sheet(void *ud, int choice) {
 		nav_go(SCR_GENRES, GENRES_TRACKS);
 		return;
 	}
-	if (choice == (s.artist ? ART_FAV : ALL_FAV)) {
-		s.favourites = !s.favourites;
+	int filters = s.artist ? ART_SHOW : ALL_SHOW, toggle = s.artist ? ART_FAV : ALL_FAV;
+	if (choice == toggle || choice == filters) {
+		if (choice == filters && !s.artist && s.genre_key[0]) {
+			s.genre_key[0] = s.applied_genre[0] = '\0';
+			prefs_set("tracks.genre", "");
+		}
+		s.favourites = choice == toggle && !s.favourites;
+		sheet_set_checked(toggle, s.favourites);
+		sheet_set_checked(filters, s.favourites || (!s.artist && s.genre_key[0]));
 		prefs_set(s.artist ? "artist_tracks.favourites" : "tracks.favourites", s.favourites ? "1" : "0");
 		s.applied_fav = s.favourites;
 	} else if (!s.artist && choice >= ALL_SORT0 && choice < ALL_SORT0 + SORTS) {
+		if (s.sort == choice - ALL_SORT0) return;
 		s.sort = choice - ALL_SORT0;
+		sortsheet_select(ALL_SORT0, SORTS, s.sort);
 		prefs_set("tracks.sort", sorts[s.sort].pref);
 		s.applied_sort = s.sort;
 	} else if (s.artist && (choice == ART_AZ || choice == ART_ALBUM)) {
 		if ((choice == ART_ALBUM) == s.by_album) return; /* already the sort: nothing changes */
 		s.by_album = choice == ART_ALBUM;
+		sortsheet_select(ART_AZ, 2, s.by_album ? ART_ALBUM : ART_AZ);
 		prefs_set("artist_tracks.sort", s.by_album ? "album" : "title");
 	} else {
 		return;
@@ -264,22 +282,23 @@ static void on_sheet(void *ud, int choice) {
 
 static void on_sort(lv_event_t *e) {
 	sheet_pop_from(lv_event_get_current_target_obj(e));
+	sheet_set_keep_open();
 	if (s.artist) {
 		const sheet_row_t rows[ART_ROWS] = {
 			[ART_AZ] = {.kind = SHEET_ROW_CHECK, .text = tr("A\xe2\x80\x93Z"), .checked = !s.by_album},
 			[ART_ALBUM] = {.kind = SHEET_ROW_CHECK, .text = tr("By album"), .checked = s.by_album},
-			[ART_SHOW] = {.kind = SHEET_ROW_LABEL, .text = tr("Show")},
-			[ART_FAV] = {.kind = SHEET_ROW_CHECK, .text = tr("Favourites only"), .checked = s.favourites},
+			[ART_SHOW] = sortsheet_filters(s.favourites),
+			[ART_FAV] = {.kind = SHEET_ROW_SWITCH, .text = tr("Favourites only"), .checked = s.favourites},
 		};
-		sheet_open_rows(tr("Sort & filter"), rows, ART_ROWS, on_sheet, NULL);
+		sheet_open_rows(tr("Sort by"), rows, ART_ROWS, on_sheet, NULL);
 	} else {
 		sheet_row_t rows[ALL_ROWS] = {
-			[ALL_SHOW] = {.kind = SHEET_ROW_LABEL, .text = tr("Show")},
-			[ALL_FAV] = {.kind = SHEET_ROW_CHECK, .text = tr("Favourites only"), .checked = s.favourites},
+			[ALL_SHOW] = sortsheet_filters(s.favourites || s.genre_key[0]),
+			[ALL_FAV] = {.kind = SHEET_ROW_SWITCH, .text = tr("Favourites only"), .checked = s.favourites},
 			[ALL_GENRE] = {.kind = SHEET_ROW_VALUE, .text = tr("Genre"), .value = s.genre_key[0] ? s.genre_name : tr("All")},
 		};
 		for (int i = 0; i < SORTS; i++) rows[ALL_SORT0 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(sorts[i].label), .checked = i == s.sort};
-		sheet_open_rows(tr("Sort & filter"), rows, ALL_ROWS, on_sheet, NULL);
+		sheet_open_rows(tr("Sort by"), rows, ALL_ROWS, on_sheet, NULL);
 	}
 }
 

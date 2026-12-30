@@ -1,5 +1,6 @@
 #include "src/ui/sortsheet.h"
 
+#include "src/core/lang.h"
 #include "src/ui/fonts/icons.h"
 #include "src/ui/kit.h"
 #include "src/ui/theme.h"
@@ -34,4 +35,12 @@ void sortsheet_set_dot(lv_obj_t *button, bool on) {
 	if (!dot) return;
 	if (on) lv_obj_remove_flag(dot, LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+}
+
+sheet_row_t sortsheet_filters(bool active) {
+	return (sheet_row_t){.kind = SHEET_ROW_LABEL, .text = tr("Filters"), .value = tr("Reset"), .checked = active};
+}
+
+void sortsheet_select(int first, int count, int selected) {
+	for (int i = 0; i < count; i++) sheet_set_checked(first + i, i == selected);
 }

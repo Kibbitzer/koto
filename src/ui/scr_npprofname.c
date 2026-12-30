@@ -82,10 +82,10 @@ static void on_action(void *ud) {
 	np_look_t l;
 	np_look_read(&l);
 	if (!np_prof_save(&l, name)) {
-		ui_toast(tr("Could not save the profile"));
+		ui_toast_status(TOAST_ERROR, tr("Could not save the profile"));
 		return;
 	}
-	ui_toast(tr("Saved %s"), name);
+	ui_toast_status(TOAST_SUCCESS, tr("Saved %s"), name);
 	nav_back();
 }
 

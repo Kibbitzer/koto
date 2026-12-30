@@ -285,8 +285,11 @@ static void on_add_choice(void *ud, int choice) {
 
 static void on_add(lv_event_t *e) {
 	sheet_pop_from(lv_event_get_current_target_obj(e));
-	const char *options[] = {tr("Search"), tr("Import from file")};
-	sheet_open(tr("Add a podcast"), options, 2, on_add_choice, NULL);
+	const sheet_row_t options[] = {
+		{.kind = SHEET_ROW_ACTION, .text = tr("Search"), .icon = ICON_MAGNIFYING_GLASS},
+		{.kind = SHEET_ROW_ACTION, .text = tr("Import from file"), .icon = ICON_FOLDER_SIMPLE},
+	};
+	sheet_open_rows(tr("Add a podcast"), options, 2, on_add_choice, NULL);
 }
 
 static void show(intptr_t arg, int32_t scroll_y) {

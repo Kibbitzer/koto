@@ -99,9 +99,9 @@ bool pladd_append(const char *playlist_abs, const char *name, const char *const 
 		/* TR: %s is the playlist's name (library data). */
 		ui_toast(tr("%s is full"), name);
 	else if (err == PL_UNREADABLE)
-		ui_toast(tr("Playlist is damaged"));
+		ui_toast_status(TOAST_ERROR, tr("Playlist is damaged"));
 	else if (err != PL_OK)
-		ui_toast(tr("Could not save the playlist"));
+		ui_toast_status(TOAST_ERROR, tr("Could not save the playlist"));
 	else if (!added)
 		/* TR: %s is the playlist's name (library data). */
 		ui_toast(tr("Already in %s"), name);
@@ -116,7 +116,7 @@ bool pladd_append(const char *playlist_abs, const char *name, const char *const 
 	}
 	else
 		/* TR: %s is the playlist's name (library data). */
-		ui_toast(tr("Added to %s"), name);
+		ui_toast_status(TOAST_SUCCESS, tr("Added to %s"), name);
 	return err == PL_OK || err == PL_FULL;
 }
 

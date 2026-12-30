@@ -41,7 +41,7 @@ static void reset_chosen(void *ud, int choice) {
 	if (act && act->listen_flush) act->listen_flush();
 	bool ok = stats.period == LT_ALL ? userdata_listen_reset(ui_userdata())
 		: userdata_listen_reset_range(ui_userdata(), stats.from, stats.to);
-	if (!ok) ui_toast(tr("Could not reset listening stats"));
+	if (!ok) ui_toast_status(TOAST_ERROR, tr("Could not reset listening stats"));
 	else stats_render(0);
 }
 

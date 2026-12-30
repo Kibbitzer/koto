@@ -69,7 +69,10 @@
 #define RETURN_MS 140    /* a swipe let go too early: back to its place */
 #define PANEL_MAX_H (SCREEN_H - KIT_STATUS_H - 24) /* a sheet with rows: taller content scrolls its rows */
 /* A pop-up (sheet_pop_from): a card that grows out of its button. */
-#define POP_W_MIN 260
+#define POP_W_MIN 300
+#define POP_INSET 10
+#define POP_ROW_H 64
+#define SWITCH_W 64 /* kit_switch */
 #define POP_W_MAX 456   /* the card is as wide as its widest row, up to this; a longer row wraps */
 #define POP_EDGE 12     /* the least from the card to the screen's edges */
 #define POP_PAD 8       /* above the first row and below the last */
@@ -129,6 +132,7 @@ static struct {
 	bool returning;    /* the panel's animation is a cancelled swipe's: a press may take it up again */
 	lv_obj_t *body; /* the body paragraph, or NULL */
 	lv_obj_t *row_text[SHEET_MAX_ROWS]; /* each row's text label (a stepper's value), or NULL */
+	lv_obj_t *row_switch[SHEET_MAX_ROWS], *label_action[SHEET_MAX_ROWS];
 	lv_obj_t *row_tick[SHEET_MAX_ROWS]; /* each check row's tick, shown when checked; NULL otherwise */
 	role_t row_role[SHEET_MAX_ROWS];    /* each check row's text role while unchecked (checked: the accent) */
 	lv_obj_t *row_dot[SHEET_MAX_ROWS];  /* each check row's colour dot, or NULL; row_dot_rgb its colour untinted */
@@ -277,6 +281,8 @@ static void retire(void) {
 	}
 	sh.panel = sh.content = sh.list = sh.body = NULL;
 	memset(sh.row_text, 0, sizeof sh.row_text);
+	memset(sh.row_switch, 0, sizeof sh.row_switch);
+	memset(sh.label_action, 0, sizeof sh.label_action);
 	memset(sh.row_tick, 0, sizeof sh.row_tick);
 	memset(sh.row_dot, 0, sizeof sh.row_dot);
 	memset(sh.row_chip, 0, sizeof sh.row_chip);
@@ -415,7 +421,7 @@ static void on_panel(lv_event_t *e) {
 static void on_option(lv_event_t *e) {
 	if (!sh.panel) return; /* it is leaving */
 	int choice = (int)(intptr_t)lv_event_get_user_data(e);
-	if (sh.keep_open && choice >= 0 && choice < SHEET_MAX_ROWS && (sh.row_tick[choice] || sh.row_chip[choice])) {
+	if (sh.keep_open && choice >= 0 && choice < SHEET_MAX_ROWS && (sh.row_tick[choice] || sh.row_switch[choice] || sh.row_chip[choice])) {
 		if (sh.fn) sh.fn(sh.ud, choice); /* a check row of a sheet that stays: fn re-ticks with sheet_set_checked */
 		return;
 	}
@@ -503,12 +509,16 @@ static lv_obj_t *plain(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_
 }
 
 /* A row's width: the pop-up's, or its card's. */
+static int32_t row_inset(void) {
+	return sh.pop ? POP_INSET : CARD_X;
+}
+
 static int32_t row_w(void) {
-	return sh.pop ? sh.w : SCREEN_W - 2 * CARD_X;
+	return sh.w - 2 * row_inset();
 }
 
 static bool in_card(const sheet_row_t *r) {
-	return r->kind == SHEET_ROW_ACTION || r->kind == SHEET_ROW_CHECK || r->kind == SHEET_ROW_VALUE;
+	return r->kind == SHEET_ROW_ACTION || r->kind == SHEET_ROW_CHECK || r->kind == SHEET_ROW_SWITCH || r->kind == SHEET_ROW_VALUE;
 }
 
 static bool in_group(const sheet_row_t *r) {
@@ -555,11 +565,11 @@ static void on_end_draw(lv_event_t *e) {
 
 /* A row that takes a press: pressed colour while down, calls cb on a click. ends: END_* of its card. */
 static lv_obj_t *pressable_row(lv_obj_t *parent, int32_t y, int ends, lv_event_cb_t cb, void *ud) {
-	lv_obj_t *r = plain(parent, sh.pop ? 0 : CARD_X, y, row_w(), SHEET_ROW_H);
+	lv_obj_t *r = plain(parent, row_inset(), y, row_w(), sh.pop ? POP_ROW_H : SHEET_ROW_H);
 	lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
 	if (sh.pop) {
 		set_pressed(r, pressed_role());
-		lv_obj_set_style_radius(r, KIT_R_SHEET, 0); /* the press follows the card's corners */
+		lv_obj_set_style_radius(r, CARD_R, 0);
 	} else {
 		set_bg(r, ROLE_POP_CARD);
 		set_pressed(r, ROLE_POP_CARD_PRESSED);
@@ -727,8 +737,24 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 	if (r->kind == SHEET_ROW_LABEL) {
 		lv_obj_t *row = plain(list, 0, y, sh.w, LABEL_ROW_H);
 		/* Close to the rows it names. */
-		over_text(kit_section_label(row, r->text ? r->text : "", KIT_MARGIN + (sh.pop ? 0 : CARD_X),
-			LABEL_ROW_H - lv_font_get_line_height(type_caption) - 6), ROLE_TEXT_DIM);
+		int32_t inset = row_inset();
+		int32_t top = r->value ? (LABEL_ROW_H - lv_font_get_line_height(type_caption)) / 2
+			: LABEL_ROW_H - lv_font_get_line_height(type_caption) - 6;
+		lv_obj_t *label = kit_section_label(row, r->text ? r->text : "", KIT_MARGIN + inset, top);
+		over_text(label, ROLE_TEXT_DIM);
+		if (r->value) {
+			int32_t w = LV_MIN(sh.w / 2, glyph_w(type_secondary, r->value) + 2 * KIT_MARGIN);
+			lv_obj_set_width(label, sh.w - 2 * inset - KIT_MARGIN - w);
+			lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+			lv_obj_t *a = sh.label_action[i] = plain(row, sh.w - inset - w, 0, w, LABEL_ROW_H);
+			lv_obj_add_flag(a, LV_OBJ_FLAG_CLICKABLE);
+			lv_obj_add_event_cb(a, on_option, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+			set_pressed(a, pressed_role());
+			lv_obj_set_style_radius(a, CARD_R, 0);
+			lv_obj_t *l = line(a, type_secondary, ROLE_ACCENT, 0, 0, LABEL_ROW_H, w - KIT_MARGIN, r->value);
+			lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
+			if (!r->checked) lv_obj_add_flag(a, LV_OBJ_FLAG_HIDDEN);
+		}
 		return LABEL_ROW_H;
 	}
 	if (r->kind == SHEET_ROW_STEPPER) {
@@ -748,22 +774,33 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 	lv_obj_t *row = pressable_row(list, y, ends, on_option, (void *)(intptr_t)i);
 	int32_t reserved = 0; /* at the right of the text: the icon or the value */
 	int32_t text_x = KIT_MARGIN;
-	int32_t row_h = SHEET_ROW_H;
-	int32_t text_band = SHEET_ROW_H;
+	const int32_t base_h = sh.pop ? POP_ROW_H : SHEET_ROW_H;
+	int32_t row_h = base_h, text_band = base_h;
 	if (r->kind == SHEET_ROW_ACTION && r->icon) {
 		text_x += ROW_ICON_W + SLOT_GAP;
 		reserved = ROW_ICON_W + SLOT_GAP;
 	}
-	if (r->kind == SHEET_ROW_CHECK) {
+	if (r->kind == SHEET_ROW_SWITCH) {
+		reserved = SWITCH_W + SLOT_GAP;
+		lv_obj_t *toggle = sh.row_switch[i] = kit_switch(row);
+		lv_obj_remove_flag(toggle, LV_OBJ_FLAG_CLICKABLE);
+		lv_obj_align(toggle, LV_ALIGN_RIGHT_MID, -KIT_MARGIN, 0);
+		lv_obj_set_state(toggle, LV_STATE_CHECKED, r->checked);
+	} else if (r->kind == SHEET_ROW_CHECK) {
+		if (sh.pop) {
+			set_bg_in(row, ROLE_ACCENT_CHIP, LV_STATE_CHECKED);
+			set_bg_in(row, pressed_role(), LV_STATE_CHECKED | LV_STATE_PRESSED);
+			lv_obj_set_state(row, LV_STATE_CHECKED, r->checked);
+		}
 		reserved = TICK_D + SLOT_GAP;
-		lv_obj_t *t = plain(row, rw - KIT_MARGIN - TICK_D, (SHEET_ROW_H - TICK_D) / 2, TICK_D, TICK_D);
+		lv_obj_t *t = plain(row, rw - KIT_MARGIN - TICK_D, (base_h - TICK_D) / 2, TICK_D, TICK_D);
 		lv_obj_set_style_radius(t, LV_RADIUS_CIRCLE, 0);
 		set_bg(t, ROLE_ACCENT_FILL);
 		lv_obj_center(icon(t, &icons_r24, ICON_CHECK, ROLE_ON_ACCENT));
 		if (!r->checked) lv_obj_add_flag(t, LV_OBJ_FLAG_HIDDEN);
 		sh.row_tick[i] = t;
 		if (r->dot) { /* a local colour: night mode's tint follows it while it shows (dots_retint) */
-			lv_obj_t *d = plain(row, KIT_MARGIN, (SHEET_ROW_H - DOT_D) / 2, DOT_D, DOT_D);
+			lv_obj_t *d = plain(row, KIT_MARGIN, (base_h - DOT_D) / 2, DOT_D, DOT_D);
 			lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
 			sh.row_dot[i] = d;
 			sh.row_dot_rgb[i] = r->dot & 0xFFFFFF;
@@ -801,14 +838,14 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 		} else if (has) {
 			if (vw > VALUE_MAX_W) vw = VALUE_MAX_W;
 			int32_t x = rw - KIT_MARGIN - cw - gap - vw;
-			line(row, type_secondary, ROLE_TEXT_DIM, x, 0, SHEET_ROW_H, vw, r->value);
+			line(row, type_secondary, ROLE_TEXT_DIM, x, 0, base_h, vw, r->value);
 			reserved = rw - x + SLOT_GAP - KIT_MARGIN;
 		}
 	}
 	/* An action too long for the line ("Unsubscribe and delete downloads") wraps onto a second, the row taller. */
 	bool wrap = r->kind == SHEET_ROW_ACTION && r->text && glyph_w(type_body, r->text) > text_w - reserved;
 	if (wrap) {
-		row_h = text_band = SHEET_ROW_H + lv_font_get_line_height(type_body);
+		row_h = text_band = base_h + lv_font_get_line_height(type_body);
 		lv_obj_set_height(row, row_h);
 	}
 	if (r->kind == SHEET_ROW_ACTION && r->icon) {
@@ -824,7 +861,7 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 	if (wrap) {
 		lv_label_set_long_mode(sh.row_text[i], LV_LABEL_LONG_MODE_WRAP);
 		lv_obj_set_height(sh.row_text[i], LV_SIZE_CONTENT);
-		lv_obj_set_y(sh.row_text[i], (SHEET_ROW_H - lv_font_get_line_height(type_body)) / 2);
+		lv_obj_set_y(sh.row_text[i], (base_h - lv_font_get_line_height(type_body)) / 2);
 	}
 	if (r->dim || (r->kind == SHEET_ROW_VALUE && r->no_caret)) { /* inert: no press, no feedback */
 		lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
@@ -1350,12 +1387,13 @@ static int32_t row_need(const sheet_row_t *r) {
 	if (r->kind == SHEET_ROW_BUTTON) return 2 * KIT_MARGIN + ITEM_GAP + 2 * (glyph_w(type_button, r->text) + 2 + 2 * ITEM_PAD); /* halves */
 	int32_t need = 2 * KIT_MARGIN + glyph_w(type_body, r->text) + 2;
 	if (r->icon) need += ROW_ICON_W + SLOT_GAP;
+	if (r->kind == SHEET_ROW_SWITCH) need += SWITCH_W + SLOT_GAP;
 	if (r->kind == SHEET_ROW_CHECK) need += TICK_D + SLOT_GAP + (r->dot ? DOT_D + SLOT_GAP : 0);
 	if (r->kind == SHEET_ROW_VALUE) {
 		if (!r->no_caret) need += glyph_w(&icons_r24, ICON_CARET_RIGHT) + SLOT_GAP;
 		if (r->value && r->value[0]) need += glyph_w(type_secondary, r->value) + 2 + VALUE_GAP;
 	}
-	return need;
+	return need + 2 * row_inset();
 }
 
 /* A pop-up's header: capitals, as a section label is. */
@@ -1383,7 +1421,7 @@ static int32_t pop_shape(const lv_area_t *vis, const char *title, const sheet_ro
 	int32_t w = body ? POP_W_MAX : POP_W_MIN;
 	char caps[96];
 	pop_caps(title, caps, sizeof caps);
-	int32_t head = KIT_MARGIN + glyph_w(type_caption, caps) + 2 + POP_TITLE_GAP + room;
+	int32_t head = KIT_MARGIN + row_inset() + glyph_w(type_caption, caps) + 2 + POP_TITLE_GAP + room;
 	if (head > w) w = head;
 	for (size_t i = 0; i < n; i++)
 		if (row_need(&rows[i]) > w) w = row_need(&rows[i]);
@@ -1481,7 +1519,7 @@ static void present(const char *title, const char *text, const sheet_row_t *rows
 	}
 	lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE); /* a tap on the title is not a tap outside */
 	lv_obj_add_event_cb(p, on_panel, LV_EVENT_CLICKED, NULL);
-	int32_t title_w = sh.pop ? sh.from.x1 - POP_TITLE_GAP - sh.to.x1 - KIT_MARGIN : ROW_TEXT_W;
+	int32_t title_w = sh.pop ? sh.from.x1 - POP_TITLE_GAP - sh.to.x1 - KIT_MARGIN - row_inset() : ROW_TEXT_W;
 	if (sh.pop) {
 		sh.chain_btn = btn;
 		sh.chain_obj = btn_obj;
@@ -1501,7 +1539,7 @@ static void present(const char *title, const char *text, const sheet_row_t *rows
 	char caps[96];
 	int32_t subject_y = 0;
 	pop_caps(title, caps, sizeof caps);
-	lv_obj_t *tl = sh.pop ? line(p, type_caption, ROLE_TEXT_DIM, KIT_MARGIN, 0, POP_BAND, title_w, caps)
+	lv_obj_t *tl = sh.pop ? line(p, type_caption, ROLE_TEXT_DIM, KIT_MARGIN + row_inset(), 0, POP_BAND, title_w, caps)
 		: line(p, type_headline, ROLE_TEXT, KIT_MARGIN, TITLE_Y, TITLE_BAND_H, title_w, title);
 
 	bool subject = sh.pend_subject && !sh.pop && !table;
@@ -1734,7 +1772,16 @@ void sheet_set_checked(size_t row, bool on) {
 		set_text(sh.row_text[row], NULL, on ? ROLE_ON_ACCENT : sh.row_role[row]);
 		return;
 	}
+	if (sh.label_action[row]) {
+		lv_obj_set_flag(sh.label_action[row], LV_OBJ_FLAG_HIDDEN, !on);
+		return;
+	}
+	if (sh.row_switch[row]) {
+		lv_obj_set_state(sh.row_switch[row], LV_STATE_CHECKED, on);
+		return;
+	}
 	if (!sh.row_tick[row]) return;
+	if (sh.pop) lv_obj_set_state(lv_obj_get_parent(sh.row_tick[row]), LV_STATE_CHECKED, on);
 	if (on) lv_obj_remove_flag(sh.row_tick[row], LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_add_flag(sh.row_tick[row], LV_OBJ_FLAG_HIDDEN);
 	if (sh.row_text[row]) set_text(sh.row_text[row], NULL, on ? ROLE_ACCENT : sh.row_role[row]);

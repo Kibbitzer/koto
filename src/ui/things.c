@@ -105,7 +105,7 @@ size_t things_fetch(kb_kind_t kind, size_t offset, size_t limit, thing_row_t *ou
 static bool gone(const char *name) {
 	if (!ui_library()) ui_toast("%s", tr("No card"));
 	/* TR: a toast: a button's playlist, album, artist, genre or station is no longer there; %s is its name */
-	else ui_toast(tr("Can't find %s"), name);
+	else ui_toast_status(TOAST_ERROR, tr("Can't find %s"), name);
 	return false;
 }
 

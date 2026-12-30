@@ -296,7 +296,7 @@ static void low_charge(const battery_t *b) {
 	if (want) {
 		printf("power: low battery: %d %% on the cable: charging on until %d %%%s%s%s\n", b->capacity, CHARGER_LOW_OFF,
 			   holds ? ", over " : "", holds ? holds : "", holds ? " hold" : "");
-		if (holds) ui_toast(tr("Battery low: charging"));
+		if (holds) ui_toast_status(TOAST_BATTERY_CHARGING, tr("Battery low: charging"));
 	} else {
 		printf("power: low battery: over at %d %%%s%s\n", b->capacity, b->external ? "" : " (no cable)",
 			   holds && b->external ? "; charging held off again" : "");
@@ -580,7 +580,7 @@ static void act(unsigned bits) {
 	if (bits & SB_DO_RESUME) player_resume();
 	if (bits & SB_DO_POWER_HOLD) power_act(KB_HOLD);
 	if (bits & SB_DO_POWER_DOUBLE) power_act(KB_DOUBLE);
-	if (bits & SB_DO_LOW_TOAST) ui_toast(tr("Battery low"));
+	if (bits & SB_DO_LOW_TOAST) ui_toast_status(TOAST_BATTERY_LOW, tr("Battery low"));
 	if (bits & SB_DO_POWER_OFF) battery_empty();
 	if (bits & SB_DO_SUSPEND) {
 		keyrepeat_stop(&d.rep); /* the release may land in the sleep */
@@ -828,7 +828,7 @@ void duties_set_dac_charging(bool held) {
 	d.dac_held = held;
 	if (held && d.low_charge) {
 		printf("power: low battery: charging stays on over the USB DAC's hold\n");
-		ui_toast(tr("Battery low: charging"));
+		ui_toast_status(TOAST_BATTERY_CHARGING, tr("Battery low: charging"));
 	}
 	if (d.bat_known) power_led(d.bat.external);
 }

@@ -17,7 +17,7 @@ import threading
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_spotify import artist_links, check_home_refresh, check_np_album, FIX, REPO, WIFI, Rig, dumps, held, kbd_tap, where, HEART, listed, setting, splists, spstates, swipes, tracks  # noqa: E402
+from check_spotify import artist_links, check_home_refresh, check_np_album, FIX, REPO, WIFI, Rig, dumps, held, kbd_tap, where, HEART, SEARCH, listed, setting, splists, spstates, swipes, tracks  # noqa: E402
 
 UUID = "0123abcd-0000-4000-8000-00000000000%d"
 CREDS = {"refresh_token": "r1", "user_id": 7, "country": "AU", "name": "Ada"}
@@ -59,6 +59,7 @@ class Tidal:
 
     def __init__(self, polls_before=1):
         self.polls_before, self.polls, self.codes, self.qualities, self.images, self.bad = polls_before, 0, 0, [], [], []
+        self.searches = []
         self.lists = copy.deepcopy(LISTS)
         self.revision = 1
         self.read_only = False
@@ -217,6 +218,13 @@ class Tidal:
                 album = dict(self.lists["/v1/users/7/favorites/albums"][0]["item"])
                 album["title"] = {"EPSANDSINGLES": "Single", "COMPILATIONS": "Guests"}.get(query.get("filter", [""])[0], "Al")
                 return 200, listing([album])
+        if url.path == "/v1/search" and int(query["limit"][0]) <= 50:
+            self.searches.append((query["query"][0], query["types"][0]))
+            if query["query"][0] != "an":
+                return 200, {}
+            road = self.lists["/v1/users/7/playlistsAndFavoritePlaylists"][0]["playlist"]
+            return 200, {"artists": listing(list(ARTISTS.values())), "albums": listing([self.lists["/v1/users/7/favorites/albums"][0]["item"]]),
+                         "playlists": listing([road]), "tracks": listing([song(i)["item"] for i in (101, 102)])}
         if int(query["limit"][0]) > 50:
             return 400, {"subStatus": 1001, "userMessage": "Too big page, max page size is [50]"}
         items = self.lists.get(url.path)
@@ -293,6 +301,22 @@ def check_artist(rig):
     assert all(h in out for h in ("Popular", "Albums", "Singles & EPs", "Appears on", "Guests")), out
     assert "Compilations" not in out and "Fans also like" not in out, out
     return "TIDAL Artists, Follow and artists' releases"
+
+
+def check_search(rig):
+    """The page's search: sections of what TIDAL has; a playlist opens, the songs found play."""
+    server = Tidal()
+    out, d = rig.play("search", [*TIDAL_PAGE, "await shown 9000 Playlists", "wait 400", SEARCH, "wait 700", kbd_tap("a"), kbd_tap("n"),
+                                 kbd_tap("action"), "await shown 9000 Bea", "wait 400", "dump", "tapon Road", "await shown 9000 Song 104", "wait 900", "dump",
+                                 "tap 36 86", "await shown 9000 Bea", "wait 900", "tap 430 160", "wait 400", "tapon Song 102", "await playing 1 30000", "queue"],
+                      settings="ui.np_on_play=0\n", env=server.env(), setup=save_account, paced=True)
+    results, road = dumps(out)
+    assert {"Artists", "Ann", "Bea", "Albums", "Al", "Playlists", "Road", "Tracks"} <= set(results), f"search: {results}\n{out}"
+    assert {"Road", "2 songs", "Song 101"} <= set(road), f"search: the playlist {road}\n{out}"
+    assert "queue: n=2 current=1" in out and "queued: 1 tidal:track:102" in out, f"search: the queue\n{out}"
+    assert server.searches == [("an", "ARTISTS,ALBUMS,TRACKS,PLAYLISTS")] and not server.bad, (server.searches, server.bad)
+    assert setting(d, "tidal.search") == "an" and setting(d, "spotify.search") is None, f"search: not kept\n{out}"
+    return "TIDAL's search: a section of each kind; a playlist opens and the songs play"
 
 
 def check_mixes(rig):
@@ -455,7 +479,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="r1tidal-") as tmp:
         rig = Rig(Path(tmp))
         failed = 0
-        for case in [check_artist, check_artist_links, check_album_artists, check_refresh, check_queue, check_swipes, check_go_album, check_now_playing_album, check_likes, check_playlist_edits, check_playlist_create, check_signin, check_lists_and_play, check_mixes, check_quality_and_encrypted]:
+        for case in [check_artist, check_artist_links, check_album_artists, check_refresh, check_queue, check_swipes, check_go_album, check_now_playing_album, check_likes, check_playlist_edits, check_playlist_create, check_signin, check_lists_and_play, check_search, check_mixes, check_quality_and_encrypted]:
             if sys.argv[1:] and case.__name__ not in sys.argv[1:]:
                 continue
             try:

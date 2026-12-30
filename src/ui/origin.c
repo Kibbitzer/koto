@@ -13,6 +13,7 @@ static const struct {
 } names[] = {
 	{"album", SCR_ALBUM}, {"artist", SCR_ARTIST}, {"tracks", SCR_TRACKS}, {"playlist", SCR_PLAYLIST},
 	{"folders", SCR_FOLDERS}, {"files", SCR_FILES}, {"search", SCR_SEARCH}, {"sp_list", SCR_SP_LIST},
+	{"sp_search", SCR_SP_SEARCH}, /* a streaming service's search, the service its arg */
 	{"history", SCR_HISTORY_LIST},
 	{"show", SCR_SHOW}, /* a podcast show's page, its id the arg: a show queue's (the player's "show <id> ") */
 };
@@ -34,6 +35,10 @@ static screen_id_t pair_other(screen_id_t id, screen_id_t top) {
 	return id == SCR_FOLDERS ? SCR_FOLDERS2 : id == SCR_FILES ? SCR_FILES2 : SCR_SP_LIST2;
 }
 
+static bool is_search(screen_id_t id) {
+	return id == SCR_SEARCH || id == SCR_SP_SEARCH;
+}
+
 void origin_now(char *out, size_t cap) {
 	out[0] = '\0';
 	screen_id_t id;
@@ -41,9 +46,9 @@ void origin_now(char *out, size_t cap) {
 	char state[512];
 	if (!nav_route_now(&id, &arg, state, sizeof state)) return;
 	id = pair_first(id);
-	/* Search's state is "<keyboard up><keyboard page><text>": reopened with the keyboard down,
+	/* A search page's state is "<keyboard up><keyboard page><text>": reopened with the keyboard down,
 	 * so the results it was played from show. */
-	if (id == SCR_SEARCH && state[0]) state[0] = '0';
+	if (is_search(id) && state[0]) state[0] = '0';
 	for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
 		if (names[i].id == id) {
 			snprintf(out, cap, "%s %ld %s", names[i].name, (long)arg, state);
@@ -82,10 +87,10 @@ bool origin_is(const char *text, screen_id_t page, intptr_t arg, const char *key
 	return !key || (strncmp(state, key, n) == 0 && (!state[n] || state[n] == '\x1f'));
 }
 
-/* The part of a page's state that makes it the same page: Search's is its text (from state + 2),
+/* The part of a page's state that makes it the same page: a search page's is its text (from state + 2),
  * not its keyboard. */
 static const char *same_part(screen_id_t id, const char *state) {
-	return id == SCR_SEARCH && strlen(state) >= 2 ? state + 2 : state;
+	return is_search(id) && strlen(state) >= 2 ? state + 2 : state;
 }
 
 bool origin_open(const char *text) {

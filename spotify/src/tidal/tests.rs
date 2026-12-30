@@ -168,6 +168,45 @@ async fn lists_page_and_map() {
 }
 
 #[tokio::test]
+async fn search_gives_a_section_of_each_kind() {
+    let base = serve(|r| async move {
+        let asked: Vec<(String, String)> = form_urlencoded::parse(r.uri().query().unwrap_or("").as_bytes()).into_owned().collect();
+        let of = |k: &str| asked.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        match (r.uri().path(), of("query")) {
+            ("/token", _) => token(),
+            ("/search", Some("ann: a & b")) => {
+                assert_eq!((of("limit"), of("types")), (Some("50"), Some("ARTISTS,ALBUMS,TRACKS,PLAYLISTS")));
+                let artists: Vec<Value> = (0..9).map(|i| json!({"id": i, "name": "Ann", "picture": UUID})).collect();
+                answer(200, json!({
+                    "artists": {"items": artists},
+                    "albums": {"items": [{"id": 9, "title": "Al", "artists": [{"id": 8, "name": "Ann"}], "cover": UUID}]},
+                    "playlists": {"items": [{"uuid": UUID, "title": "Theirs", "numberOfTracks": 5, "creator": {"id": 0}, "squareImage": UUID}]},
+                    "tracks": {"items": [song(1)["item"], song(3)["item"]]},
+                    "topHit": {"type": "ARTISTS", "value": {"id": 0}}
+                }))
+            }
+            ("/search", Some("nothing")) => answer(200, json!({"artists": {"items": []}, "tracks": {"items": []}})),
+            p => panic!("{p:?}"),
+        }
+    })
+    .await;
+    let (t, s, _) = signed_in("search", &base);
+    let found = library::list(&t, &s, "search:ann: a & b ").await.unwrap();
+    assert_eq!(found[0], ["@artists", ""]);
+    assert_eq!(found[1], ["artist:0", "Ann", "", UUID]);
+    assert_eq!(found[1 + crate::proto::SEARCH_ARTISTS], ["@albums", ""], "only the first artists");
+    let rest = &found[2 + crate::proto::SEARCH_ARTISTS..];
+    assert_eq!(rest[0], ["album:9", "Al", "Ann", UUID]);
+    assert_eq!(rest[1], ["@playlists", ""]);
+    assert_eq!(rest[2], [format!("playlist:{UUID}").as_str(), "Theirs", "TIDAL", UUID]);
+    assert_eq!(rest[3], ["@songs", ""]);
+    assert_eq!(rest[4], ["1", "Song (Live)", "Ann", "Al", "61000", UUID, "1", "9", "8"]);
+    assert_eq!(rest[5][6], "0", "not streamable");
+    assert!(library::list(&t, &s, "search:nothing").await.unwrap().is_empty());
+    assert_eq!(library::list(&t, &s, "search: ").await.unwrap_err().0, ErrCode::BadRequest);
+}
+
+#[tokio::test]
 async fn mixes_are_the_saved_then_tidals_own() {
     let base = serve(|r| async move {
         let host = format!("http://{}", r.headers()["host"].to_str().unwrap());

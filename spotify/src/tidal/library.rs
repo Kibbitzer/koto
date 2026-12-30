@@ -46,6 +46,7 @@ pub async fn list(t: &Tidal, sessions: &Sessions, key: &str) -> Result<Vec<Vec<S
         Some(("mix", id)) if valid_mix(id) => Ok(records(&pages(t, sessions, &format!("/mixes/{id}/items"), &[]).await?, track)),
         Some(("playlist", id)) if valid_uuid(id) => Ok(records(&pages(t, sessions, &format!("/playlists/{id}/items"), &[]).await?, track)),
         Some(("album", id)) if valid_id(id) => Ok(records(&pages(t, sessions, &format!("/albums/{id}/items"), &[]).await?, track)),
+        Some(("search", text)) if !text.trim().is_empty() => search(t, sessions, text.trim(), g.user_id, &g.name).await,
         _ => Err(unknown()),
     }
 }
@@ -90,6 +91,29 @@ async fn profile(t: &Tidal, sessions: &Sessions, id: &str) -> Result<Vec<Vec<Str
             _ => section(&mut out, tag, "album:", records(&items, album)),
         }
     }
+    Ok(out)
+}
+
+/// What TIDAL finds for the text, in the order the player's own Search has: artists, albums, playlists, songs.
+async fn search(t: &Tidal, sessions: &Sessions, text: &str, user_id: u64, name: &str) -> Result<Vec<Vec<String>>, Failure> {
+    use crate::proto::{section, SEARCH_ALBUMS, SEARCH_ARTISTS, SEARCH_PLAYLISTS};
+    let limit = PAGE.to_string();
+    let q = [("query", text), ("limit", limit.as_str()), ("offset", "0"), ("types", "ARTISTS,ALBUMS,TRACKS,PLAYLISTS")];
+    let mut found = t.get(sessions, "/search", &q).await?;
+    let mut some = |kind: &str, most: usize| {
+        let mut items = take_items(&mut found[kind]);
+        items.truncate(most);
+        items
+    };
+    let mut out = Vec::new();
+    section(&mut out, "@artists", "artist:", records(&some("artists", SEARCH_ARTISTS), artist_row));
+    section(&mut out, "@albums", "album:", records(&some("albums", SEARCH_ALBUMS), album));
+    let lists = records(&some("playlists", SEARCH_PLAYLISTS), |p| {
+        let r = playlist(p, user_id, name)?;
+        Some(vec![r[0].clone(), r[1].clone(), r[3].clone(), r[4].clone()])
+    });
+    section(&mut out, "@playlists", "playlist:", lists);
+    section(&mut out, "@songs", "", records(&some("tracks", PAGE), track));
     Ok(out)
 }
 
@@ -264,7 +288,7 @@ fn mix(v: &Value, covers: &mut HashMap<String, String>) -> Option<Vec<String>> {
 /// id, name, count, owner, cover. A creator is named only when it is another person: the account's own lists say
 /// `name`, TIDAL's (creator 0, or none) "TIDAL".
 fn playlist(entry: &Value, user_id: u64, name: &str) -> Option<Vec<String>> {
-    let v = &entry["playlist"];
+    let v = entry.get("playlist").unwrap_or(entry);
     let creator = &v["creator"];
     let owner = match (creator["name"].as_str().filter(|n| !n.is_empty()), creator["id"].as_u64()) {
         (Some(n), _) => n.to_string(),

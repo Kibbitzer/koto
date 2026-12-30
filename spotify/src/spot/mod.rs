@@ -13,6 +13,7 @@ mod fake_stream;
 mod fetch;
 pub mod library;
 mod mixes;
+mod search;
 pub mod session;
 mod signin;
 mod stream;

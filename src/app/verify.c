@@ -200,7 +200,7 @@
  *                              would give once the sheet is up; "sheettap: <ok|none>" (none: no sheet, or no such row)
  *   splist <key>               sp_list (asks the helper when the list is missing or stale): "splist: <loading|ready|
  *                              failed> n=<n>", then "spitem: <id> <title> playable=<0|1>" for each item; key as the
- *                              protocol's: playlists, albums, liked, playlist:<id>, album:<id>, mixes, mix:<id>, recent, artist:<id>
+ *                              protocol's: playlists, albums, liked, playlist:<id>, album:<id>, mixes, mix:<id>, recent, artist:<id>, search:<text>
  *   spplay <key> <start> [shuffle]  the sp_play action: the list's playable items from item <start> as the queue
  *   splistopen <key> <title>   opens SCR_SP_LIST on that list (sp_list_open, as a row's tap does)
  *   spfake <line>              a FAKE frame to the helper (r1spot --fake; its refuse, unplayable, drop-after, net-back,

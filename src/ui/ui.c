@@ -66,6 +66,7 @@
 #include "src/ui/scr_loading.h"
 #include "src/ui/scr_setup.h"
 #include "src/ui/scr_sp_lists.h"
+#include "src/ui/scr_spsearch.h"
 #include "src/ui/scr_spotify.h"
 #include "src/ui/scr_more.h"
 #include "src/ui/scr_recap.h"
@@ -1182,6 +1183,7 @@ void ui_create(library_t *lib, userdata_t *ud, const ui_actions_t *act) {
 	ambient_page_create();
 	spotify_page_create();
 	sp_lists_create();
+	sp_search_create();
 	dac_create();
 	eqedit_create();
 	statusbar_create(scr); /* over the nav pages, under the mini player and Now Playing */

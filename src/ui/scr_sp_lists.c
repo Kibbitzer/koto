@@ -24,6 +24,7 @@
 #include "src/ui/rows.h"
 #include "src/ui/scr_pladd.h"
 #include "src/ui/scr_spotify.h"
+#include "src/ui/scr_spsearch.h"
 #include "src/ui/sheet.h"
 #include "src/ui/spinner.h"
 #include "src/ui/style.h"
@@ -37,7 +38,7 @@
 /* Items from sp_list stay valid only until the next ui_spotify_changed: no screen here keeps a pointer past the
  * call that got it (a bind or a tap asks again and copies what it needs). */
 
-#define KEY_CAP 96 /* "tidal:playlist:" and a UUID, with room */
+#define KEY_CAP 96 /* "tidal:search:" and its text (LIB_SEARCH_MAX_BYTES), with room */
 #define STATE_SEP '\x1f' /* between the key, the cover and the title in a SCR_SP_LIST route's state */
 #define STATUS_PAD 20
 
@@ -530,6 +531,7 @@ typedef struct {
 	pagebg_view_t bg;  /* the backdrop, from the header's cover, or the wall */
 	lib_album_t art;   /* the header's cover; no key: none */
 	bool saved, artist;
+	bool mixed;        /* sections, and links to other lists among the songs: an artist's, or the search's */
 	bool savable;      /* whether the album is saved is known: until then its button waits */
 	bool album;        /* it has ahdr, and the rows are numbered, without the cover the header shows */
 	bool heading_first; /* a section's band is the first row: the header needs no hairline over it */
@@ -537,7 +539,10 @@ typedef struct {
 	char artist_key[KEY_CAP], artist_name[128];
 } tlist_t;
 
-static tlist_t tls[2];
+/* The page's two copies, then the search page's rows (sp_results_create), which are the rows alone. */
+#define TL_PAGES 2
+#define TL_SEARCH TL_PAGES
+static tlist_t tls[TL_PAGES + 1];
 #define FOLLOW_H 40 /* the Follow pill; its touch area reaches a button's height */
 #define FOLLOWING_OPA 51 /* 20 %: Following's fill, ROLE_TEXT over the page or its backdrop */
 #define SAVE_WAIT_OPA 102 /* 40 %: the save button before the account's albums are in */
@@ -545,7 +550,7 @@ static tlist_t tls[2];
 #define NUM_W 44                    /* an album's rows, as rows_make_numbered's: the number's column ... */
 #define NUM_TEXT_X (KIT_MARGIN + NUM_W) /* ... and the title after it */
 #define BAND_OPA 20 /* a section's band over a backdrop, as rows_bind_group_heading's */
-static const screen_id_t tl_ids[2] = {SCR_SP_LIST, SCR_SP_LIST2};
+static const screen_id_t tl_ids[TL_PAGES] = {SCR_SP_LIST, SCR_SP_LIST2};
 
 #define LIST_STATE_CAP (KEY_CAP + 1 + sizeof tls[0].cover + 1 + sizeof tls[0].title)
 
@@ -665,12 +670,12 @@ static void tl_artist(lv_event_t *e) {
 	if (t->artist_key[0]) sp_list_open(t->artist_key, "", t->artist_name);
 }
 
-/* A press on an album among an artist's. */
+/* A press on an album among an artist's, or a search's. */
 static void tl_press(lv_event_t *e) {
 	tlist_t *t = lv_event_get_user_data(e);
 	const ui_sp_item_t *it;
 	size_t n, i = vlist_index_of(lv_event_get_current_target(e)) + t->skip;
-	if (t->artist && read_list(t->key, &it, &n) == UI_SP_READY && i < n && !strncmp(it[i].id, "album:", 6)) press_album(&it[i]);
+	if (t->mixed && read_list(t->key, &it, &n) == UI_SP_READY && i < n && !strncmp(it[i].id, "album:", 6)) press_album(&it[i]);
 }
 
 static void tl_tap(lv_event_t *e) {
@@ -680,7 +685,7 @@ static void tl_tap(lv_event_t *e) {
 	size_t n;
 	i += t->skip;
 	if (read_list(t->key, &it, &n) != UI_SP_READY || i >= n) return;
-	if (t->artist && strchr(it[i].id, ':'))
+	if (t->mixed && strchr(it[i].id, ':'))
 		list_open(svc_key(t->v.svc, it[i].id), it[i].cover, it[i].title,
 			!strncmp(it[i].id, "album:", 6) ? lv_obj_get_child(lv_event_get_current_target(e), TL_ART) : NULL);
 	else if (it[i].playable) tl_play(t, i, -1);
@@ -752,8 +757,8 @@ static void tl_hold(lv_event_t *e) {
 	size_t n;
 	i += t->skip;
 	if (read_list(t->key, &it, &n) != UI_SP_READY || i >= n) return;
-	if (t->artist && (it[i].id[0] == '@' || strchr(it[i].id, ':'))) {
-		if (!strncmp(it[i].id, "album:", 6)) queue_sheet(svc_key(t->v.svc, it[i].id), it[i].title, it[i].sub, it[i].cover);
+	if (t->mixed && (it[i].id[0] == '@' || strchr(it[i].id, ':'))) {
+		if (!strncmp(it[i].id, "album:", 6) || !strncmp(it[i].id, "playlist:", 9)) queue_sheet(svc_key(t->v.svc, it[i].id), it[i].title, it[i].sub, it[i].cover);
 		return;
 	}
 	const char *key;
@@ -825,7 +830,7 @@ static void tl_row_size(lv_event_t *e) {
 	if (w > 0) lv_obj_set_width(lv_obj_get_child(row, TL_HEADING), w);
 }
 
-/* A song's row, one that can be played; an artist's sections, albums and related artists are the page's to swipe. */
+/* A song's row, one that can be played; the sections, albums, playlists and artists beside them are the page's to swipe. */
 static bool tl_swiped(const tlist_t *t, lv_obj_t *row, sp_meta_t *out) {
 	const ui_actions_t *a = ui_actions();
 	const ui_sp_item_t *it;
@@ -835,10 +840,11 @@ static bool tl_swiped(const tlist_t *t, lv_obj_t *row, sp_meta_t *out) {
 	return a->sp_track(t->key, i, out);
 }
 
-/* trackswipe's hook takes no argument: one per copy of the page. */
+/* trackswipe's hook takes no argument: one per copy of the page, and the search's. */
 static bool tl_swiped0(lv_obj_t *row, sp_meta_t *out) { return tl_swiped(&tls[0], row, out); }
 static bool tl_swiped1(lv_obj_t *row, sp_meta_t *out) { return tl_swiped(&tls[1], row, out); }
-static const trackswipe_row_t tl_swipes[2] = {{.song = tl_swiped0}, {.song = tl_swiped1}};
+static bool tl_swiped2(lv_obj_t *row, sp_meta_t *out) { return tl_swiped(&tls[TL_SEARCH], row, out); }
+static const trackswipe_row_t tl_swipes[TL_PAGES + 1] = {{.song = tl_swiped0}, {.song = tl_swiped1}, {.song = tl_swiped2}};
 
 static lv_obj_t *tl_make_row(void *ud, lv_obj_t *parent) {
 	lv_obj_t *r = rows_make_track_art(NULL, parent);
@@ -855,7 +861,13 @@ static lv_obj_t *tl_make_row(void *ud, lv_obj_t *parent) {
 	return r;
 }
 
-static const char *section_title(const char *tag) {
+static const char *sp_songs_title(sp_service_t svc) {
+	if (svc == SVC_TIDAL) return tr("Tracks");
+	/* TR: The songs a search on Spotify found, under its artists, albums and playlists. */
+	return tr("Songs");
+}
+
+static const char *section_title(sp_service_t svc, const char *tag) {
 	/* TR: An artist's most popular songs. */
 	if (!strcmp(tag, "@popular")) return tr("Popular");
 	/* TR: An artist's singles and short releases. */
@@ -866,6 +878,9 @@ static const char *section_title(const char *tag) {
 	if (!strcmp(tag, "@appears")) return tr("Appears on");
 	/* TR: Similar artists. */
 	if (!strcmp(tag, "@related")) return tr("Fans also like");
+	if (!strcmp(tag, "@artists")) return tr("Artists");
+	if (!strcmp(tag, "@playlists")) return tr("Playlists");
+	if (!strcmp(tag, "@songs")) return sp_songs_title(svc);
 	return tr("Albums");
 }
 
@@ -940,17 +955,17 @@ static void tl_bind_row(void *ud, lv_obj_t *row, size_t i) {
 		kit_label_set(lv_obj_get_child(row, TL_NUMBER), "");
 		return;
 	}
-	bool heading = t->artist && it[i].id[0] == '@';
+	bool heading = t->mixed && it[i].id[0] == '@';
 	tl_row_form(t, row, heading);
 	if (heading) {
-		kit_label_set(lv_obj_get_child(row, TL_HEADING), section_title(it[i].id));
+		kit_label_set(lv_obj_get_child(row, TL_HEADING), section_title(t->v.svc, it[i].id));
 		return;
 	}
-	rows_group_line(row, !(t->artist && i + 1 < n && it[i + 1].id[0] == '@')); /* a section's band divides them itself */
+	rows_group_line(row, !(t->mixed && i + 1 < n && it[i + 1].id[0] == '@')); /* a section's band divides them itself */
 	tl_text_x(row, t->album ? NUM_TEXT_X : ROWS_TEXT_X);
 	bool related = !strncmp(it[i].id, "artist:", 7);
 	rows_art_circle(lv_obj_get_child(row, TL_ART), related);
-	if (t->artist && strchr(it[i].id, ':')) {
+	if (t->mixed && strchr(it[i].id, ':')) {
 		lib_album_t a = album_of(&it[i]);
 		rows_art_bind(lv_obj_get_child(row, TL_ART), &a);
 		rows_bind(row, NULL, a.title, ROLE_TEXT, related ? "" : a.artist, "");
@@ -1223,7 +1238,7 @@ static void tl_show(tlist_t *t, int32_t scroll_y) {
 	const char *rest;
 	t->v.svc = sp_key_service(t->key, &rest);
 	sp_family_show(t->v.svc);
-	t->artist = !strncmp(rest, "artist:", 7);
+	t->artist = t->mixed = !strncmp(rest, "artist:", 7);
 	t->album = !strncmp(rest, "album:", 6);
 	bool more = !strncmp(rest, "playlist:", 9) || !strncmp(rest, "mix:", 4); /* an album's is its header's */
 	lv_obj_set_flag(t->more, LV_OBJ_FLAG_HIDDEN, !more);
@@ -1259,7 +1274,7 @@ static void tl_hide(tlist_t *t) {
 }
 
 static void tl_appearance(void) {
-	for (int k = 0; k < 2; k++) tl_swipe_cancelled(&tls[k]); /* the backdrop is painted again, and the picture's corners into it */
+	for (int k = 0; k < TL_PAGES; k++) tl_swipe_cancelled(&tls[k]); /* the backdrop is painted again, and the picture's corners into it */
 }
 
 static bool tl_hero_begin(tlist_t *t, hero_target_t *out) {
@@ -1381,6 +1396,83 @@ static void tl_create(int k) {
 	nav_register(tl_ids[k], &v->scr);
 }
 
+/* ---- the search page's results ----------------------------------------------------------------- */
+
+static struct {
+	lv_obj_t *heading, *jump;
+	size_t songs; /* the row of the songs' section, where the button goes */
+} sr;
+
+static void sr_on_jump(lv_event_t *e) {
+	(void)e;
+	vlist_scroll_to_index(tls[TL_SEARCH].v.list, sr.songs);
+}
+
+/* The songs' button: their name and a caret, at the header's right end. */
+static lv_obj_t *sr_make_jump(lv_obj_t *head) {
+	lv_obj_t *b = lv_obj_create(head);
+	lv_obj_remove_style_all(b);
+	lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_size(b, LV_SIZE_CONTENT, KIT_ROW_H);
+	lv_obj_align(b, LV_ALIGN_TOP_RIGHT, 0, 0);
+	lv_obj_set_style_pad_hor(b, KIT_MARGIN, 0);
+	lv_obj_set_style_pad_column(b, 4, 0);
+	lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_add_event_cb(b, sr_on_jump, LV_EVENT_CLICKED, NULL);
+	kit_press_fade(b);
+	style_text(lv_label_create(b), type_secondary, ROLE_ACCENT);
+	kit_icon(b, &icons_r32, ICON_CARET_DOWN, ROLE_ACCENT);
+	return b;
+}
+
+vlist_t *sp_results_create(lv_obj_t *root, lv_obj_t *body) {
+	tlist_t *t = &tls[TL_SEARCH];
+	t->mixed = true;
+	t->skip = 1; /* the first section's name: the header has it */
+	t->v.scr.root = root;
+	t->v.list = vlist_create(body, KIT_ROW_H, KIT_ROW_H, tl_make_row, tl_bind_row, t);
+	vlist_set_fastscroll(t->v.list, NULL, NULL);
+	lv_obj_t *head = vlist_header(t->v.list);
+	style_bg(head, ROLE_SURFACE); /* a band, as the other sections' rows */
+	sr.heading = kit_label(head, type_title, ROLE_TEXT, 480 - 2 * KIT_MARGIN);
+	lv_obj_align(sr.heading, LV_ALIGN_LEFT_MID, KIT_MARGIN, 0);
+	sr.jump = sr_make_jump(head);
+	return t->v.list;
+}
+
+ui_sp_list_t sp_results_show(sp_service_t svc, const char *text, size_t *n) {
+	tlist_t *t = &tls[TL_SEARCH];
+	const ui_sp_item_t *it = NULL;
+	ui_sp_list_t st = UI_SP_READY;
+	*n = 0;
+	t->v.svc = svc;
+	snprintf(t->key, sizeof t->key, "%ssearch:%s", svc == SVC_TIDAL ? "tidal:" : "", text);
+	if (text[0]) st = read_list(t->key, &it, n);
+	if (st != UI_SP_READY) *n = 0;
+	size_t above = 0, i = 0; /* the results over the songs */
+	for (; i < *n && strcmp(it[i].id, "@songs") != 0; i++) above += it[i].id[0] != '@';
+	bool jump = i < *n && above >= 3;
+	set_shown(vlist_header(t->v.list), *n > 0);
+	set_shown(sr.jump, jump);
+	if (*n) kit_label_set(sr.heading, section_title(svc, it[0].id));
+	if (jump) {
+		sr.songs = i - t->skip;
+		kit_label_set(lv_obj_get_child(sr.jump, 0), sp_songs_title(svc));
+	}
+	set_count(&t->v, *n > t->skip ? *n - t->skip : 0);
+	return st;
+}
+
+bool sp_results_failed(const char **line) {
+	return sp_list_failed(tls[TL_SEARCH].key, line);
+}
+
+void sp_results_rebind(void) {
+	rebind(&tls[TL_SEARCH].v);
+}
+
 /* ---- all three ------------------------------------------------------------------------------- */
 
 void sp_lists_create(void) {
@@ -1395,5 +1487,6 @@ void sp_lists_changed(void) {
 	if (!landed()) return;
 	if (visible(&pl) && !still_failed(&pl, pl_key())) pl_refresh();
 	if (visible(&al) && !still_failed(&al, svc_key(al.svc, "albums"))) al_refresh();
-	for (int k = 0; k < 2; k++) tl_reread(&tls[k]);
+	for (int k = 0; k < TL_PAGES; k++) tl_reread(&tls[k]);
+	sp_search_changed();
 }

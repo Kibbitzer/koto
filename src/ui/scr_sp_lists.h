@@ -4,6 +4,8 @@
 #include <stdbool.h>
 
 #include "src/core/spproto.h"
+#include "src/ui/ui.h"
+#include "src/ui/vlist.h"
 
 /* Builds and registers the three screens that show the services' lists (Spotify's, TIDAL's; the route's arg is the
  * service for the first two, the key names it for the third): SCR_SP_PLAYLISTS (rows with the cover, name
@@ -17,8 +19,19 @@
 void sp_lists_create(void);
 /* Whether key's list stands failed (false: read it again), and the line that says so. */
 bool sp_list_failed(const char *key, const char **line);
-/* ui_spotify_changed: the shown one reads its list again (the others read on show). */
+/* ui_spotify_changed: the shown one reads its list again (the others read on show), and so does the search page. */
 void sp_lists_changed(void);
+/* The search page's results (scr_spsearch.c): the list search:<text> in rows as an artist's page has them, with what
+ * those do: a song plays, is held and swiped, an album, a playlist or an artist opens its page. The first section's name
+ * is the list's header, with a button to the songs when three rows or more are above them. root: the page; body: what
+ * holds the rows. There is one. */
+vlist_t *sp_results_create(lv_obj_t *root, lv_obj_t *body);
+/* Shows what the service found for text ("": nothing was asked), asking sp_list for it; n: how many rows it has. */
+ui_sp_list_t sp_results_show(sp_service_t svc, const char *text, size_t *n);
+/* sp_list_failed of the search shown. */
+bool sp_results_failed(const char **line);
+/* A cover came, or another track plays: the rows are bound again, if the page is shown. */
+void sp_results_rebind(void);
 /* Opens SCR_SP_LIST for a list key (liked, playlist:<id>, album:<id>, mix:<id>, radio:<track id>; TIDAL's after "tidal:") under the title, its header showing the
  * cover key ("": the first song's cover); all three copied into the route's state, so each history entry shows its
  * own list. */

@@ -19,6 +19,13 @@ Tidal's OAuth client credentials live in `tidal.key` at the repository root
   UUID. Both were asked with `deviceType=BROWSER&locale=en_US`.
 - A mix's songs: `/v1/mixes/<id>/items`, the same entries as a playlist's.
 
+## Search
+
+- `/v1/search` with `query`, `limit` (at most 50), `offset` and `types=ARTISTS,ALBUMS,TRACKS,PLAYLISTS`, as
+  [python-tidal's session](https://github.com/tamland/python-tidal/blob/master/tidalapi/session.py) sends it. The reply
+  has `artists`, `albums`, `tracks` and `playlists`, each with `items` that are the objects themselves (no `item` or
+  `playlist` around them). Tested against a local server only.
+
 ## Device authorization flow
 
 1. Request a device code from `device_authorization` with the client id and

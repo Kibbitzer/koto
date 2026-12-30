@@ -303,7 +303,7 @@ typedef struct {
 	bool code_failed;       /* no code could be had, or the last ran out: sp_signin(true) asks again */
 } ui_sp_state_t;
 typedef struct {
-	char id[40];
+	char id[48]; /* the longest: "playlist:" and a UUID */
 	char title[128], sub[160], album[128], album_id[23], artist_id[23];
 	char cover[17];
 	uint64_t duration_ms;
@@ -621,7 +621,7 @@ typedef struct {
 	 * Premium is looked up again. sp_signin: the sign-in card shows (advertise to phones) or not.
 	 * sp_sign_out signs out (the helper keeps running; one that stopped starts again, signed out). sp_set_quality saves spotify.quality (320, 160
 	 * or 96). sp_list: a list by key (the protocol's: playlists, albums, liked, playlist:<id>,
-	 * album:<id>, mixes, mix:<id>, Spotify recent, artist:<id> and radio:<track id>, a song's radio); asks the helper when it is missing or old (sp_list_stale), and again for a failed one on the
+	 * album:<id>, mixes, mix:<id>, Spotify recent, artist:<id>, radio:<track id>, a song's radio, and search:<text>); asks the helper when it is missing or old (sp_list_stale), and again for a failed one on the
 	 * call after the one that returned the failure (a screen that shows UI_SP_FAILED does not call again
 	 * until the person taps to retry); the items stay valid until ui_spotify_changed, after which a screen
 	 * asks again. sp_list_failed: whether key's list stands failed, and why, asking for nothing: false once the

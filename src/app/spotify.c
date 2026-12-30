@@ -33,7 +33,7 @@
 
 #define APP_FD 3
 #define STREAM_FD 4
-#define KEY_MAX 48 /* a list's key without its service: "playlist:" and a UUID */
+#define KEY_MAX 80 /* a list's key without its service: "search:" and its text (LIB_SEARCH_MAX_BYTES), the longest */
 #define MAX_LISTS 64         /* slots; the items held are bounded by ITEM_BUDGET */
 #define ITEM_BUDGET 1500     /* items cached across all lists (ui_sp_item_t is about 0.5 KB), LRU evicted */
 #define MAX_ITEMS 5000 /* a list longer than this is cut */
@@ -201,6 +201,11 @@ static struct {
 
 /* A log line, "spotify: ..." or "tidal: ..." (in a function with the service's sp). */
 #define LOG(...) (printf("%s: ", sp->d->log), printf(__VA_ARGS__))
+
+/* A list's key as the log has it: not what was searched for, as people send their logs in. */
+static const char *log_key(const char *key) {
+	return strncmp(key, "search:", 7) == 0 ? "search" : key;
+}
 
 static uint64_t now_ms(void) {
 	struct timespec t;
@@ -463,7 +468,7 @@ static void lists_trim(svc_t *sp, const list_t *keep) {
 	if (!sp_cache_evict(sizes, used, MAX_LISTS, keep_at, ITEM_BUDGET, evict)) return;
 	for (size_t i = 0; i < MAX_LISTS; i++)
 		if (evict[i]) {
-			LOG("list %s dropped (cache full)\n", sp->lists[i].key);
+			LOG("list %s dropped (cache full)\n", log_key(sp->lists[i].key));
 			list_clear(&sp->lists[i]);
 		}
 	notify();
@@ -490,7 +495,8 @@ static list_t *list_add(svc_t *sp, const char *key) {
 
 static bool is_track_list(const char *key) {
 	return strcmp(key, "liked") == 0 || strncmp(key, "playlist:", 9) == 0 || strncmp(key, "album:", 6) == 0 ||
-		strncmp(key, "mix:", 4) == 0 || strncmp(key, "artist:", 7) == 0 || strncmp(key, "radio:", 6) == 0;
+		strncmp(key, "mix:", 4) == 0 || strncmp(key, "artist:", 7) == 0 || strncmp(key, "radio:", 6) == 0 ||
+		strncmp(key, "search:", 7) == 0;
 }
 
 static const char *field_text(const char *const *s, const size_t *len, size_t nf, size_t i, char *buf, size_t cap) {
@@ -524,7 +530,7 @@ static void list_fill(svc_t *sp, list_t *l, const uint8_t *p, size_t len) {
 	const uint8_t *rec;
 	while (sp_next_record(&q, &left, &rec, &rec_len)) count++;
 	if (count > MAX_ITEMS) {
-		LOG("%s: %zu items, the first %d kept\n", l->key, count, MAX_ITEMS);
+		LOG("%s: %zu items, the first %d kept\n", log_key(l->key), count, MAX_ITEMS);
 		count = MAX_ITEMS;
 	}
 	ui_sp_item_t *items = calloc(count ? count : 1, sizeof *items);
@@ -536,6 +542,7 @@ static void list_fill(svc_t *sp, list_t *l, const uint8_t *p, size_t len) {
 		return;
 	}
 	bool tracks = is_track_list(l->key), albums = strcmp(l->key, "artists") == 0 || strcmp(l->key, "albums") == 0 || strcmp(l->key, "mixes") == 0 || strcmp(l->key, "recent") == 0;
+	bool mixed = !strncmp(l->key, "artist:", 7) || !strncmp(l->key, "search:", 7);
 	size_t n = 0;
 	q = p;
 	left = len;
@@ -549,8 +556,8 @@ static void list_fill(svc_t *sp, list_t *l, const uint8_t *p, size_t len) {
 		memcpy(it->id, s[0], sl[0]);
 		copy_text(it->title, sizeof it->title, s[1], sl[1]);
 		size_t cov = 0; /* the field holding the image id */
-		/* Artist pages mix ordinary songs with headings, a portrait and links to other lists. */
-		bool link = !strncmp(l->key, "artist:", 7) && (it->id[0] == '@' || strchr(it->id, ':'));
+		/* Artist pages and searches mix ordinary songs with headings, a portrait and links to other lists. */
+		bool link = mixed && (it->id[0] == '@' || strchr(it->id, ':'));
 		it->playable = !link;
 		if (tracks && !link) { /* id, title, artist, album, duration_ms, cover, playable, album id, artist id */
 			field_text(s, sl, nf, 2, it->sub, sizeof it->sub);
@@ -663,7 +670,7 @@ static bool request(svc_t *sp, uint8_t type, const char *const *fields, size_t n
 	size_t n = sp_encode_fields(buf, sizeof buf, type, id, fields, nf);
 	if (!n) return false;
 	if (kind != PK_NONE && !pend_add(sp, kind, id, key)) {
-		LOG("too many requests out: %s not sent\n", key ? key : "?");
+		LOG("too many requests out: %s not sent\n", key ? log_key(key) : "?");
 		return false;
 	}
 	if (!write_all(sp, buf, n)) {
@@ -757,6 +764,8 @@ static const char *name_key(const svc_t *sp) {
 
 static void forget_account(const svc_t *sp) {
 	if (*prefs_get(name_key(sp), "")) prefs_set(name_key(sp), "");
+	const char *searches = sp_search_pref(sp->d->id);
+	if (*prefs_get(searches, "")) prefs_set(searches, "");
 	if (sp->d->id == SVC_SPOTIFY && *prefs_get(PLAYED_KEY, "")) prefs_set(PLAYED_KEY, "");
 }
 
@@ -872,7 +881,7 @@ static void lists_tick(lv_timer_t *t) {
 				continue;
 			}
 			if (l->net_wait) {
-				LOG("%s: no connection\n", l->key);
+				LOG("%s: no connection\n", log_key(l->key));
 				list_fail(l, UI_SP_FAIL_NETWORK);
 			} else {
 				l->due_ms = 0;
@@ -927,7 +936,7 @@ static void list_failed(svc_t *sp, list_t *l, const char *code) {
 	if (wait) {
 		l->tries++;
 		if (l->state != UI_SP_READY) l->state = UI_SP_LOADING;
-		LOG("%s: again in %u ms\n", l->key, (unsigned)wait);
+		LOG("%s: again in %u ms\n", log_key(l->key), (unsigned)wait);
 		list_due(l, wait);
 		return;
 	}
@@ -1055,7 +1064,7 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 		bool overtaken = l->wrote_seq > l->asked_seq;
 		if (ok && l->state == UI_SP_READY && (overtaken || list_writing(sp, l))) {
 			/* The items held have the change, which these may lack. */
-			LOG("%s: overtaken by a change\n", l->key);
+			LOG("%s: overtaken by a change\n", log_key(l->key));
 			l->fetched_ms = overtaken ? 0 : now_ms();
 			l->tries = 0;
 			if (l->refreshing) list_ask(sp, l); /* the button's, on a page that does not ask */
@@ -1068,15 +1077,15 @@ static void on_reply(svc_t *sp, const sp_frame_t *f) {
 			else if (!strcmp(l->key, "liked")) likes_check(sp, l);
 			l->used = ++sp->list_use;
 			lists_trim(sp, l);
-			LOG("%s: %zu items\n", l->key, l->n);
+			LOG("%s: %zu items\n", log_key(l->key), l->n);
 		} else if (clock_wait(sp, &r, code)) {
 			l->refreshing = false;
 			l->clock_wait = true; /* still loading */
-			LOG("%s: again once the clock is set\n", l->key);
+			LOG("%s: again once the clock is set\n", log_key(l->key));
 			if (!sp->clock_hold) list_clock_retry(sp, l); /* set meanwhile: now */
 		} else {
 			if (strcmp(code, "rate_limited") == 0) l->retry_ms = now_ms() + (uint64_t)strtoul(msg, NULL, 10) * 1000u;
-			LOG("%s failed: %s (%s)\n", l->key, code, msg);
+			LOG("%s failed: %s (%s)\n", log_key(l->key), code, msg);
 			list_failed(sp, l, code);
 		}
 		queue_loaded(sp, l);
@@ -2030,7 +2039,7 @@ static void list_ask(svc_t *sp, list_t *l) {
 		else {
 			l->state = UI_SP_LOADING;
 			l->net_wait = true;
-			LOG("%s: waiting for the connection\n", l->key);
+			LOG("%s: waiting for the connection\n", log_key(l->key));
 			list_due(l, NET_WAIT_MS);
 		}
 		return;
@@ -2105,7 +2114,7 @@ bool spotify_ui_refresh(const char *key) {
 		}
 		l->refreshing = true;
 		list_ask(sp, l);
-		LOG("%s: refresh\n", l->key);
+		LOG("%s: refresh\n", log_key(l->key));
 	}
 	notify();
 	return true;
@@ -2255,7 +2264,7 @@ bool spotify_ui_refreshing(const char *key) {
 	return l && l->refreshing && (l->asked || l->due_ms) && l->state == UI_SP_READY;
 }
 
-/* The name a list plays under: Liked Songs (TIDAL's Tracks), its playlist's, album's or mix's; a song's radio
+/* The name a list plays under: Liked Songs (TIDAL's Tracks), its playlist's, album's or mix's; "Search"; a song's radio
  * "<song> Radio" (the song found in the radio, which starts with it, or among the queued tracks). */
 static void list_label(svc_t *sp, const list_t *l, char *out, size_t cap) {
 	if (strcmp(l->key, "liked") == 0) {
@@ -2279,12 +2288,20 @@ static void list_label(svc_t *sp, const list_t *l, char *out, size_t cap) {
 		snprintf(out, cap, "%s", l->items[0].title);
 		return;
 	}
-	const list_t *recent = list_find(sp, "recent");
-	for (size_t i = 0; recent && i < recent->n; i++)
-		if (strcmp(recent->items[i].id, l->key) == 0) {
-			snprintf(out, cap, "%s", recent->items[i].title);
-			return;
-		}
+	if (!strncmp(l->key, "search:", 7)) {
+		snprintf(out, cap, "%s", tr("Search"));
+		return;
+	}
+	/* Recently Played and the searches name the lists they lead to, which may not be the account's. */
+	for (size_t k = 0; k < MAX_LISTS; k++) {
+		const list_t *from = &sp->lists[k];
+		if (strcmp(from->key, "recent") != 0 && strncmp(from->key, "search:", 7) != 0) continue;
+		for (size_t i = 0; i < from->n; i++)
+			if (strcmp(from->items[i].id, l->key) == 0) {
+				snprintf(out, cap, "%s", from->items[i].title);
+				return;
+			}
+	}
 	bool playlist = strncmp(l->key, "playlist:", 9) == 0, album = strncmp(l->key, "album:", 6) == 0;
 	const list_t *r = list_find(sp, playlist ? "playlists" : album ? "albums" : "mixes");
 	const char *id = strchr(l->key, ':') + 1; /* is_track_list: all but liked have one */

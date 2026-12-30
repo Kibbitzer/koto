@@ -75,7 +75,7 @@ fn related_ids(page: &Value) -> Result<Vec<String>, Error> {
         .map(str::to_owned).collect())
 }
 
-async fn query(s: &Session, body: Value) -> Result<Value, Error> {
+pub(super) async fn query(s: &Session, body: Value) -> Result<Value, Error> {
     let token = s.login5().auth_token().await?;
     let mut req = Request::post("https://api-partner.spotify.com/pathfinder/v2/query")
         .header("authorization", format!("{} {}", token.token_type, token.access_token))

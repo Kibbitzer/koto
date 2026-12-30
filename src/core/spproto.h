@@ -33,6 +33,8 @@ enum { SP_HELLO = 0x01, SP_ADVERTISE, SP_SIGN_OUT, SP_LIST, SP_COVER, SP_PREPARE
 typedef enum { SVC_SPOTIFY, SVC_TIDAL, SVC_COUNT } sp_service_t;
 /* "spotify:track:": a queue path of the service's is this and the track's id. */
 const char *sp_track_prefix(sp_service_t s);
+/* The preference its recent searches are kept in (recents_line). */
+const char *sp_search_pref(sp_service_t s);
 /* The service whose track path is; SVC_COUNT for any other path, and NULL. */
 sp_service_t sp_service_of(const char *path);
 /* A list's key as the UI writes it: the helper's (liked, album:<id> ...), after "tidal:" for TIDAL's. Sets *rest (which

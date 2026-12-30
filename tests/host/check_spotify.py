@@ -949,6 +949,92 @@ def check_lists(rig):
     return "lists: playlists (Road and Shared, DJ left out), albums, an album's 3 songs, liked (one unplayable), a playlist"
 
 
+SEARCH = "tap 372 86"  # the magnifier on the service's page, beside Refresh
+
+
+def check_search(rig):
+    """The page's search: sections of what Spotify has, the songs' button, a song that plays with the others found, and
+    the way back to the results from Now Playing and from an album."""
+    found = [*WIFI, "go spotify", "await shown 9000 Liked Songs", "wait 400", SEARCH, "wait 700", "dump", kbd_tap("r"), kbd_tap("action"),
+             "await shown 9000 Playlists", "wait 400"]
+    out, d = rig.play("search", [*found, "dump", "tapon Album Vorbis", "await shown 9000 Album Two", "wait 900", BACK,
+                                 "await shown 9000 Playlists", "wait 900", "dump", "tap 430 160", "wait 400", "dump",
+                                 "tapon Forty-Four", "await playing 1 30000", "queue", "key play down", "key play up",
+                                 "back", "wait 800", "np", "wait 900", "dump", "tapon Search", "await shown 9000 Playlists", "wait 800", "dump"],
+                      settings="ui.np_on_play=0\n", paced=True)
+    empty, results, back, jumped, playing, again = dumps(out)
+    assert "RECENT" not in empty, f"search: the empty page {empty}\n{out}"
+    names = ["Artists", "Tester", "Albums", "Album Vorbis", "Playlists", "Road", "Shared"]
+    assert [t for t in results if t in names and t != "Tester"] == [n for n in names if n != "Tester"], f"search: {results}\n{out}"
+    assert "r" in back and "Shared" in back, f"search: back from the album {back}\n{out}"
+    assert {"Forty-Four", "Album Three"} <= set(jumped), f"search: the songs' button {jumped}\n{out}"
+    assert re.findall(r"^queued: \d+ spotify:track:(\w+)", out, re.M) == [T(1), T(4)], f"search: the queue\n{out}"
+    assert "PLAYING FROM" in playing and "Search" in playing, f"search: Now Playing {playing}\n{out}"
+    assert "r" in again and "Shared" in again, f"search: PLAYING FROM {again}\n{out}"
+    assert setting(d, "spotify.search") == "r", f"search: not kept\n{out}"
+    return "Spotify's search: a section of each kind, songs that play, and the way back to the results"
+
+
+def check_search_place(rig):
+    """Back at results that have to be asked for again (the helper stopped, or the cache was full), the page is where it
+    was left. What was searched for is not in the log."""
+    out, _ = rig.play("search_place", [*WIFI, "go spotify", "await shown 9000 Liked Songs", "wait 400", SEARCH, "wait 700", kbd_tap("r"),
+                                       kbd_tap("action"), "await shown 9000 Playlists", "wait 400", "tap 430 160", "wait 400", "dump",
+                                       "tapon Shared", "await shown 9000 Album One", "wait 900", "spfake crash", "wait 600",
+                                       "spfake list-slow search:r", BACK, "wait 300", "dump", "await shown 15000 Shared", "wait 600", "dump"])
+    left, waiting, back = dumps(out)
+    words = [t for t in left if t.isascii()]
+    assert "Searching\u2026" in waiting, f"search place: {waiting}\n{out}"
+    assert "Tester" in words and "Artists" not in words, f"search place: not scrolled {left}\n{out}"
+    assert [t for t in back if t.isascii()] == words, f"search place: {words}, then {back}\n{out}"
+    assert out.count("spotify: search: 10 items") == 2 and "search:r" not in "\n".join(sp_log(out)), f"search place: the log\n{out}"
+    return "back at results that are asked for again, the page is where it was; the log has no search's text"
+
+
+def check_search_recent(rig):
+    """A search that finds something is kept, one that finds nothing is not; a recent one is made again by a tap, Clear
+    and signing out empty them. A hold queues a playlist, a swipe a song."""
+    def setup(d):
+        (d / "spotify").mkdir()
+        (d / "spotify/credentials.json").write_text("{}")
+
+    start = [*WIFI, "go spotify", "await shown 9000 Liked Songs", "wait 400", SEARCH, "wait 700"]
+    clear = "tap 440 86"
+    out, d = rig.play("search_recent", [*start, "dump", kbd_tap("z"), kbd_tap("action"), "await shown 9000 No results", clear, "wait 300", "dump",
+                                        "tapon road", "await shown 9000 Road", "wait 400", f"hold 240 236 900 {rig.base / 'search.png'}",
+                                        "wait 400", "dump", "sheettap Queue", "await playing 1 30000", "wait 600", "queue",
+                                        "np", "wait 900", "dump", "back", "wait 800", clear, "wait 300", "tapon mono", "await shown 9000 Mono Song", "wait 900", "drag 150 396 390 416 200", "wait 600", "queue"],
+                      settings="ui.np_on_play=0\nspotify.search=mono\troad\n", setup=setup, paced=True)
+    first, after, sheet, playing = dumps(out)
+    assert {"RECENT", "Clear", "mono", "road"} <= set(first), f"recent: {first}\n{out}"
+    assert "z" not in after and "mono" in after, f"recent: after nothing found {after}\n{out}"
+    assert {"Play next", "Queue"} <= set(sheet), f"recent: the playlist's sheet {sheet}\n{out}"
+    assert "PLAYING FROM" in playing and "Road" in playing, f"recent: the playlist's name {playing}\n{out}"
+    assert re.findall(r"^queued: \d+ spotify:track:(\w+)", out, re.M) == [T(1), T(3), T(5), T(1), T(5), T(3), T(5)], \
+        f"recent: the playlist queued, then a song found swiped to play next\n{out}"
+    assert setting(d, "spotify.search") == "mono\troad", f"recent: the order\n{out}"
+    kept = "spotify.search=mono\n"
+    _, d = rig.play("search_clear", [*start, "tapon Clear", "wait 300"], settings=kept, setup=setup)
+    assert not setting(d, "spotify.search"), "recent: Clear left them"
+    _, d = rig.play("search_signout", [*WIFI, "sppage 1", "wait 800", "spsignout", "wait 600"], settings=kept, setup=setup)
+    assert not setting(d, "spotify.search"), "recent: signing out left them"
+    return "recent searches: kept when they find something, made again, cleared, and gone with the account"
+
+
+def check_search_fails(rig):
+    """A search that fails says so, and a tap asks again; the ring's place says Searching meanwhile."""
+    start = [*WIFI, "go spotify", "await shown 9000 Liked Songs", "wait 400", SEARCH, "wait 700", kbd_tap("m")]
+    out, d = rig.play("search_fails", [*start, "spfake list-slow search:m", kbd_tap("action"), "wait 300", "dump", "await shown 9000 Mono",
+                                       "tap 440 86", "wait 200", "tap 240 86", "wait 500", kbd_tap("r"), "spfake list-fail search:r", kbd_tap("action"),
+                                       "await shown 9000 Couldn't load. Tap to retry", "spfake list-ok",
+                                       "tapon Couldn't load. Tap to retry", "await shown 9000 Playlists", "wait 300", "dump"])
+    waiting, came = dumps(out)
+    assert "Searching\u2026" in waiting, f"search fails: no word of the wait {waiting}\n{out}"
+    assert "Road" in came and "Couldn't load. Tap to retry" not in came, f"search fails: the retry {came}\n{out}"
+    assert setting(d, "spotify.search") == "r\tm", f"search fails: {setting(d, 'spotify.search')}\n{out}"
+    return "a search on its way says Searching; one that fails says so and a tap asks again"
+
+
 def check_play_album_gapless(rig):
     out, _ = rig.play("album", [*PAGE, *listed(f"album:{A01}"), f"spplay album:{A01} 0", "await playing 1 30000",
                                 "await playing 0 30000", "playing"], paced=True)
@@ -1354,7 +1440,7 @@ def cover_file(image_hex):
 def main():
     with tempfile.TemporaryDirectory(prefix="r1spotify-") as tmp:
         rig = Rig(Path(tmp))
-        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_likes_elsewhere, check_like_overtaken, check_edit_overtaken, check_likes_gap, check_refresh_retry, check_refresh_limited, check_refresh_after_failure, check_refresh_ids_out, check_refresh_overtaken, check_home_count, check_playlist_edits, check_playlist_create, check_lists, check_play_album_gapless, check_shuffle_start,
+        cases = [check_online, check_cached_names, check_wifi_states, check_list_retry, check_list_offline, check_list_wifi, check_list_stale_kept, check_large_cover, check_refresh, check_artist, check_followed, check_artist_links, check_recent, check_mixes, check_song_radio, check_queue, check_swipes, check_swipe_rebind, check_queue_lists, check_album_holds, check_go_album, check_now_playing_album, check_np_service_logo, check_saved_albums, check_album_layouts, check_album_zoom, check_likes, check_likes_elsewhere, check_like_overtaken, check_edit_overtaken, check_likes_gap, check_refresh_retry, check_refresh_limited, check_refresh_after_failure, check_refresh_ids_out, check_refresh_overtaken, check_home_count, check_playlist_edits, check_playlist_create, check_lists, check_search, check_search_place, check_search_recent, check_search_fails, check_play_album_gapless, check_shuffle_start,
                  check_seek_spotify, check_refused, check_leave_failing, check_blocked, check_plays_nothing, check_login_refused,
                  check_lost_source, check_helper_crash_twice, check_restore_offline,
                  check_wifi_off_while_playing, check_ring, check_ride, check_quality_pref, check_signout, check_not_premium, check_stopped_signout]

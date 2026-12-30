@@ -247,9 +247,10 @@ fn fit(recs: &[Vec<String>]) -> Vec<u8> {
 
 /// Whether `key` is a LIST key of the protocol: a fixed name, or `playlist:` / `album:` / `mix:` / `artist:` / `radio:`
 /// (a song's radio, by the song's id) with a 22-char base62 id. `likes` is the liked songs' ids alone (one field a
-/// record, newest first), for the hearts.
+/// record, newest first), for the hearts. `search:` has the text to look for.
 fn valid_key(key: &str) -> bool {
     match key.split_once(':') {
+        Some(("search", text)) => !text.trim().is_empty(),
         None => matches!(key, "playlists" | "artists" | "albums" | "liked" | "likes" | "mixes" | "recent"),
         Some((kind, id)) => matches!(kind, "playlist" | "album" | "mix" | "artist" | "radio") && valid_id(id),
     }
@@ -478,7 +479,9 @@ async fn list_real(s: &Session, key: &str) -> Result<Vec<Vec<String>>, Error> {
             album_records(s, &albums).await
         }
         _ => {
-            if let Some(id) = key.strip_prefix("playlist:").or_else(|| key.strip_prefix("mix:")) {
+            if let Some(text) = key.strip_prefix("search:") {
+                super::search::list(s, text.trim()).await
+            } else if let Some(id) = key.strip_prefix("playlist:").or_else(|| key.strip_prefix("mix:")) {
                 playlist_tracks(s, id).await
             } else if let Some(id) = key.strip_prefix("radio:") {
                 let uri = SpotifyUri::from_uri(&format!("spotify:track:{id}"))?;
@@ -717,7 +720,7 @@ where
 }
 
 /// LIST records for track ids, in the order given; tracks Spotify has no metadata for are left out.
-async fn track_records(s: &Session, ids: &[String]) -> Result<Vec<Vec<String>>, Error> {
+pub(super) async fn track_records(s: &Session, ids: &[String]) -> Result<Vec<Vec<String>>, Error> {
     in_batches(ids, |chunk| track_batch(s, chunk)).await
 }
 
@@ -819,6 +822,20 @@ fn fake_artist(id: &str) -> Option<Vec<String>> {
     Some(vec![id.into(), fake::ARTISTS[i].1.into(), String::new(), fake::ALBUMS[i].cover.into()])
 }
 
+/// What of the fake's has the text in its name, whatever the case.
+fn fake_search(text: &str) -> Vec<Vec<String>> {
+    let text = text.trim().to_lowercase();
+    let has = |name: &str| name.to_lowercase().contains(&text);
+    let mut out = Vec::new();
+    proto::section(&mut out, "@artists", "artist:", fake::ARTISTS.iter().filter(|a| has(a.1)).filter_map(|a| fake_artist(a.0)).collect());
+    let albums = fake::ALBUMS.iter().filter(|a| has(a.title));
+    proto::section(&mut out, "@albums", "album:", albums.map(|a| vec![a.id.into(), a.title.into(), a.artist.into(), a.cover.into()]).collect());
+    let lists = fake::PLAYLISTS.iter().filter(|p| has(p.name));
+    proto::section(&mut out, "@playlists", "playlist:", lists.map(|p| vec![p.id.into(), p.name.into(), p.owner.into(), String::new()]).collect());
+    proto::section(&mut out, "@songs", "", fake::TRACKS.iter().filter(|t| has(t.title)).map(fake_track_record).collect());
+    out
+}
+
 /// The canned LIST answers, the liked songs and playlists as `st` has them now; None for a key that names nothing.
 fn fake_list(key: &str, st: &fake_account::State) -> Option<Vec<Vec<String>>> {
     let liked = st.liked();
@@ -829,6 +846,7 @@ fn fake_list(key: &str, st: &fake_account::State) -> Option<Vec<Vec<String>>> {
             vec!["artist:0000000000000000000r01".into(), "Tester".into(), String::new(), String::new()],
         ]),
         "artists" => Some(st.followed().iter().filter_map(|id| fake_artist(id)).collect()),
+        _ if key.starts_with("search:") => Some(fake_search(&key[7..])),
         _ if key.starts_with("artist:") => {
             let id = &key[7..];
             let mut info = fake_artist(id)?;
@@ -1144,10 +1162,10 @@ mod tests {
 
     #[test]
     fn list_keys_validated() {
-        for k in ["mixes", "mix:0000000000000000000p01", "playlists", "albums", "liked", "likes", "playlist:0000000000000000000p01", "album:37i9dQZF1DXcBWIGoYBM5M", "radio:0000000000000000000t01"] {
+        for k in ["mixes", "mix:0000000000000000000p01", "playlists", "albums", "liked", "likes", "playlist:0000000000000000000p01", "album:37i9dQZF1DXcBWIGoYBM5M", "radio:0000000000000000000t01", "search:a: b"] {
             assert!(valid_key(k), "{k}");
         }
-        for k in ["", "nope", "mix:short", "playlist:", "playlist:short", "album:37i9dQZF1DXcBWIGoYBM5!", "track:37i9dQZF1DXcBWIGoYBM5M", "liked:x", "radio:", "radio:short"] {
+        for k in ["", "nope", "mix:short", "playlist:", "playlist:short", "album:37i9dQZF1DXcBWIGoYBM5!", "track:37i9dQZF1DXcBWIGoYBM5M", "liked:x", "radio:", "radio:short", "search:", "search: "] {
             assert!(!valid_key(k), "{k}");
         }
     }
@@ -1186,6 +1204,9 @@ mod tests {
         assert_eq!(r.len(), crate::spot::fake::TRACKS.len());
         assert_eq!(r[0][1], "Album Two");
         assert!(fake_list("radio:0000000000000000000t99", &st).is_none());
+        let f = fake_list("search:MONO", &st).unwrap();
+        assert_eq!(f.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["@albums", "album:0000000000000000000a02", "@songs", "0000000000000000000t05"]);
+        assert!(fake_list("search:zzz", &st).unwrap().is_empty());
     }
 
     #[test]

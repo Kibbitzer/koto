@@ -2115,6 +2115,8 @@ static void test_origin_parse(void) {
 	CHECK(id == SCR_FOLDERS && arg == 3 && strcmp(state, "/data/mnt/sd_0/Music") == 0);
 	CHECK(origin_parse("search 0 10abc def", &id, &arg, &state));
 	CHECK(id == SCR_SEARCH && arg == 0 && strcmp(state, "10abc def") == 0);
+	CHECK(origin_parse("sp_search 1 00abc\x1f" "abc", &id, &arg, &state));
+	CHECK(id == SCR_SP_SEARCH && arg == 1 && strcmp(state, "00abc\x1f" "abc") == 0);
 	CHECK(!origin_parse("", &id, &arg, &state));
 	CHECK(!origin_parse("nope 1 x", &id, &arg, &state));
 	CHECK(!origin_parse("album", &id, &arg, &state));

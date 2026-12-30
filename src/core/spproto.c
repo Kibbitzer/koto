@@ -91,6 +91,10 @@ const char *sp_track_prefix(sp_service_t s) {
 	return track_prefixes[s];
 }
 
+const char *sp_search_pref(sp_service_t s) {
+	return s == SVC_TIDAL ? "tidal.search" : "spotify.search";
+}
+
 sp_service_t sp_service_of(const char *path) {
 	int s = 0;
 	while (s < SVC_COUNT && !(path && strncmp(path, track_prefixes[s], strlen(track_prefixes[s])) == 0)) s++;

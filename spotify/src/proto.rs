@@ -151,8 +151,13 @@ pub fn ok(id: u32, payload: Vec<u8>) -> Frame {
     Frame { ty: Type::Ok as u8, id, payload }
 }
 
-/// Artist LIST: @profile, then nonempty sections. Ordinary track records keep their ids;
-/// releases and related artists carry list keys. Section labels are translated by the player.
+/// The most of each kind a search gives; the songs are last, and as many as the service gives at once.
+pub const SEARCH_ARTISTS: usize = 5;
+pub const SEARCH_ALBUMS: usize = 10;
+pub const SEARCH_PLAYLISTS: usize = 5;
+
+/// Artist LIST: @profile, then nonempty sections; a search: the sections alone. Ordinary track records keep their
+/// ids; releases, playlists and artists carry list keys. Section labels are translated by the player.
 pub fn section(out: &mut Vec<Vec<String>>, tag: &str, prefix: &str, mut rows: Vec<Vec<String>>) {
     if rows.is_empty() {
         return;

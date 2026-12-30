@@ -10,7 +10,7 @@
 #include "src/ui/nav.h"
 
 /* "<name> <arg> <state>": the route of the page on top, when it is one a queue can come from
- * (album, artist, tracks, playlist, folders, files, search, history, show, sp_list); "" otherwise. */
+ * (album, artist, tracks, playlist, folders, files, search, history, show, sp_list, sp_search); "" otherwise. */
 void origin_now(char *out, size_t cap);
 /* The origin of a page not on show, as it would be there; "" for one that has none. */
 void origin_of(char *out, size_t cap, screen_id_t id, intptr_t arg, const char *state);

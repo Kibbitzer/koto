@@ -3486,6 +3486,11 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
+#. TR: The empty search field of a streaming service. %s is its name, Spotify or TIDAL.
+#, c-format
+msgid "Search %s"
+msgstr ""
+
 msgid "Search failed"
 msgstr ""
 
@@ -3770,6 +3775,10 @@ msgid "Software"
 msgstr ""
 
 msgid "Song Radio"
+msgstr ""
+
+#. TR: The songs a search on Spotify found, under its artists, albums and playlists.
+msgid "Songs"
 msgstr ""
 
 msgid "Songs not on the card"

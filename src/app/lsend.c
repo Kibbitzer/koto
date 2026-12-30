@@ -263,7 +263,9 @@ static void finish(int received, int failed, int skipped, const char *reason, co
 			ls.scan_pending = true;
 		}
 	}
-	if (!ls.page_shown) ui_toast("%s", ls.result);
+	if (ls.page_shown) return;
+	if (failed > 0 || strcmp(reason, "card_full") == 0) ui_toast_status(TOAST_ERROR, "%s", ls.result);
+	else ui_toast("%s", ls.result);
 }
 
 /* The helper goes with a session open: an offer's sheet closes (no toast: the sender did not give up), a transfer

@@ -72,9 +72,10 @@ static void set_text(char *to, size_t cap, const char *text) {
 #define SET_TEXT(field, text) set_text(field, sizeof field, text)
 
 /* english goes to the log, shown (its translation) to the screen. */
-static void toast(const char *english, const char *shown) {
+static void toast(bool error, const char *english, const char *shown) {
 	printf("lastfm: toast: %s\n", english);
-	ui_toast("%s", shown);
+	if (error) ui_toast_status(TOAST_ERROR, "%s", shown);
+	else ui_toast("%s", shown);
 }
 
 static void add_count(const char *key, int n) {
@@ -252,7 +253,7 @@ static void send_end(podnet_job_t *j, podnet_end_t end, const pod_line_t *last) 
 			snprintf(text, sizeof text, "Sent %zu %s", lf.sent, lf.sent == 1 ? "scrobble" : "scrobbles");
 			snprintf(shown, sizeof shown, trn("Sent %zu scrobble", "Sent %zu scrobbles", (long)lf.sent), lf.sent);
 		}
-		toast(text, shown);
+		toast(lf.problem[0] || (!stale() && lf.refused), text, shown);
 	}
 	ui_lastfm_changed();
 }

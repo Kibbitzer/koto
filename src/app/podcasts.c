@@ -870,7 +870,8 @@ static void import_next(void) {
 	char text[96];
 	pod_import_text(pc.import_ok, pc.import_failed, text, sizeof text);
 	log_import(pc.import_ok, pc.import_failed);
-	ui_toast("%s", text);
+	if (pc.import_failed) ui_toast_status(TOAST_ERROR, "%s", text);
+	else ui_toast("%s", text);
 	import_clear();
 	changed();
 }

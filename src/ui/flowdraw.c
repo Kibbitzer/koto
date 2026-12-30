@@ -1,6 +1,7 @@
 #include "src/ui/flowdraw.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
 
@@ -507,35 +508,21 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 	side_dim = (bg >> 5 & 0x3F) >= 32 ? SIDE_DIM_LIGHT : SIDE_DIM;
 	placed_h_t ps[MAX_CARDS];
 	int np = place_h(ps, cards, n);
+	static uint16_t *sbuf;
+	static size_t sbuf_n;
+	size_t need = (size_t)FLOW_W * (size_t)FLOW_H;
+	if (sbuf_n != need) {
+		uint16_t *nb = (uint16_t *)realloc(sbuf, need * sizeof *sbuf);
+		if (!nb) return;
+		sbuf = nb;
+		sbuf_n = need;
+	}
+	/* Render columns into column-major scratch (contiguous writes), then blit rows contiguously. */
 	for (int x = 0; x < FLOW_W; x++) {
+		uint16_t *col = sbuf + (size_t)x * FLOW_H;
+		for (int y = 0; y < FLOW_H; y++) col[y] = bg;
 		bool swap = swap_front_h(ps, np, x);
-		int top = HCENTRE_C, bottom = HCENTRE_C;
-		bool none = true;
-		/* fill background later by tracking coverage */
-		/* Collect spans by drawing nearest-first into column */
-		/* simple: clear column to bg, then draw far-to-near? no, nearest-first like vertical */
-		/* We'll do: for this column, compute coverage and paint. */
-		/* First pass: determine cover range */
-		for (int i = 0; i < np; i++) {
-			placed_h_t *q = &ps[swap && i < 2 ? 1 - i : i];
-			if (x < q->l || x >= q->r || !q->tex) continue;
-			float den = q->den0 + q->den * x;
-			int32_t h16 = (int32_t)(q->high * den * 16 + 0.5f);
-			if (h16 < 16) continue;
-			int32_t top16 = (int32_t)(HCENTRE_C * 16) - h16 / 2;
-			int y0 = (top16 + 15) >> 4;
-			int y1 = (top16 + h16) >> 4;
-			if (y0 < 0) y0 = 0;
-			if (y1 > FLOW_H) y1 = FLOW_H;
-			if (none || y0 < top) top = y0;
-			if (none || y1 > bottom) bottom = y1;
-			none = false;
-		}
-		if (none) { top = 0; bottom = 0; }
-		for (int y = 0; y < top; y++) dst[y * FLOW_W + x] = bg;
-		for (int y = bottom; y < FLOW_H; y++) dst[y * FLOW_W + x] = bg;
-		/* paint nearest-first, skip already covered pixels by simple span tracking */
-		int left_cov = HCENTRE_C, right_cov = HCENTRE_C; /* top/bottom covered */
+		int left_cov = HCENTRE_C, right_cov = HCENTRE_C;
 		bool cov_none = true;
 		for (int i = 0; i < np; i++) {
 			placed_h_t *q = &ps[swap && i < 2 ? 1 - i : i];
@@ -555,27 +542,28 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 			const uint32_t step = q->step;
 			uint32_t v0 = (uint32_t)(y0 * 16 - top16 + 8) * (step >> 4);
 			int upto = cov_none ? y1 : (left_cov < y1 ? left_cov : y1);
+			uint32_t light = q->light >= FULL_LIGHT ? 32 : ((uint32_t)q->light + 8) >> 4;
 			for (int y = y0; y < upto; y++, v0 += step) {
 				uint16_t c = src[v0 >> 16];
-				dst[y * FLOW_W + x] = (q->light >= FULL_LIGHT) ? c : shade_h(c, (q->light + 8) >> 4);
+				col[y] = (light >= 32) ? c : shade_h(c, light);
 			}
 			if (!cov_none) {
 				int from = right_cov > y0 ? right_cov : y0;
 				uint32_t vv = (uint32_t)(from * 16 - top16 + 8) * (step >> 4);
 				for (int y = from; y < y1; y++, vv += step) {
 					uint16_t c = src[vv >> 16];
-					dst[y * FLOW_W + x] = (q->light >= FULL_LIGHT) ? c : shade_h(c, (q->light + 8) >> 4);
+					col[y] = (light >= 32) ? c : shade_h(c, light);
 				}
 			}
 			if (cov_none || y0 < left_cov) left_cov = y0;
 			if (cov_none || y1 > right_cov) right_cov = y1;
 			cov_none = false;
 		}
-		/* fill gap (shouldn't happen) */
-		if (!cov_none) {
-			for (int y = top; y < left_cov; y++) dst[y * FLOW_W + x] = bg;
-			for (int y = right_cov; y < bottom; y++) dst[y * FLOW_W + x] = bg;
-		}
+	}
+	for (int y = 0; y < FLOW_H; y++) {
+		uint16_t *row = dst + (size_t)y * FLOW_W;
+		const uint16_t *s = sbuf + y;
+		for (int x = 0; x < FLOW_W; x++, s += FLOW_H) row[x] = *s;
 	}
 }
 

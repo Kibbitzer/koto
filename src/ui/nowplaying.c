@@ -320,6 +320,7 @@ static struct {
 static void cover_moved(int32_t dist);
 static void cover_settle(void);
 static void cover_finish(void);
+static void alt_cover_restore(bool animate);
 static void settle_cancel(void);
 static void settle_kick(void);
 static void on_settle_tick(lv_timer_t *t);
@@ -2573,7 +2574,7 @@ static void settle_commit(void) {
 	np.rough = np.bg_rough = false;
 	settle_reset();
 	coverslide_rest(false);
-	if (np_alt_on()) apply_layout();
+	alt_cover_restore(true);
 	paint_lyrics();
 }
 
@@ -2788,7 +2789,7 @@ static void cover_finish(void) {
 	np.want[0] = '\0';
 	lv_timer_pause(np.want_timer);
 	coverslide_rest(!art);
-	if (np_alt_on()) apply_layout();
+	alt_cover_restore(true);
 	if (bg && !(art && cover_style(bg_style()) && np.cover_key[0] && np.dominant != 0)) paint_background(np.dominant);
 	if (art) {
 		show_radio_icon(np.live && !np.cover_key[0]);
@@ -2862,26 +2863,43 @@ static void near_look(void) {
 	}
 }
 
-static int alt_slide_dir;
-static void alt_slide_x_cb(void *v, int32_t x) { lv_obj_set_x((lv_obj_t *)v, x); }
-static void alt_slide_in_done(lv_anim_t *a) {
-	(void)a;
-	lv_obj_set_x(np.cover_box, np_cover_x());
+static void alt_grow_exec(void *var, int32_t v) {
+	(void)var;
+	int32_t s = v;
+	if (s < COVER) s = COVER;
+	if (s > ALT_COVER_W) s = ALT_COVER_W;
+	lv_obj_set_size(np.cover_box, s, s);
+	lv_obj_set_size(np.cover_img, s, s);
+	lv_obj_set_pos(np.cover_box, (W - s) / 2, ALT_COVER_Y);
+	lv_obj_align(np.cover_img, LV_ALIGN_CENTER, 0, 0);
+	int32_t sc = LV_SCALE_NONE * s / COVER;
+	if (sc < LV_SCALE_NONE) sc = LV_SCALE_NONE;
+	lv_image_set_scale(np.cover_img, sc);
+	lv_image_set_pivot(np.cover_img, (lv_coord_t)(s / 2), (lv_coord_t)(s / 2));
 }
-static void alt_slide_out_done(lv_anim_t *a) {
-	(void)a;
-	/* cover already updated by bind(); slide new in from opposite side */
-	int32_t to = np_cover_x();
-	lv_obj_set_x(np.cover_box, to - alt_slide_dir * W);
-	lv_anim_t b;
-	lv_anim_init(&b);
-	lv_anim_set_var(&b, np.cover_box);
-	lv_anim_set_exec_cb(&b, alt_slide_x_cb);
-	lv_anim_set_values(&b, to - alt_slide_dir * W, to);
-	lv_anim_set_time(&b, 140);
-	lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
-	lv_anim_set_ready_cb(&b, alt_slide_in_done);
-	lv_anim_start(&b);
+
+static void alt_cover_restore(bool animate) {
+	if (!np_alt_on()) {
+		apply_layout();
+		return;
+	}
+	if (!animate) {
+		apply_layout();
+		return;
+	}
+	/* Restore layout state but animate cover size 400->480 after slide settles. */
+	apply_layout();
+	/* apply_layout set final 480; animate up from 400 for visual scale-up */
+	alt_grow_exec(np.cover_box, COVER);
+	lv_anim_delete(np.cover_box, alt_grow_exec);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, np.cover_box);
+	lv_anim_set_exec_cb(&a, alt_grow_exec);
+	lv_anim_set_values(&a, COVER, ALT_COVER_W);
+	lv_anim_set_time(&a, 120);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_start(&a);
 }
 
 /* The swipe locked. Over the lyrics there is no cover to go with it. */

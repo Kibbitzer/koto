@@ -3,6 +3,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 use std::{env, fs, io, path::PathBuf};
 
 fn main() -> io::Result<()> {
+    // Worktrees share this script's output, and a key file older than another worktree's run looks unchanged.
+    println!("cargo:rerun-if-env-changed=KOTO_CHECKOUT");
     seal("tidal", b"R1TIDAL-v1:")?;
     seal("lastfm", b"R1LASTFM-v1:")
 }

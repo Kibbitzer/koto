@@ -187,7 +187,9 @@ RUST_TOOLCHAIN := nightly-2026-10-18
 # Cargo's intermediate files live in the main checkout's build/ for every worktree (only the vendored librespot
 # and r1helper, path crates, compile again per worktree); each worktree's --target-dir keeps its own binary.
 CARGO_SHARED := $(or $(patsubst %/.git,%,$(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)),.)/build
-CARGO_HOST := CARGO_BUILD_BUILD_DIR=$(CARGO_SHARED)/cargo-host cargo +$(RUST_TOOLCHAIN)
+# KOTO_CHECKOUT: they also share the build script's output, the sealed keys, so it runs again when another checkout
+# was built last (spotify/build.rs).
+CARGO_HOST := CARGO_BUILD_BUILD_DIR=$(CARGO_SHARED)/cargo-host KOTO_CHECKOUT="$(CURDIR)" cargo +$(RUST_TOOLCHAIN)
 HELPER_SRCS := spotify/build.rs $(shell find spotify/src third_party/librespot -name '*.rs') spotify/Cargo.toml spotify/Cargo.lock
 # One binary for koto's four helpers, which runs as the name it is started under (spotify/src/main.rs). r1spot
 # (Spotify), r1tidal (TIDAL), r1send (LocalSend) and r1net (podcasts, radio, covers, Last.fm) are links to it, here and in the image
@@ -210,6 +212,7 @@ build/target/r1helper: $(HELPER_SRCS)
 		CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_GNU_LINKER=$(CROSS)gcc \
 		CC_mipsel_unknown_linux_gnu=$(CROSS)gcc \
 		CARGO_BUILD_BUILD_DIR=$(CARGO_SHARED)/cargo-target \
+		KOTO_CHECKOUT="$(CURDIR)" \
 		cargo +$(RUST_TOOLCHAIN) build --release -Zbuild-std=std,panic_abort --target mipsel-unknown-linux-gnu \
 		--manifest-path spotify/Cargo.toml --target-dir build/cargo-target
 	@mkdir -p $(@D)

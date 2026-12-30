@@ -2879,6 +2879,9 @@ static void alt_grow_exec(void *var, int32_t v) {
 }
 
 static void alt_cover_restore(bool animate) {
+	if (!np.ready || !np.cover_box) return;
+	/* restore std coverslide buffers */
+	coverslide_set_buffers(&np.cover_dsc, &np.cover_px, COVER, KIT_R_COVER_L);
 	if (!np_alt_on()) {
 		apply_layout();
 		return;
@@ -2910,18 +2913,15 @@ static void cover_begin(int dir) {
 	}
 	settle_cancel();
 	if (np_alt_on()) {
-		/* Stock 400px 1:1 coverslide path: temp switch to 400 so neighbor/thumb sizes match. */
-		lv_image_set_scale(np.cover_img, LV_SCALE_NONE);
-		lv_obj_set_size(np.cover_box, COVER, COVER);
-		lv_obj_set_pos(np.cover_box, (W - COVER) / 2, ALT_COVER_Y);
-		lv_obj_set_size(np.cover_img, COVER, COVER);
-		lv_obj_align(np.cover_img, LV_ALIGN_CENTER, 0, 0);
-		lv_image_set_pivot(np.cover_img, COVER / 2, COVER / 2);
-		coverslide_set_layout((W - COVER) / 2, COVER, 0);
+		/* Native 480 1:1 coverslide (no scale). */
+		sync_cover_disp();
+		coverslide_set_buffers(&np.cover_disp_dsc, &np.cover_disp, ALT_COVER_W, 0);
+		coverslide_set_layout(ALT_COVER_X, ALT_COVER_W, 0);
 		int on = dir < 0;
 		if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;
 		return;
 	}
+	coverslide_set_buffers(&np.cover_dsc, &np.cover_px, COVER, KIT_R_COVER_L);
 	coverslide_set_layout(np_cover_x(), np_cover_w(), KIT_R_COVER_L);
 	int on = dir < 0;
 	if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;

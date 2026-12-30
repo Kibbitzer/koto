@@ -232,8 +232,8 @@ static struct {
 	/* Buffers, once at create. */
 	/* cover_px: the cover as read (untinted, never rounded); cover_show: what the image draws, tinted and rounded;
 	 * grad_px is tinted too. */
-	uint16_t *cover_px, *cover_show, *grad_px;
-	lv_image_dsc_t cover_dsc, grad_dsc, grad_cap_dsc, grad_body_dsc;
+	uint16_t *cover_px, *cover_show, *cover_disp, *grad_px; /* cover_disp: 480x480 scaled for alt (avoids LVGL per-frame scale) */
+	lv_image_dsc_t cover_dsc, cover_disp_dsc, grad_dsc, grad_cap_dsc, grad_body_dsc;
 	bool lyr_fade; /* the lyrics' fades are made of the background now (else at the next showing) */
 
 	/* Pull-down. */
@@ -1218,6 +1218,7 @@ static void paint_alt_overlay(void) {
 	glyph_shadow(np.top_sh, np.queue_icon, dark);
 }
 
+static void sync_cover_disp(void);
 static void apply_layout(void) {
 	bool alt = np_alt_on();
 	bool alt_cover = alt; /* cover_box keeps its resting geometry even while the morph draws over it */
@@ -1228,7 +1229,7 @@ static void apply_layout(void) {
 	/* Books/episodes share npbook's rings at TRANSPORT_Y. */
 	int32_t transport_y = alt && !np.book && !np.episode ? ALT_TRANSPORT_Y : TRANSPORT_Y;
 
-	/* The 400x400 cover buffer stays: in alt it is scaled into a full-bleed 480x480 box from (0,0). */
+	/* Alt uses pre-scaled 480x480 disp buffer (no LVGL per-frame scale = faster). */
 	if (!coverslide_busy())
 		lv_obj_set_pos(np.cover_box, alt_cover ? ALT_COVER_X : COVER_X, alt_cover ? ALT_COVER_Y : COVER_Y);
 	else lv_obj_set_y(np.cover_box, alt_cover ? ALT_COVER_Y : COVER_Y);
@@ -1239,10 +1240,13 @@ static void apply_layout(void) {
 	lv_obj_set_style_border_width(np.cover_box, 0, 0);
 	lv_obj_set_pos(np.cover_img, 0, 0);
 	lv_obj_set_size(np.cover_img, alt_cover ? ALT_COVER_W : COVER, alt_cover ? ALT_COVER_H : COVER);
-	lv_image_set_scale(np.cover_img, alt_cover ? ALT_COVER_SCALE : LV_SCALE_NONE);
-	lv_image_set_inner_align(np.cover_img, alt_cover ? LV_IMAGE_ALIGN_TOP_LEFT : LV_IMAGE_ALIGN_CENTER);
-	/* Scaling turns around the pivot; top-left keeps the 308-scale image covering the whole 480 box. */
-	lv_image_set_pivot(np.cover_img, alt_cover ? 0 : lv_pct(50), alt_cover ? 0 : lv_pct(50));
+	lv_image_set_scale(np.cover_img, LV_SCALE_NONE);
+	lv_image_set_inner_align(np.cover_img, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_pivot(np.cover_img, lv_pct(50), lv_pct(50));
+	if (np.cover_disp && np.cover_show) {
+		sync_cover_disp();
+		lv_image_set_src(np.cover_img, alt_cover ? &np.cover_disp_dsc : &np.cover_dsc);
+	}
 	lv_obj_set_pos(np.lyr_btn, (alt_cover ? ALT_COVER_W : COVER) - 12 - LYR_BTN_CHIP,
 	               (alt_cover ? ALT_COVER_H : COVER) - 12 - LYR_BTN_CHIP);
 
@@ -1330,8 +1334,10 @@ void nowplaying_create(lv_obj_t *parent) {
 	memset(&np, 0, sizeof np);
 	np.cover_px = malloc((size_t)COVER * COVER * 2);
 	np.cover_show = malloc((size_t)COVER * COVER * 2);
+	np.cover_disp = malloc((size_t)ALT_COVER_W * ALT_COVER_H * 2);
 	np.grad_px = malloc((size_t)W * H * 2); /* the whole page: every style but plain covers it */
 	if (np.cover_show) init_dsc(&np.cover_dsc, np.cover_show, COVER, COVER);
+	if (np.cover_disp) init_dsc(&np.cover_disp_dsc, np.cover_disp, ALT_COVER_W, ALT_COVER_H);
 	if (np.grad_px) init_dsc(&np.grad_dsc, np.grad_px, W, H);
 
 	np.layer = lv_obj_create(parent);
@@ -1949,6 +1955,21 @@ static void paint_reflection(void) {
 	const uint16_t *src = np.cover_show;
 	int src_size = COVER;
 	int src_radius = np_alt_on() ? 0 : KIT_R_COVER_L;
+	uint16_t *scaled = NULL;
+	if (np_alt_on() && np_cover_w() != COVER) {
+		/* Alt displays cover at 480px; reflection engine maps by source size. Scale once per paint. */
+		int dw = np_cover_w();
+		scaled = malloc((size_t)dw * (size_t)dw * sizeof *scaled);
+		if (scaled) {
+			for (int y = 0; y < dw; y++) {
+				int sy0 = y * COVER / dw;
+				for (int x = 0; x < dw; x++) scaled[y * dw + x] = np.cover_show[sy0 * COVER + x * COVER / dw];
+			}
+			src = scaled;
+			src_size = dw;
+			src_radius = 0;
+		}
+	}
 	int sx = floor ? 0 : (np_cover_x() - BACKDROP_REFL_PAD);
 	const int sy = floor ? floor_y : refl_y;
 	int sw = floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD);
@@ -1958,6 +1979,7 @@ static void paint_reflection(void) {
 		if (sx + sw > W) sw = W - sx;
 	}
 	if (sw <= 0 || sh <= 0 || sx < 0 || sx + sw > W) {
+		free(scaled);
 		np.refl_ok = false;
 		refl_visible();
 		return;
@@ -1981,11 +2003,13 @@ static void paint_reflection(void) {
 		}
 		backdrop_refl_draft(&np.refl_keep, np.refl_px, rows, peak, look.fade);
 		np.refl_ok = true;
+		free(scaled);
 		refl_visible();
 		return;
 	}
 	if (floor) backdrop_reflect_floor(src, src_size, src_radius, np.refl_px, sw, sh, rows, peak, look.fade);
 	else backdrop_reflect(src, src_size, src_radius, np.refl_px, rows, peak, look.fade);
+	free(scaled);
 	if (!logged[floor ? 1 : 0]) printf("nowplaying: %s reflection in %u ms\n", floor ? "floor" : "plain", (unsigned)lv_tick_elaps(t0));
 	logged[floor ? 1 : 0] = true;
 	np.refl_ok = true;
@@ -2053,6 +2077,17 @@ static void square_cover(void) {
 	}
 }
 
+static void sync_cover_disp(void) {
+	if (!np.cover_disp || !np.cover_show) return;
+	for (int y = 0; y < ALT_COVER_H; y++) {
+		int sy = y * COVER / ALT_COVER_H;
+		const uint16_t *src = np.cover_show + (size_t)sy * COVER;
+		uint16_t *dst = np.cover_disp + (size_t)y * ALT_COVER_W;
+		for (int x = 0; x < ALT_COVER_W; x++) dst[x] = src[x * COVER / ALT_COVER_W];
+	}
+	np.cover_disp_dsc.data = (const uint8_t *)np.cover_disp;
+}
+
 /* Alt cover is full-bleed: square pixels; std rounds its corners into the background behind them. */
 static void finish_cover(void) {
 	if (np_alt_on()) square_cover();
@@ -2098,7 +2133,12 @@ static void load_cover(void) {
 	}
 	paint_reflection(); /* from the tinted cover (or none) */
 	if (np.cover_ok) finish_cover();
-	show_image(np.cover_img, &np.cover_dsc, np.cover_ok);
+	if (np_alt_on() && np.cover_disp) {
+		sync_cover_disp();
+		show_image(np.cover_img, &np.cover_disp_dsc, np.cover_ok);
+	} else {
+		show_image(np.cover_img, &np.cover_dsc, np.cover_ok);
+	}
 	lv_obj_set_style_bg_opa(np.cover_box, np.cover_ok ? LV_OPA_TRANSP : LV_OPA_COVER, 0); /* the image is opaque and fills it */
 	paint_lyrics(); /* their backdrop too, if they show */
 	backdrop_dyn_accent_sync(np.cover_key);

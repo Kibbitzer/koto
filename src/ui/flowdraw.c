@@ -517,7 +517,7 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 			const flow_tex_t *t = q->tex;
 			int tw = t->w[q->level];
 			int th = t->h;
-			int u = (int)(un * tw);
+			int u = (int)(un * (float)tw);
 			if (u < 0) u = 0;
 			if (u >= tw) u = tw - 1;
 
@@ -528,7 +528,7 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 			int from = (!cov_none && bot_cov > y0) ? bot_cov : y0;
 
 			int corner = (int)(CORNER_R * ((float)h16 / 16.0f / (float)FLOW_COVER) + 0.5f);
-			float edge_u_px = (u < tw / 2 ? (u + 0.5f) : (tw - 0.5f - u)) * ((float)h16 / 16.0f / (float)tw);
+			float edge_u_px = (u < tw / 2 ? (u + 0.5f) : ((float)tw - 0.5f - (float)u)) * ((float)h16 / 16.0f / (float)tw);
 			bool do_corner = corner > 1 && edge_u_px < (float)corner;
 
 			if (y0 < upto) {

@@ -1237,10 +1237,14 @@ static void apply_layout(void) {
 	lv_obj_set_size(np.cover_box, alt_cover ? ALT_COVER_W : COVER, alt_cover ? ALT_COVER_H : COVER);
 	lv_obj_set_style_radius(np.cover_box, alt_cover ? 0 : KIT_R_COVER_L, 0);
 	lv_obj_set_style_clip_corner(np.cover_box, !alt_cover, 0);
+	/* restore coverslide geometry after alt slide changed shared box */
+	if (!alt_cover && !coverslide_busy()) coverslide_set_layout(np_cover_x(), np_cover_w(), KIT_R_COVER_L);
 	lv_obj_set_style_pad_all(np.cover_box, 0, 0);
 	lv_obj_set_style_border_width(np.cover_box, 0, 0);
 	lv_obj_set_pos(np.cover_img, 0, 0);
 	lv_obj_set_size(np.cover_img, alt_cover ? ALT_COVER_W : COVER, alt_cover ? ALT_COVER_H : COVER);
+	lv_obj_set_style_radius(np.cover_img, alt_cover ? 0 : KIT_R_COVER_L, 0);
+	lv_obj_set_style_clip_corner(np.cover_img, !alt_cover, 0);
 	lv_image_set_scale(np.cover_img, LV_SCALE_NONE);
 	lv_image_set_inner_align(np.cover_img, LV_IMAGE_ALIGN_CENTER);
 	lv_image_set_pivot(np.cover_img, lv_pct(50), lv_pct(50));
@@ -1407,6 +1411,7 @@ void nowplaying_create(lv_obj_t *parent) {
 	 * (load_cover) rather than clipped by LVGL on every frame. */
 	np.cover_box = box(np.page, COVER_X, COVER_Y, COVER, COVER);
 	lv_obj_set_style_radius(np.cover_box, KIT_R_COVER_L, 0);
+	lv_obj_set_style_clip_corner(np.cover_box, true, 0);
 	style_bg(np.cover_box, ROLE_PRESSED);
 	np.cover_img = lv_image_create(np.cover_box);
 	lv_obj_remove_flag(np.cover_img, LV_OBJ_FLAG_CLICKABLE);

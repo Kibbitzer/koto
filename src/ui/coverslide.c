@@ -93,12 +93,26 @@ static void show_px(lv_obj_t *box, lv_obj_t *img, lv_image_dsc_t *d, bool on) {
 /* The neighbour's cover, once there is one to show. */
 static void load_next(const uint16_t *raw) {
 	if (cs.ok || !cs.has || !cs.key[0]) return;
-	size_t n = (size_t)cs.c.size * (size_t)cs.c.size;
-	if (!cs.px) cs.px = malloc(n * sizeof *cs.px);
+	int sz = cs.c.size;
+	size_t n = (size_t)sz * (size_t)sz;
+	if (!cs.px) cs.px = (uint16_t *)malloc(n * sizeof *cs.px);
 	if (!cs.px) return;
-	if (raw) memcpy(cs.px, raw, n * sizeof *cs.px);
-	else if (!thumbs_copy(cs.key, cs.c.size, cs.px)) return;
-	nighttint_buf(cs.px, cs.c.size, cs.c.size, cs.c.size);
+	if (sz == 400) {
+		if (raw) memcpy(cs.px, raw, n * sizeof *cs.px);
+		else if (!thumbs_copy(cs.key, sz, cs.px)) return;
+	} else {
+		/* alt: source thumbs are 400; upscale to display size */
+		static uint16_t src400[400 * 400];
+		if (raw) memcpy(src400, raw, (size_t)400 * 400 * sizeof *src400);
+		else if (!thumbs_copy(cs.key, 400, src400)) return;
+		for (int y = 0; y < sz; y++) {
+			int sy = y * 400 / sz;
+			uint16_t *drow = cs.px + (size_t)y * sz;
+			const uint16_t *srow = src400 + (size_t)sy * 400;
+			for (int x = 0; x < sz; x++) drow[x] = srow[x * 400 / sz];
+		}
+	}
+	nighttint_buf(cs.px, sz, sz, sz);
 	corners_copy(cs.px, &cs.next_c, true);
 	cs.dsc = *cs.c.dsc;
 	cs.dsc.data = (const uint8_t *)cs.px;
@@ -149,6 +163,18 @@ void coverslide_set_layout(int32_t x, int32_t box_size, int32_t radius) {
 		lv_obj_set_x(cs.c.box, cs.x + cs.off);
 		lv_obj_set_x(cs.box, cs.x + cs.off - cs.dir * pitch());
 	}
+}
+
+void coverslide_set_buffers(lv_image_dsc_t *dsc, uint16_t **px, int32_t src_size, int32_t radius_src) {
+	cs.c.dsc = dsc;
+	cs.c.px = px;
+	cs.c.size = (int)src_size;
+	cs.radius_src = (int)radius_src;
+	cs.c.radius = (int)radius_src;
+	size_t n = (size_t)src_size * (size_t)src_size;
+	if (!cs.px) return; /* allocated on first load_next */
+	uint16_t *nb = (uint16_t *)realloc(cs.px, n * sizeof *nb);
+	if (nb) { cs.px = nb; cs.ok = false; }
 }
 
 void coverslide_init(const coverslide_cfg_t *c) {

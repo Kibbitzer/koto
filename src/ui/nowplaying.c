@@ -320,6 +320,7 @@ static struct {
 static void cover_moved(int32_t dist);
 static void cover_settle(void);
 static void cover_finish(void);
+static void alt_cover_restore(bool animate);
 static void settle_cancel(void);
 static void settle_kick(void);
 static void on_settle_tick(lv_timer_t *t);
@@ -1974,11 +1975,36 @@ static void paint_reflection(void) {
 	const int sy = floor ? floor_y : refl_y;
 	int sw = floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD);
 	const int sh = H - sy;
-	if (!floor) {
+	uint16_t *plain_full = NULL;
+	int plain_lw = sw, plain_off = 0;
+	if (!floor && (sx < 0 || sx + sw > W)) {
+		/* Alt full-bleed: plain reflect needs full lw buffer; render then crop visible window. */
+		plain_lw = sw;
+		plain_off = sx < 0 ? -sx : 0;
+		int full_sx = sx;
+		sx = sx < 0 ? 0 : sx;
+		if (sx + sw > W) sw = W - sx;
+		plain_full = malloc((size_t)plain_lw * (size_t)sh * sizeof *plain_full);
+		if (!plain_full) { free(scaled); np.refl_ok = false; refl_visible(); return; }
+		/* Prefill full buffer with background (including offscreen edges) for blend. */
+		for (int y = 0; y < sh; y++) {
+			uint16_t *d = plain_full + (size_t)y * plain_lw;
+			for (int x = 0; x < plain_lw; x++) {
+				int gx = full_sx + x;
+				if (gx < 0) gx = 0;
+				if (gx >= W) gx = W - 1;
+				if (np.grad_ok && np.grad_px) d[x] = np.grad_px[(size_t)(sy + y) * W + gx];
+				else d[x] = nighttint_px(style_rgb(ROLE_BG));
+			}
+		}
+		(void)plain_off; /* used below for crop */
+	}
+	if (!floor && !plain_full) {
 		if (sx < 0) { sw += sx; sx = 0; }
 		if (sx + sw > W) sw = W - sx;
 	}
 	if (sw <= 0 || sh <= 0 || sx < 0 || sx + sw > W) {
+		free(plain_full);
 		free(scaled);
 		np.refl_ok = false;
 		refl_visible();
@@ -1989,7 +2015,7 @@ static void paint_reflection(void) {
 	uint16_t bg = nighttint_px(style_rgb(ROLE_BG));
 	for (int y = 0; y < sh; y++) {
 		uint16_t *d = np.refl_px + (size_t)y * sw;
-		if (np.grad_ok) memcpy(d, np.grad_px + (size_t)(sy + y) * W + sx, (size_t)sw * sizeof *d);
+		if (np.grad_ok && np.grad_px) memcpy(d, np.grad_px + (size_t)(sy + y) * W + sx, (size_t)sw * sizeof *d);
 		else
 			for (int x = 0; x < sw; x++) d[x] = bg;
 	}
@@ -1998,17 +2024,26 @@ static void paint_reflection(void) {
 		if (np.refl_gen != np.cover_gen || np.refl_keep.floor != floor ||
 		    np.refl_keep.size != src_size || np.refl_keep.radius != src_radius || !np.refl_keep.pl) {
 			backdrop_refl_end(&np.refl_keep);
-			backdrop_refl_keep(&np.refl_keep, floor, src, src_size, src_radius, sw, sh);
+			backdrop_refl_keep(&np.refl_keep, floor, src, src_size, src_radius, plain_full ? plain_lw : sw, sh);
 			np.refl_gen = np.cover_gen;
 		}
-		backdrop_refl_draft(&np.refl_keep, np.refl_px, rows, peak, look.fade);
+		backdrop_refl_draft(&np.refl_keep, plain_full ? plain_full : np.refl_px, rows, peak, look.fade);
+		if (plain_full) {
+			for (int y = 0; y < sh; y++) memcpy(np.refl_px + (size_t)y * sw, plain_full + (size_t)y * plain_lw + plain_off, (size_t)sw * sizeof *np.refl_px);
+			free(plain_full);
+		}
 		np.refl_ok = true;
 		free(scaled);
 		refl_visible();
 		return;
 	}
 	if (floor) backdrop_reflect_floor(src, src_size, src_radius, np.refl_px, sw, sh, rows, peak, look.fade);
-	else backdrop_reflect(src, src_size, src_radius, np.refl_px, rows, peak, look.fade);
+	else if (plain_full) {
+		backdrop_reflect(src, src_size, src_radius, plain_full, sh, peak, look.fade);
+		for (int y = 0; y < sh; y++) memcpy(np.refl_px + (size_t)y * sw, plain_full + (size_t)y * plain_lw + plain_off, (size_t)sw * sizeof *np.refl_px);
+		free(plain_full);
+	} else
+		backdrop_reflect(src, src_size, src_radius, np.refl_px, rows, peak, look.fade);
 	free(scaled);
 	if (!logged[floor ? 1 : 0]) printf("nowplaying: %s reflection in %u ms\n", floor ? "floor" : "plain", (unsigned)lv_tick_elaps(t0));
 	logged[floor ? 1 : 0] = true;
@@ -2171,7 +2206,8 @@ static void repaint(void) {
 	paint_reflection();
 	if (np.cover_ok) {
 		finish_cover();
-		show_image(np.cover_img, &np.cover_dsc, true);
+		if (np_alt_on()) sync_cover_disp();
+		show_image(np.cover_img, np_alt_on() ? &np.cover_disp_dsc : &np.cover_dsc, true);
 	}
 	np.lyr_fade = false;
 	paint_lyrics();
@@ -2202,7 +2238,8 @@ static void paint_change(bool draft) {
 		paint_reflection();
 		if (np.cover_ok) {
 			finish_cover();
-			if (page) show_image(np.cover_img, &np.cover_dsc, true); /* its corners */
+			if (np_alt_on()) sync_cover_disp();
+			if (page) show_image(np.cover_img, np_alt_on() ? &np.cover_disp_dsc : &np.cover_dsc, true); /* its corners */
 		}
 		np.draft = false;
 		np.rough = draft;
@@ -2358,6 +2395,12 @@ static void bind(bool reread_heart) {
 			bool want_alt = alt_active();
 			if (want_alt != np.alt) {
 				np.alt = want_alt;
+				if (np.cover_ok && !coverslide_busy()) {
+					tint_cover();
+					paint_reflection();
+					finish_cover();
+					sync_cover_disp();
+				}
 				apply_layout();
 				np.repaint_due = !layer_shown();
 				if (layer_shown()) repaint();
@@ -2396,7 +2439,9 @@ static void bind(bool reread_heart) {
 		np_badge_text(shown, sizeof shown, fmt); /* "16/44.1": Info names the codec */
 		/* A stream's logo says the service: its name alone ("Spotify", no rate yet) is not repeated. */
 		logo_t logo = service_logo(np.path);
-		if (logo.glyph && !np.codec[0] && !strchr(np.badge, ' ')) shown[0] = '\0';
+		if (logo.glyph && !np.codec[0] && !np.rate && !np.bits && !strchr(np.badge, ' ')) shown[0] = '\0';
+		printf("np: badge codec='%s' raw='%s' rate=%u bits=%u dsd=%d dop=%d fmt='%s' shown='%s'\n",
+			np.codec, np.badge, (unsigned)np.rate, (unsigned)np.bits, (int)np.dsd, (int)np.dop, fmt, shown);
 		place_badge(shown, logo);
 		snprintf(np.bound_path, sizeof np.bound_path, "%s", np.path);
 		np.bound = true;
@@ -2528,9 +2573,10 @@ static void settle_commit(void) {
 			tint_cover();
 		}
 		finish_cover();
+		if (np_alt_on()) sync_cover_disp();
 	}
 	show_radio_icon(np.live && !np.cover_key[0]);
-	show_image(np.cover_img, &np.cover_dsc, np.cover_ok);
+	show_image(np.cover_img, (np_alt_on() && np.cover_ok) ? &np.cover_disp_dsc : &np.cover_dsc, np.cover_ok);
 	lv_obj_set_style_bg_opa(np.cover_box, np.cover_ok ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
 	if (st.refl_ok && np.refl_px) {
 		init_dsc(&np.refl_dsc, np.refl_px, st.refl_w, st.refl_h);
@@ -2550,6 +2596,7 @@ static void settle_commit(void) {
 	np.rough = np.bg_rough = false;
 	settle_reset();
 	coverslide_rest(false);
+	alt_cover_restore(true);
 	paint_lyrics();
 }
 
@@ -2681,9 +2728,53 @@ static bool settle_step(bool moving) {
 		bool floor = st.look.floor;
 		const uint16_t *src = cover_src;
 		int src_size = COVER, src_radius = KIT_R_COVER_L;
-		const int sx = floor ? 0 : (COVER_X - BACKDROP_REFL_PAD);
-		const int sy = floor ? COVER_Y + COVER : REFL_Y;
-		const int sw = floor ? W : REFL_W, sh = H - sy;
+		uint16_t *scaled = NULL;
+		int cover_w = np_cover_w();
+		int cover_x = np_cover_x();
+		int cover_y = np_cover_y();
+		if (np_alt_on() && cover_w != COVER) {
+			scaled = malloc((size_t)cover_w * (size_t)cover_w * sizeof *scaled);
+			if (scaled) {
+				for (int y = 0; y < cover_w; y++) {
+					int sy0 = y * COVER / cover_w;
+					for (int x = 0; x < cover_w; x++) scaled[y * cover_w + x] = cover_src[sy0 * COVER + x * COVER / cover_w];
+				}
+				src = scaled;
+				src_size = cover_w;
+				src_radius = 0;
+			}
+		}
+		int sx = floor ? 0 : (cover_x - BACKDROP_REFL_PAD);
+		const int sy = floor ? (cover_y + cover_w) : (cover_y + cover_w + BACKDROP_REFL_GAP);
+		int sw = floor ? W : (cover_w + 2 * BACKDROP_REFL_PAD);
+		const int sh = H - sy;
+		uint16_t *plain_full = NULL;
+		int plain_lw = sw, plain_off = 0;
+		if (!floor && (sx < 0 || sx + sw > W)) {
+			plain_lw = sw;
+			plain_off = sx < 0 ? -sx : 0;
+			int full_sx = sx;
+			sx = sx < 0 ? 0 : sx;
+			if (sx + sw > W) sw = W - sx;
+			plain_full = malloc((size_t)plain_lw * (size_t)sh * sizeof *plain_full);
+			if (!plain_full) { free(scaled); st.phase = ST_READY; return true; }
+			for (int y = 0; y < sh; y++) {
+				uint16_t *d = plain_full + (size_t)y * plain_lw;
+				for (int x = 0; x < plain_lw; x++) {
+					int gx = full_sx + x;
+					if (gx < 0) gx = 0;
+					if (gx >= W) gx = W - 1;
+					const uint16_t *bg_src = st.bg_replace ? (st.bg_ok ? st.bg : NULL) : (np.grad_ok ? np.grad_px : NULL);
+					if (bg_src) d[x] = bg_src[(size_t)(sy + y) * W + gx];
+					else d[x] = nighttint_px(style_rgb(ROLE_BG));
+				}
+			}
+		}
+		if (!floor && !plain_full) {
+			if (sx < 0) { sw += sx; sx = 0; }
+			if (sx + sw > W) sw = W - sx;
+		}
+		if (sw <= 0 || sh <= 0) { free(plain_full); free(scaled); st.phase = ST_READY; return true; }
 		st.refl_x = sx;
 		st.refl_y = sy;
 		st.refl_w = sw;
@@ -2697,6 +2788,26 @@ static bool settle_step(bool moving) {
 				for (int x = 0; x < sw; x++) d[x] = bg_px;
 		}
 		int rows = (sh * st.look.reach + 50) / 100, peak = st.look.strength * 256 / 100;
+		if (plain_full) {
+			/* Alt plain overflow needs crop; do one-shot (small buffer) to avoid width mismatch. */
+			backdrop_reflect(src, src_size, src_radius, plain_full, sh, peak, st.look.fade);
+			for (int y = 0; y < sh; y++) memcpy(np.refl_px + (size_t)y * (size_t)sw,
+				plain_full + (size_t)y * (size_t)plain_lw + plain_off, (size_t)sw * sizeof *np.refl_px);
+			free(plain_full);
+			free(scaled);
+			st.refl_ok = true;
+			st.phase = ST_READY;
+			return true;
+		}
+		if (scaled) {
+			/* Alt: one-shot to avoid holding scaled src across incremental steps. */
+			if (floor) backdrop_reflect_floor(src, src_size, src_radius, np.refl_px, sw, sh, rows, peak, st.look.fade);
+			else backdrop_reflect(src, src_size, src_radius, np.refl_px, sh, peak, st.look.fade);
+			free(scaled);
+			st.refl_ok = true;
+			st.phase = ST_READY;
+			return true;
+		}
 		if (!backdrop_refl_begin(&st.refl, floor, src, src_size, src_radius, np.refl_px, sw, sh, rows, peak,
 			    st.look.fade)) {
 			st.phase = ST_READY;
@@ -2764,6 +2875,7 @@ static void cover_finish(void) {
 	np.want[0] = '\0';
 	lv_timer_pause(np.want_timer);
 	coverslide_rest(!art);
+	alt_cover_restore(true);
 	if (bg && !(art && cover_style(bg_style()) && np.cover_key[0] && np.dominant != 0)) paint_background(np.dominant);
 	if (art) {
 		show_radio_icon(np.live && !np.cover_key[0]);
@@ -2837,6 +2949,20 @@ static void near_look(void) {
 	}
 }
 
+static void alt_cover_restore(bool animate) {
+	(void)animate;
+	if (!np.ready || !np.cover_box) return;
+	if (np_alt_on()) {
+		/* Native 480 slide path: keep 480, no shrink/grow jump. */
+		sync_cover_disp();
+		apply_layout();
+		return;
+	}
+	/* restore std coverslide buffers */
+	coverslide_set_buffers(&np.cover_dsc, &np.cover_px, COVER, KIT_R_COVER_L);
+	apply_layout();
+}
+
 /* The swipe locked. Over the lyrics there is no cover to go with it. */
 static void cover_begin(int dir) {
 	if (np.skip_still || lyrics_on()) {
@@ -2844,10 +2970,16 @@ static void cover_begin(int dir) {
 		return;
 	}
 	settle_cancel();
-	if (np_alt_on()) { /* 480 scaled slide stutters on target; swap directly */
-		cover_finish();
+	if (np_alt_on()) {
+		/* Native 480 1:1 coverslide (no scale). */
+		sync_cover_disp();
+		coverslide_set_buffers(&np.cover_disp_dsc, &np.cover_disp, ALT_COVER_W, 0);
+		coverslide_set_layout(ALT_COVER_X, ALT_COVER_W, 0);
+		int on = dir < 0;
+		if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;
 		return;
 	}
+	coverslide_set_buffers(&np.cover_dsc, &np.cover_px, COVER, KIT_R_COVER_L);
 	coverslide_set_layout(np_cover_x(), np_cover_w(), KIT_R_COVER_L);
 	int on = dir < 0;
 	if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;

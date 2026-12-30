@@ -8,6 +8,7 @@
 #include "src/app/lsrules.h"
 #include "src/core/lang.h"
 #include "src/core/panel_rgb.h"
+#include "src/device/colortemp.h"
 #include "src/core/prefs.h"
 #include "src/core/utf8.h"
 #include "src/library/library.h"
@@ -71,7 +72,7 @@ typedef enum {
 	ROW_SOUND, ROW_CAT_DISPLAY, ROW_CAT_CONTROLS, ROW_CAT_LIBRARY,
 	ROW_CAT_POWER, ROW_CAT_SYSTEM,
 	/* Display */
-	ROW_ACCENT, ROW_DYN_ACCENT, ROW_NIGHT, ROW_ROUNDED, ROW_BOLD_TEXT, ROW_COLOUR, ROW_PANEL_CAL, ROW_RED, ROW_GREEN, ROW_BLUE,
+	ROW_ACCENT, ROW_DYN_ACCENT, ROW_NIGHT, ROW_ROUNDED, ROW_BOLD_TEXT, ROW_COLOUR, ROW_PANEL_CAL, ROW_TEMP, ROW_RED, ROW_GREEN, ROW_BLUE,
 	ROW_NP, ROW_NP_ON_PLAY, ROW_PAGES, ROW_PLAYLISTS,
 	/* Controls */
 	ROW_LOCK, ROW_TILES, ROW_LISTS, ROW_KEYS_DARK, ROW_BUTTONS, ROW_REMOTE, ROW_BACK, ROW_FORWARD, ROW_NEXT_FORWARD,
@@ -486,6 +487,7 @@ static const set_find_t SET_FIND[] = {
 	{ROW_BOLD_TEXT, PG_DISPLAY, 0, "bold text accessibility font weight"},
 	{ROW_COLOUR, PG_DISPLAY, SCR_COLOUR, "color calibration screen rgb"},
 	{ROW_PANEL_CAL, PG_COLOUR, 0, "panel calibration colour"},
+	{ROW_TEMP, PG_COLOUR, 0, "color temperature warm cool"},
 	{ROW_RED, PG_COLOUR, 0, "red rgb color balance"},
 	{ROW_GREEN, PG_COLOUR, 0, "green rgb color balance"},
 	{ROW_BLUE, PG_COLOUR, 0, "blue rgb color balance"},
@@ -973,18 +975,22 @@ static void rgb_text(int v, char *buf, size_t n) {
 
 static void refresh_colour(void) {
 	read_sys();
-	lv_obj_set_state(s.sw[ROW_PANEL_CAL], LV_STATE_CHECKED, s.sys.panel_cal && s.sys.panel_cal_available);
-	lv_obj_set_state(s.sw[ROW_PANEL_CAL], LV_STATE_DISABLED, !s.sys.panel_cal_available);
-	lv_obj_set_flag(lv_obj_get_parent(s.sw[ROW_PANEL_CAL]), LV_OBJ_FLAG_CLICKABLE, s.sys.panel_cal_available);
-	bool enabled = s.sys.panel_cal && s.sys.panel_rgb_available;
+	lv_obj_set_state(s.sw[ROW_PANEL_CAL], LV_STATE_CHECKED, s.sys.panel_cal);
+	lv_obj_set_state(s.sw[ROW_PANEL_CAL], LV_STATE_DISABLED, false);
+	lv_obj_set_flag(lv_obj_get_parent(s.sw[ROW_PANEL_CAL]), LV_OBJ_FLAG_CLICKABLE, true);
+	if (s.value[ROW_TEMP]) {
+		char t[16];
+		snprintf(t, sizeof t, "%d", colortemp_get_level());
+		lv_label_set_text(s.value[ROW_TEMP], t);
+	}
 	for (int i = 0; i < 3; i++) {
 		lv_obj_t *label = s.value[ROW_RED + i];
 		char text[16];
-		rgb_text(s.sys.panel_rgb[i], text, sizeof text);
-		lv_label_set_text(label, s.sys.panel_rgb_available ? text : tr("Unavailable"));
+		snprintf(text, sizeof text, "%d", colortemp_get_channel(i));
+		lv_label_set_text(label, text);
 		lv_obj_t *row = lv_obj_get_parent(label);
-		lv_obj_set_state(row, LV_STATE_DISABLED, !enabled);
-		lv_obj_set_style_opa(row, enabled ? LV_OPA_COVER : LV_OPA_50, 0);
+		lv_obj_set_state(row, LV_STATE_DISABLED, false);
+		lv_obj_set_style_opa(row, LV_OPA_COVER, 0);
 	}
 }
 
@@ -1003,6 +1009,26 @@ static void save_rgb(void) {
 	if (s.rgb_changed && a && a->set_panel_rgb) a->set_panel_rgb(s.sys.panel_rgb, true);
 	s.rgb_changed = false;
 }
+
+static void preview_temp(int v) {
+	colortemp_set_level(v);
+	char t[16]; snprintf(t, sizeof t, "%d", v);
+	if (s.value[ROW_TEMP]) lv_label_set_text(s.value[ROW_TEMP], t);
+	lv_obj_invalidate(lv_screen_active());
+	lv_obj_invalidate(lv_layer_top());
+}
+static void save_temp(void) { /* prefs already set */ }
+
+static void ct_rgb_text(int v, char *buf, size_t n) { snprintf(buf, n, "%d", v); }
+static void preview_ct_rgb(int v) {
+	colortemp_set_rgb_enabled(true);
+	colortemp_set_channel(s.channel, v);
+	char text[16]; ct_rgb_text(v, text, sizeof text);
+	if (s.value[ROW_RED + s.channel]) lv_label_set_text(s.value[ROW_RED + s.channel], text);
+	lv_obj_invalidate(lv_screen_active());
+	lv_obj_invalidate(lv_layer_top());
+}
+static void save_ct_rgb(void) { /* prefs already set */ }
 
 
 static void on_row(lv_event_t *e) {
@@ -1106,19 +1132,25 @@ static void on_row(lv_event_t *e) {
 	case ROW_COLOUR:
 		nav_go(SCR_COLOUR, 0);
 		break;
+	case ROW_TEMP: {
+		sheet_set_value_reset(COLORTEMP_NEUTRAL);
+		const sheet_value_opts_t opts = {.clear = true, .closed = save_temp};
+		sheet_open_value_ex(tr("Temperature"), COLORTEMP_MIN, COLORTEMP_MAX,
+		                    colortemp_get_level(), 0, &opts, ct_rgb_text, preview_temp);
+		break;
+	}
 	case ROW_RED:
 	case ROW_GREEN:
-	case ROW_BLUE:
-		if (a && a->set_panel_rgb && s.sys.panel_cal && s.sys.panel_rgb_available) {
-			s.channel = id - ROW_RED;
-			sheet_set_value_reset(defaults[s.channel]);
-			const sheet_value_opts_t opts = {.clear = true, .closed = save_rgb};
-			sheet_open_value_ex(tr(channels[s.channel]), -PANEL_RGB_LIMIT, PANEL_RGB_LIMIT,
-			                    s.sys.panel_rgb[s.channel], 0, &opts, rgb_text, preview_rgb);
-		}
+	case ROW_BLUE: {
+		s.channel = id - ROW_RED;
+		sheet_set_value_reset(COLORTEMP_CHANNEL_NEUTRAL);
+		const sheet_value_opts_t opts = {.clear = true, .closed = save_ct_rgb};
+		sheet_open_value_ex(tr(channels[s.channel]), COLORTEMP_CHANNEL_MIN, COLORTEMP_CHANNEL_MAX,
+		                    colortemp_get_channel(s.channel), 0, &opts, ct_rgb_text, preview_ct_rgb);
 		break;
+	}
 	case ROW_PANEL_CAL:
-		if (a && a->set_panel_cal && s.sys.panel_cal_available) {
+		if (a && a->set_panel_cal) {
 			a->set_panel_cal(!lv_obj_has_state(s.sw[ROW_PANEL_CAL], LV_STATE_CHECKED));
 			refresh_colour();
 		}
@@ -1607,6 +1639,7 @@ void settings_create(void) {
 		lv_obj_set_style_bg_opa(patch, LV_OPA_COVER, 0);
 	}
 	g = group(col, tr("Colour balance"));
+	make_row(g, ROW_TEMP, tr("Temperature"), false, true, true, false);
 	for (int i = 0; i < 3; i++)
 		make_row(g, ROW_RED + i, tr(channels[i]), false, true, true, i == 2);
 	nav_register(SCR_COLOUR, &s.scr[PG_COLOUR]);

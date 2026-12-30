@@ -49,5 +49,8 @@ void flow_tex_flat(flow_tex_t *t, const uint16_t *px);
 void flow_draw(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg);
 /* Which of the cards is in front at (x, y) of the stage: an index into cards, or -1. */
 int flow_hit(const flow_card_t *cards, int n, int x, int y);
+/* Horizontal coverflow (main axis = x, cross axis = y). */
+void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg);
+int flow_hit_h(const flow_card_t *cards, int n, int x, int y);
 
 #endif

@@ -32,6 +32,7 @@
 #include "src/device/child.h"
 #include "src/device/display.h"
 #include "src/device/panelcal.h"
+#include "src/device/colortemp.h"
 #include "src/core/panel_rgb.h"
 
 #include "src/device/power.h"
@@ -851,6 +852,7 @@ void system_init_panel_cal(void) {
 		memcpy(panel_rgb, rgb, sizeof panel_rgb);
 	display_set_panel_rgb(panel_rgb);
 	display_set_panel_cal(system_panel_cal());
+	colortemp_init();
 }
 
 void system_set_panel_rgb(const int rgb[3], bool save) {

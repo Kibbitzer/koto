@@ -285,85 +285,74 @@ static inline uint16_t dim565(uint16_t c, int light /* 0..32 */) {
 static void draw_hcover(uint16_t *dst, const flow_tex_t *tex, int cx, int cy, int size, int light) {
 	if (!tex || !tex->px[0] || size < 4) return;
 	int x0 = cx - size / 2, y0 = cy - size / 2;
-	int src_w = tex->w[0], src_h = tex->h;
+	int x1 = x0 + size, y1 = y0 + size;
+	int sx0 = 0, sy0 = 0;
+	if (x0 < 0) { sx0 = -x0; x0 = 0; }
+	if (y0 < 0) { sy0 = -y0; y0 = 0; }
+	if (x1 > FLOW_W) x1 = FLOW_W;
+	if (y1 > FLOW_H) y1 = FLOW_H;
+	int dw = x1 - x0, dh = y1 - y0;
+	if (dw <= 0 || dh <= 0) return;
+	const int src_w = tex->w[0], src_h = tex->h;
 	const uint16_t *src = tex->px[0];
-	for (int y = 0; y < size; y++) {
-		int dy = y0 + y;
-		if (dy < 0 || dy >= FLOW_H) continue;
-		int sy = (y * src_w) / size;
+	const uint32_t l32 = (uint32_t)light;
+	for (int y = 0; y < dh; y++) {
+		int sy = ((sy0 + y) * src_w) / size;
 		if (sy >= src_w) sy = src_w - 1;
-		const uint16_t *srow = src + sy * src_h; /* flow_tex is stored by row (x=row index), y=pixel in row */
-		uint16_t *drow = dst + dy * FLOW_W;
-		for (int x = 0; x < size; x++) {
-			int dx = x0 + x;
-			if ((unsigned)dx >= FLOW_W) continue;
-			int sx = (x * src_h) / size;
-			if (sx >= src_h) sx = src_h - 1;
-			uint16_t c = srow[sx];
-			drow[dx] = light >= 32 ? c : dim565(c, light);
+		const uint16_t *srow = src + sy * src_h;
+		uint16_t *drow = dst + (size_t)(y0 + y) * FLOW_W + x0;
+		if (light >= 32) {
+			for (int x = 0; x < dw; x++) {
+				int sx = ((sx0 + x) * src_h) / size;
+				drow[x] = srow[sx >= src_h ? src_h - 1 : sx];
+			}
+		} else {
+			for (int x = 0; x < dw; x++) {
+				int sx = ((sx0 + x) * src_h) / size;
+				uint16_t c = srow[sx >= src_h ? src_h - 1 : sx];
+				uint32_t v = (((uint32_t)(c | (uint32_t)c << 16) & 0x07E0F81Fu) * l32 / 32u) & 0x07E0F81Fu;
+				drow[x] = (uint16_t)(v | v >> 16);
+			}
 		}
 	}
 }
 
 static void render_horizontal(uint16_t bg, long mid) {
-	uint16_t bgpx = bg;
-	for (int i = 0; i < FLOW_W * FLOW_H; i++) f.px[i] = bgpx;
-	/* farthest first */
-	for (int pass = 0; pass < 2; pass++) {
-		for (int d = FLOW_REACH; d >= 0; d--) {
-			for (int side = -1; side <= 1; side += 2) {
-				if (d == 0 && side > 0) continue;
-				long idx = mid + side * d;
-				if (idx < 0 || idx >= (long)f.count) continue;
-				float p = (float)((double)idx - f.pos);
-				float ap = fabsf(p);
-				if (ap > FLOW_REACH + 0.5f) continue;
-				if (f.hide_center && idx == mid) continue;
-				lib_album_t a;
-				if (!f.ops->album((size_t)idx, &a)) continue;
-				const slot_t *s = a.cover[0] ? find(a.cover) : NULL;
-				flow_tex_t flat;
-				uint16_t colour;
-				const flow_tex_t *tex;
-				if (s) tex = &s->tex;
-				else {
-					colour = nighttint_px(a.cover[0] && a.color ? a.color : style_rgb(ROLE_PRESSED));
-					flow_tex_flat(&flat, &colour);
-					tex = &flat;
-				}
-				float scale = 1.0f - fminf(ap, 2.5f) * 0.18f;
-				int size = (int)((float)FLOW_COVER * scale);
-				if (size < 40) size = 40;
-				int gap = (int)((float)FLOW_COVER * 0.62f);
-				int cx = FLOW_W / 2 + (int)lroundf(p * gap);
-				int cy = FLOW_CENTRE_Y;
-				int light = ap < 0.05f ? 32 : (ap < 1.2f ? 24 : 16);
-				/* draw only nearer pass on second? simple: draw all in far->near order once */
-				(void)pass;
-				draw_hcover(f.px, tex, cx, cy, size, light);
-			}
-			if (d == 0) break;
-		}
-		break;
-	}
-	/* redraw center on top to ensure it's front */
-	{
-		float p = (float)((double)mid - f.pos);
-		if (!f.hide_center && mid >= 0 && mid < (long)f.count) {
+	for (int i = 0; i < FLOW_W * FLOW_H; i++) f.px[i] = bg;
+	int gap = (int)((float)FLOW_COVER * 0.62f);
+	for (int d = FLOW_REACH; d >= 1; d--) {
+		for (int side = 1; side >= -1; side -= 2) {
+			long idx = mid + side * d;
+			if (idx < 0 || idx >= (long)f.count) continue;
+			float p = (float)((double)idx - f.pos);
+			float ap = fabsf(p);
+			if (ap > FLOW_REACH + 0.5f) continue;
 			lib_album_t a;
-			if (f.ops->album((size_t)mid, &a)) {
-				const slot_t *s = a.cover[0] ? find(a.cover) : NULL;
-				flow_tex_t flat; uint16_t colour; const flow_tex_t *tex;
-				if (s) tex = &s->tex;
-				else { colour = nighttint_px(a.cover[0] && a.color ? a.color : style_rgb(ROLE_PRESSED)); flow_tex_flat(&flat, &colour); tex = &flat; }
-				int size = FLOW_COVER - (int)(fabsf(p) * FLOW_COVER * 0.10f);
-				int gap = (int)((float)FLOW_COVER * 0.62f);
-				draw_hcover(f.px, tex, FLOW_W / 2 + (int)lroundf(p * gap), FLOW_CENTRE_Y, size, 32);
-			}
+			if (!f.ops->album((size_t)idx, &a)) continue;
+			const slot_t *sl = a.cover[0] ? find(a.cover) : NULL;
+			flow_tex_t flat; uint16_t colour; const flow_tex_t *tex;
+			if (sl) tex = &sl->tex;
+			else { colour = nighttint_px(a.cover[0] && a.color ? a.color : style_rgb(ROLE_PRESSED)); flow_tex_flat(&flat, &colour); tex = &flat; }
+			float scale = 1.0f - fminf(ap, 2.5f) * 0.18f;
+			int size = (int)((float)FLOW_COVER * scale);
+			if (size < 40) size = 40;
+			int cx = FLOW_W / 2 + (int)lroundf(p * gap);
+			int light = ap < 1.2f ? 24 : 16;
+			draw_hcover(f.px, tex, cx, FLOW_CENTRE_Y, size, light);
 		}
 	}
-	/* suppress unused warning */
-	(void)bg;
+	if (!f.hide_center && mid >= 0 && mid < (long)f.count) {
+		float p = (float)((double)mid - f.pos);
+		lib_album_t a;
+		if (f.ops->album((size_t)mid, &a)) {
+			const slot_t *sl = a.cover[0] ? find(a.cover) : NULL;
+			flow_tex_t flat; uint16_t colour; const flow_tex_t *tex;
+			if (sl) tex = &sl->tex;
+			else { colour = nighttint_px(a.cover[0] && a.color ? a.color : style_rgb(ROLE_PRESSED)); flow_tex_flat(&flat, &colour); tex = &flat; }
+			int size = FLOW_COVER - (int)(fabsf(p) * FLOW_COVER * 0.10f);
+			draw_hcover(f.px, tex, FLOW_W / 2 + (int)lroundf(p * gap), FLOW_CENTRE_Y, size, 32);
+		}
+	}
 }
 
 static void render(void) {
@@ -392,7 +381,7 @@ static void render(void) {
 		card[n].hidden = f.hide_center && i == mid;
 		n++;
 	}
-	if (horizontal()) render_horizontal(nighttint_px(style_rgb(ROLE_BG)), mid);
+	if (horizontal()) flow_draw_h(f.px, card, n, nighttint_px(style_rgb(ROLE_BG)));
 	else flow_draw(f.px, card, n, nighttint_px(style_rgb(ROLE_BG)));
 	/* R1_FRAMELOG=1: C <place> <draw ms> <covers drawn at 160 px> <covers drawn as a colour> <the centred one's px>
 	 * <covers in sight drawn as a colour> */

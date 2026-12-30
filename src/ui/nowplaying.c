@@ -2114,11 +2114,28 @@ static void square_cover(void) {
 
 static void sync_cover_disp(void) {
 	if (!np.cover_disp || !np.cover_show) return;
+	/* 400->480 bilinear (fixed-point). Runs on cover sync only, not per frame. */
 	for (int y = 0; y < ALT_COVER_H; y++) {
-		int sy = y * COVER / ALT_COVER_H;
-		const uint16_t *src = np.cover_show + (size_t)sy * COVER;
+		uint32_t fy = (uint32_t)y * (COVER - 1) * 256 / (ALT_COVER_H - 1);
+		int sy = (int)(fy >> 8), wy = (int)(fy & 255);
+		int sy1 = sy + 1; if (sy1 >= COVER) sy1 = COVER - 1;
+		const uint16_t *s0 = np.cover_show + (size_t)sy * COVER;
+		const uint16_t *s1 = np.cover_show + (size_t)sy1 * COVER;
 		uint16_t *dst = np.cover_disp + (size_t)y * ALT_COVER_W;
-		for (int x = 0; x < ALT_COVER_W; x++) dst[x] = src[x * COVER / ALT_COVER_W];
+		for (int x = 0; x < ALT_COVER_W; x++) {
+			uint32_t fx = (uint32_t)x * (COVER - 1) * 256 / (ALT_COVER_W - 1);
+			int sx = (int)(fx >> 8), wx = (int)(fx & 255);
+			int sx1 = sx + 1; if (sx1 >= COVER) sx1 = COVER - 1;
+			uint16_t p00 = s0[sx], p10 = s0[sx1], p01 = s1[sx], p11 = s1[sx1];
+			uint32_t w00 = (uint32_t)(256 - wx) * (256 - wy);
+			uint32_t w10 = (uint32_t)wx * (256 - wy);
+			uint32_t w01 = (uint32_t)(256 - wx) * wy;
+			uint32_t w11 = (uint32_t)wx * wy;
+			uint32_t r = ((p00 >> 11) * w00 + (p10 >> 11) * w10 + (p01 >> 11) * w01 + (p11 >> 11) * w11 + 32768) >> 16;
+			uint32_t g = (((p00 >> 5) & 0x3F) * w00 + ((p10 >> 5) & 0x3F) * w10 + ((p01 >> 5) & 0x3F) * w01 + ((p11 >> 5) & 0x3F) * w11 + 32768) >> 16;
+			uint32_t b = ((p00 & 0x1F) * w00 + (p10 & 0x1F) * w10 + (p01 & 0x1F) * w01 + (p11 & 0x1F) * w11 + 32768) >> 16;
+			dst[x] = (uint16_t)((r << 11) | (g << 5) | b);
+		}
 	}
 	np.cover_disp_dsc.data = (const uint8_t *)np.cover_disp;
 }

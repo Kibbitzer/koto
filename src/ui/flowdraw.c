@@ -485,27 +485,20 @@ static inline uint16_t shade_h(uint16_t c, uint32_t light) {
 }
 
 /* Horizontal: main axis = screen X (scroll), cross axis = screen Y.
- * Keep art upright: screen X -> cover X (perspective), screen Y -> cover Y.
- * Render columns into column-major scratch (contiguous writes), then blit rows contiguously. */
+ * Upright art: screen X -> cover X (perspective), screen Y -> cover Y.
+ * Column-oriented math (natural for perspective), direct dst write (no scratch+blit pass). */
 void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 	dim_to = SPREAD(bg);
 	side_dim = (bg >> 5 & 0x3F) >= 32 ? SIDE_DIM_LIGHT : SIDE_DIM;
 	placed_h_t ps[MAX_CARDS];
 	int np = place_h(ps, cards, n);
-	static uint16_t *sbuf;
-	static size_t sbuf_n;
-	size_t need = (size_t)FLOW_W * (size_t)FLOW_H;
-	if (sbuf_n != need) {
-		uint16_t *nb = (uint16_t *)realloc(sbuf, need * sizeof *sbuf);
-		if (!nb) return;
-		sbuf = nb;
-		sbuf_n = need;
+	for (int y = 0; y < FLOW_H; y++) {
+		uint16_t *row = dst + (size_t)y * FLOW_W;
+		for (int x = 0; x < FLOW_W; x++) row[x] = bg;
 	}
 	for (int x = 0; x < FLOW_W; x++) {
-		uint16_t *col = sbuf + (size_t)x * FLOW_H;
-		for (int y = 0; y < FLOW_H; y++) col[y] = bg;
 		bool swap = swap_front_h(ps, np, x);
-		int left_cov = HCENTRE_C, right_cov = HCENTRE_C;
+		int top_cov = HCENTRE_C, bot_cov = HCENTRE_C;
 		bool cov_none = true;
 		for (int i = 0; i < np; i++) {
 			placed_h_t *q = &ps[swap && i < 2 ? 1 - i : i];
@@ -518,9 +511,8 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 			int y1 = (top16 + h16) >> 4;
 			if (y0 < 0) y0 = 0;
 			if (y1 > FLOW_H) y1 = FLOW_H;
-			if (!cov_none && y0 >= left_cov && y1 <= right_cov) continue;
+			if (!cov_none && y0 >= top_cov && y1 <= bot_cov) continue;
 
-			/* cover X from screen X (perspective), cover Y from screen Y (linear) */
 			float un = (q->num0 + q->num * x) / den + 0.5f;
 			const flow_tex_t *t = q->tex;
 			int tw = t->w[q->level];
@@ -531,35 +523,22 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 
 			row_step_h(q, h16);
 			const uint32_t step = q->step;
-			uint32_t v0 = (uint32_t)(y0 * 16 - top16 + 8) * (step >> 4);
-			int upto = cov_none ? y1 : (left_cov < y1 ? left_cov : y1);
 			uint32_t light = q->light >= FULL_LIGHT ? 32 : ((uint32_t)q->light + 8) >> 4;
+			int upto = cov_none ? y1 : (top_cov < y1 ? top_cov : y1);
+			int from = (!cov_none && bot_cov > y0) ? bot_cov : y0;
+
 			int corner = (int)(CORNER_R * ((float)h16 / 16.0f / (float)FLOW_COVER) + 0.5f);
 			float edge_u_px = (u < tw / 2 ? (u + 0.5f) : (tw - 0.5f - u)) * ((float)h16 / 16.0f / (float)tw);
-			for (int y = y0; y < upto; y++, v0 += step) {
-				int vi = (int)(v0 >> 16);
-				if (vi < 0) vi = 0;
-				if (vi >= th) vi = th - 1;
-				if (corner > 1 && edge_u_px < (float)corner) {
-					int dy = y - y0; int dy2 = y1 - 1 - y; if (dy2 < dy) dy = dy2;
-					if (dy < corner) {
-						float cx = (float)corner - edge_u_px;
-						float cy = (float)corner - (float)dy;
-						if (cx * cx + cy * cy > (float)(corner * corner)) continue;
-					}
-				}
-				uint16_t c = t->px[q->level][vi * tw + u];
-				col[y] = (light >= 32) ? c : shade_h(c, light);
-			}
-			if (!cov_none) {
-				int from = right_cov > y0 ? right_cov : y0;
-				uint32_t vv = (uint32_t)(from * 16 - top16 + 8) * (step >> 4);
-				for (int y = from; y < y1; y++, vv += step) {
-					int vi = (int)(vv >> 16);
+			bool do_corner = corner > 1 && edge_u_px < (float)corner;
+
+			if (y0 < upto) {
+				uint32_t v0 = (uint32_t)(y0 * 16 - top16 + 8) * (step >> 4);
+				for (int y = y0; y < upto; y++, v0 += step) {
+					int vi = (int)(v0 >> 16);
 					if (vi < 0) vi = 0;
 					if (vi >= th) vi = th - 1;
-					if (corner > 1 && edge_u_px < (float)corner) {
-						int dy = y - y0; int dy2 = y1 - 1 - y; if (dy2 < dy) dy = dy2;
+					if (do_corner) {
+						int dy = y - y0, dy2 = y1 - 1 - y; if (dy2 < dy) dy = dy2;
 						if (dy < corner) {
 							float cx = (float)corner - edge_u_px;
 							float cy = (float)corner - (float)dy;
@@ -567,18 +546,31 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 						}
 					}
 					uint16_t c = t->px[q->level][vi * tw + u];
-					col[y] = (light >= 32) ? c : shade_h(c, light);
+					dst[(size_t)y * FLOW_W + x] = (light >= 32) ? c : shade_h(c, light);
 				}
 			}
-			if (cov_none || y0 < left_cov) left_cov = y0;
-			if (cov_none || y1 > right_cov) right_cov = y1;
+			if (!cov_none && from < y1) {
+				uint32_t vv = (uint32_t)(from * 16 - top16 + 8) * (step >> 4);
+				for (int y = from; y < y1; y++, vv += step) {
+					int vi = (int)(vv >> 16);
+					if (vi < 0) vi = 0;
+					if (vi >= th) vi = th - 1;
+					if (do_corner) {
+						int dy = y - y0, dy2 = y1 - 1 - y; if (dy2 < dy) dy = dy2;
+						if (dy < corner) {
+							float cx = (float)corner - edge_u_px;
+							float cy = (float)corner - (float)dy;
+							if (cx * cx + cy * cy > (float)(corner * corner)) continue;
+						}
+					}
+					uint16_t c = t->px[q->level][vi * tw + u];
+					dst[(size_t)y * FLOW_W + x] = (light >= 32) ? c : shade_h(c, light);
+				}
+			}
+			if (cov_none || y0 < top_cov) top_cov = y0;
+			if (cov_none || y1 > bot_cov) bot_cov = y1;
 			cov_none = false;
 		}
-	}
-	for (int y = 0; y < FLOW_H; y++) {
-		uint16_t *row = dst + (size_t)y * FLOW_W;
-		const uint16_t *s = sbuf + y;
-		for (int x = 0; x < FLOW_W; x++, s += FLOW_H) row[x] = *s;
 	}
 }
 

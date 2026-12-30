@@ -1974,11 +1974,23 @@ static void paint_reflection(void) {
 	const int sy = floor ? floor_y : refl_y;
 	int sw = floor ? W : (np_cover_w() + 2 * BACKDROP_REFL_PAD);
 	const int sh = H - sy;
-	if (!floor) {
+	uint16_t *plain_full = NULL;
+	int plain_lw = sw, plain_off = 0;
+	if (!floor && (sx < 0 || sx + sw > W)) {
+		/* Alt full-bleed: plain reflect needs full lw buffer; render then crop visible window. */
+		plain_lw = sw;
+		plain_off = sx < 0 ? -sx : 0;
+		sx = sx < 0 ? 0 : sx;
+		if (sx + sw > W) sw = W - sx;
+		plain_full = malloc((size_t)plain_lw * (size_t)sh * sizeof *plain_full);
+		if (!plain_full) { free(scaled); np.refl_ok = false; refl_visible(); return; }
+	}
+	if (!floor && !plain_full) {
 		if (sx < 0) { sw += sx; sx = 0; }
 		if (sx + sw > W) sw = W - sx;
 	}
 	if (sw <= 0 || sh <= 0 || sx < 0 || sx + sw > W) {
+		free(plain_full);
 		free(scaled);
 		np.refl_ok = false;
 		refl_visible();
@@ -1998,17 +2010,26 @@ static void paint_reflection(void) {
 		if (np.refl_gen != np.cover_gen || np.refl_keep.floor != floor ||
 		    np.refl_keep.size != src_size || np.refl_keep.radius != src_radius || !np.refl_keep.pl) {
 			backdrop_refl_end(&np.refl_keep);
-			backdrop_refl_keep(&np.refl_keep, floor, src, src_size, src_radius, sw, sh);
+			backdrop_refl_keep(&np.refl_keep, floor, src, src_size, src_radius, plain_full ? plain_lw : sw, sh);
 			np.refl_gen = np.cover_gen;
 		}
-		backdrop_refl_draft(&np.refl_keep, np.refl_px, rows, peak, look.fade);
+		backdrop_refl_draft(&np.refl_keep, plain_full ? plain_full : np.refl_px, rows, peak, look.fade);
+		if (plain_full) {
+			for (int y = 0; y < sh; y++) memcpy(np.refl_px + (size_t)y * sw, plain_full + (size_t)y * plain_lw + plain_off, (size_t)sw * sizeof *np.refl_px);
+			free(plain_full);
+		}
 		np.refl_ok = true;
 		free(scaled);
 		refl_visible();
 		return;
 	}
 	if (floor) backdrop_reflect_floor(src, src_size, src_radius, np.refl_px, sw, sh, rows, peak, look.fade);
-	else backdrop_reflect(src, src_size, src_radius, np.refl_px, rows, peak, look.fade);
+	else if (plain_full) {
+		backdrop_reflect(src, src_size, src_radius, plain_full, sh, peak, look.fade);
+		for (int y = 0; y < sh; y++) memcpy(np.refl_px + (size_t)y * sw, plain_full + (size_t)y * plain_lw + plain_off, (size_t)sw * sizeof *np.refl_px);
+		free(plain_full);
+	} else
+		backdrop_reflect(src, src_size, src_radius, np.refl_px, rows, peak, look.fade);
 	free(scaled);
 	if (!logged[floor ? 1 : 0]) printf("nowplaying: %s reflection in %u ms\n", floor ? "floor" : "plain", (unsigned)lv_tick_elaps(t0));
 	logged[floor ? 1 : 0] = true;
@@ -2396,7 +2417,7 @@ static void bind(bool reread_heart) {
 		np_badge_text(shown, sizeof shown, fmt); /* "16/44.1": Info names the codec */
 		/* A stream's logo says the service: its name alone ("Spotify", no rate yet) is not repeated. */
 		logo_t logo = service_logo(np.path);
-		if (logo.glyph && !np.codec[0] && !strchr(np.badge, ' ')) shown[0] = '\0';
+		if (logo.glyph && !np.codec[0] && !np.rate && !np.bits && !strchr(np.badge, ' ')) shown[0] = '\0';
 		place_badge(shown, logo);
 		snprintf(np.bound_path, sizeof np.bound_path, "%s", np.path);
 		np.bound = true;
@@ -2867,19 +2888,12 @@ static void cover_begin(int dir) {
 	}
 	settle_cancel();
 	if (np_alt_on()) {
-		/* Simple 1:1 slide anim (no neighbor buffer). */
-		alt_slide_dir = dir;
-		int32_t from = np_cover_x();
-		int32_t to = from + dir * W;
-		lv_anim_t a;
-		lv_anim_init(&a);
-		lv_anim_set_var(&a, np.cover_box);
-		lv_anim_set_exec_cb(&a, alt_slide_x_cb);
-		lv_anim_set_values(&a, from, to);
-		lv_anim_set_time(&a, 140);
-		lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
-		lv_anim_set_ready_cb(&a, alt_slide_out_done);
-		lv_anim_start(&a);
+		/* Use real coverslide (gesture follow/glide/reflection fade). 1:1 480 buffers.
+		 * Neighbor image not shown (size mismatch with 400 thumbs/raw) - main cover still follows finger. */
+		sync_cover_disp();
+		coverslide_set_buffers(&np.cover_disp_dsc, &np.cover_disp, ALT_COVER_W, 0);
+		coverslide_set_layout(ALT_COVER_X, ALT_COVER_W, 0);
+		coverslide_begin(dir, NULL);
 		return;
 	}
 	coverslide_set_layout(np_cover_x(), np_cover_w(), KIT_R_COVER_L);

@@ -13,6 +13,7 @@
 
 #include "lvgl_private.h" /* the display's performance monitor timer */
 #include "src/device/panelcal.h"
+#include "src/device/colortemp.h"
 #include "src/ui/nighttint.h"
 
 #if defined(R1_TARGET)
@@ -130,21 +131,24 @@ __attribute__((unused)) static bool pan_early_wait_wanted(void) {
 	return on;
 }
 
-/* RGB preview and optional R1_NIGHT_FLUSH=1 night mode, in place. */
+/* RGB preview, night mode, and software color temperature, in place. */
 static void tint(uint16_t *p, int32_t stride, int32_t w, int32_t h) {
 	nighttint_apply(nighttint_current(), p, stride, w, h);
-	if (!preview_active) return;
+	bool ct = !colortemp_is_neutral();
+	if (!preview_active && !ct) return;
 	for (int y = 0; y < h; y++, p += stride)
 		for (int x = 0; x < w; x++) {
 			uint16_t v = p[x];
-			p[x] = preview_r[v >> 11] | preview_g[(v >> 5) & 63] | preview_b[v & 31];
+			if (ct) v = colortemp_map_pixel(v);
+			if (preview_active) v = preview_r[v >> 11] | preview_g[(v >> 5) & 63] | preview_b[v & 31];
+			p[x] = v;
 		}
 }
 
 /* The area LVGL just rendered. Direct and full modes render into the whole page (stride 480); partial mode hands over
  * a packed strip. */
 static void tint_area(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
-	if (nighttint_current()->identity && !preview_active) return;
+	if (nighttint_current()->identity && !preview_active && colortemp_is_neutral()) return;
 	int32_t w = lv_area_get_width(area), h = lv_area_get_height(area);
 	uint16_t *p = (uint16_t *)px;
 	int32_t stride = w;

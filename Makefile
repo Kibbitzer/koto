@@ -90,7 +90,7 @@ ENGINE_SRCS := $(filter-out src/engine/output_alsa.c src/engine/output_bt.c src/
 	$(SONIC_SRC)
 # Need alsa-lib: linked into the app. The unit tests link only output_alsa.c (its constructor, never an open).
 ALSA_SRCS := src/engine/output_alsa.c src/engine/output_bt.c src/device/volume_alsa.c src/device/btsink.c
-DEVICE_SRCS := src/device/volume.c src/device/keys.c src/device/touchpanel.c src/device/uevent.c src/device/battery.c src/device/jack.c src/device/rtc.c src/device/power.c src/device/child.c src/device/radio.c src/device/storage.c src/device/usbgadget.c src/device/hidkeys.c src/device/otgnak.c src/device/panelcal.c \
+DEVICE_SRCS := src/device/volume.c src/device/keys.c src/device/touchpanel.c src/device/uevent.c src/device/battery.c src/device/jack.c src/device/rtc.c src/device/power.c src/device/child.c src/device/radio.c src/device/storage.c src/device/usbgadget.c src/device/hidkeys.c src/device/otgnak.c src/device/panelcal.c src/device/colortemp.c \
 	src/device/uacnode.c src/device/charger.c src/device/wpactrl.c src/device/wpajoin.c \
 	src/device/btdbus.c src/device/btstack.c src/device/btstack_fake.c src/device/aap.c \
 	src/device/wifistack.c src/device/wifistack_fake.c
@@ -134,7 +134,7 @@ NO_WARN := -Wall -Wextra
 # sqlite3.c assigns to a char * (it writes only through its own buffer).
 SQLITE_HOST_QUIET := -Wno-discarded-qualifiers
 EVRATE_SRCS := src/tools/evrate.c src/tools/evrate_count.c src/probe/ratemeter.c
-PROBE_SRCS := src/probe/main.c src/probe/fbinfo.c src/probe/ratemeter.c src/device/display.c src/device/panelcal.c src/device/prof.c src/core/uigate.c src/device/touchpanel.c src/ui/nighttint.c
+PROBE_SRCS := src/probe/main.c src/probe/fbinfo.c src/probe/ratemeter.c src/device/display.c src/device/panelcal.c src/device/colortemp.c src/device/prof.c src/core/prefs.c src/core/fsutil.c src/core/uigate.c src/device/touchpanel.c src/ui/nighttint.c
 APP_SRCS := src/app/main.c src/app/alive.c src/app/player.c src/app/folder.c src/app/state.c src/app/playpoint.c src/app/playcount.c src/app/listen.c src/app/bookmark.c src/app/book.c src/app/chapters.c src/app/sleeptimer.c src/app/sleep.c src/app/bookspeed.c src/app/sound.c src/app/eqstore.c src/app/eqimport.c src/app/standby.c src/app/btpolicy.c src/app/bt.c src/app/wifi.c src/app/clicks.c src/app/keyrepeat.c src/app/keybind.c src/app/keyact.c src/app/clock.c src/app/duties.c src/app/system.c src/app/sysrules.c src/app/dacpump.c src/app/usbdac.c src/app/btdacvol.c src/app/btdac.c src/app/spstream.c src/app/spotify.c src/app/spcovers.c src/app/sprules.c src/app/ytm.c src/app/lsend.c src/app/lsrules.c src/app/fileop.c src/app/filemove.c src/app/podnet.c src/app/podcasts.c src/app/podlogic.c src/app/lastfm.c src/app/lastfmlogic.c src/app/update.c src/app/updlogic.c src/app/radiologic.c src/app/radiostream.c src/app/radio.c src/app/amblogic.c src/app/recapsnd.c src/app/recapsound.c src/app/ambient.c src/device/display.c src/device/prof.c $(DEVICE_SRCS) $(ALSA_SRCS) $(CORE_SRCS) $(ENGINE_SRCS) $(DECODER_SRCS) $(LIBRARY_SRCS) $(UI_SRCS) src/app/night.c
 TEST_SRCS := tests/unit/test_main.c tests/unit/test_ratemeter.c tests/unit/test_lang.c \
 	tests/unit/test_focus.c \

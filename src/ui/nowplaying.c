@@ -145,8 +145,11 @@ static const sheet_page_t chapters_sheet = {chapters_page_pull, chapters_page_op
 #define LYR_BTN_CHIP 40 /* the lyrics button's disc, 12 px in from the cover's bottom-right corner */
 #define LYR_BTN_REACH 20 /* the button answers this far around its disc */
 /* The lyrics take the page from under the header to the seek bar, the title's place too: the header names the song. */
+#define LYR_Y_ALT 44
+#define LYR_Y_STD 84 /* below top header (artist/title clone) in regular NP */
 #define LYR_Y 44
-#define LYR_H (470 - LYR_Y) /* ends above title row so title/artist stay visible */
+#define LYR_H_STD (470 - LYR_Y_STD) /* ends above title row so title/artist visible */
+#define LYR_H (470 - LYR_Y)
 #define LYR_OFF_Y 498 /* the button that turns them off: its centre, in the heart's column */
 
 /* The lyrics view is on (the lyrics button, or a hold on the cover): held across tracks and opens until the player
@@ -866,7 +869,8 @@ static void lyrics_feed(void) {
 }
 
 static uint16_t behind_lyrics(int32_t x, int32_t y) {
-	return np.grad_ok ? np.grad_px[(size_t)(LYR_Y + y) * W + (size_t)x] : nighttint_px(style_rgb(ROLE_BG));
+	int32_t ly = np.lyrics ? lv_obj_get_y(lyricsview_obj(np.lyrics)) : LYR_Y_ALT;
+	return np.grad_ok ? np.grad_px[(size_t)(ly + y) * W + (size_t)x] : nighttint_px(style_rgb(ROLE_BG));
 }
 
 /* The header's two lines: where the queue came from, or, over the lyrics, whose song it is. */
@@ -884,8 +888,12 @@ static void lyrics_layout(bool on) {
 	np.lyr_page = on;
 	lv_obj_set_flag(np.cover_box, LV_OBJ_FLAG_HIDDEN, on || np.morphing);
 	if (np.lyr_search) lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !on);
-	/* Keep title/artist visible on lyrics; in alt search reuses heart slot. */
-	if (np.heart) lv_obj_set_flag(np.heart, LV_OBJ_FLAG_HIDDEN, on && np_alt_on());
+	/* Std lyrics: hide big title/artist (top header shows clone). Alt keeps visible. */
+	bool hide_dup = on && !np_alt_on() && !np.book && !np.episode;
+	if (np.title_box) lv_obj_set_flag(np.title_box, LV_OBJ_FLAG_HIDDEN, hide_dup);
+	if (np.artist) lv_obj_set_flag(np.artist, LV_OBJ_FLAG_HIDDEN, hide_dup);
+	/* Search replaces heart while lyrics open (both layouts). */
+	if (np.heart) lv_obj_set_flag(np.heart, LV_OBJ_FLAG_HIDDEN, on);
 	paint_source();
 	title_roll(false);
 }
@@ -966,10 +974,13 @@ static void paint_lyrics(void) {
 	if (np.queue_btn)
 		lv_obj_set_flag(np.queue_btn, LV_OBJ_FLAG_HIDDEN, !alt || !lyrics_allowed() || !lyrics_button_pref());
 	if (np.lyr_search) {
-		lv_obj_set_pos(np.lyr_search, alt ? lv_obj_get_x(np.heart) : 424 - 64 - 32,
-		               alt ? lv_obj_get_y(np.heart) : LYR_OFF_Y - 32);
+		lv_obj_set_pos(np.lyr_search, lv_obj_get_x(np.heart), lv_obj_get_y(np.heart));
 		lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !np.lyr_page);
 		if (np.lyr_page) lv_obj_move_foreground(np.lyr_search);
+	}
+	if (np.lyr_off && !alt) {
+		/* std: keep lyrics-off button left of search/heart slot */
+		lv_obj_set_pos(np.lyr_off, lv_obj_get_x(np.heart) - 72, lv_obj_get_y(np.heart) + 12);
 	}
 	if (np.bound) place_badge_current(); /* alt badge hides while lyrics replace the lines */
 	paint_alt_overlay();
@@ -1315,10 +1326,19 @@ static void apply_layout(void) {
 	lv_obj_set_pos(np.play, 240 - 42, transport_y - 42);
 	lv_obj_set_pos(np.next, 332 - 36, transport_y - 36);
 	lv_obj_set_pos(np.repeat_btn, 424 - 36, transport_y - 36);
-	lv_obj_set_pos(np.lyr_search, alt ? lv_obj_get_x(np.heart) : 424 - 64 - 32, alt ? lv_obj_get_y(np.heart) : LYR_OFF_Y - 32);
+	lv_obj_set_pos(np.lyr_search, lv_obj_get_x(np.heart), lv_obj_get_y(np.heart));
 	lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !np.lyr_page);
-	lv_obj_set_flag(np.heart, LV_OBJ_FLAG_HIDDEN, np.lyr_page && alt);
+	lv_obj_set_flag(np.heart, LV_OBJ_FLAG_HIDDEN, np.lyr_page);
+	if (np.lyr_off) {
+		if (alt) lv_obj_set_pos(np.lyr_off, 424 - LYR_BTN_CHIP / 2, LYR_OFF_Y - LYR_BTN_CHIP / 2);
+		else lv_obj_set_pos(np.lyr_off, lv_obj_get_x(np.heart) - 72, lv_obj_get_y(np.heart) + 12);
+	}
 	coverslide_set_layout(alt_cover ? ALT_COVER_X : COVER_X, alt_cover ? ALT_COVER_W : COVER, alt_cover ? 0 : KIT_R_COVER_L);
+	if (np.lyrics) {
+		int32_t lyr_y = alt ? LYR_Y_ALT : LYR_Y_STD;
+		int32_t lyr_h = alt ? (470 - LYR_Y_ALT) : LYR_H_STD;
+		lyricsview_resize(np.lyrics, lyr_y, lyr_h);
+	}
 	pulldown_reset(&np.pd, seek_top, seek_top + (SEEK_BOTTOM - SEEK_TOP));
 	paint_alt_overlay();
 }
@@ -1413,6 +1433,7 @@ void nowplaying_create(lv_obj_t *parent) {
 	lv_obj_set_style_radius(np.cover_box, KIT_R_COVER_L, 0);
 	lv_obj_set_style_clip_corner(np.cover_box, true, 0);
 	style_bg(np.cover_box, ROLE_PRESSED);
+	lv_obj_set_style_bg_opa(np.cover_box, LV_OPA_TRANSP, 0);
 	np.cover_img = lv_image_create(np.cover_box);
 	lv_obj_remove_flag(np.cover_img, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_set_pos(np.cover_img, 0, 0);
@@ -2393,6 +2414,7 @@ static const char *episode_date(void) {
 /* A station without a logo: the radio icon on the accent where the cover goes; else the flat placeholder. */
 static void show_radio_icon(bool on) {
 	style_bg(np.cover_box, on ? ROLE_ACCENT_FILL : ROLE_PRESSED);
+	lv_obj_set_style_bg_opa(np.cover_box, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 	lv_obj_set_flag(np.radio_icon, LV_OBJ_FLAG_HIDDEN, !on);
 }
 

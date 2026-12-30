@@ -102,6 +102,7 @@ typedef struct {
 static struct {
 	const coverflow_ops_t *ops;
 	lv_obj_t *body, *stage, *title, *artist;
+	lv_obj_t *hbar, *hthumb; /* horizontal scrollbar */
 	bool laid, big; /* big: without the mini player's place */
 	fastscroll_t *bar; /* the fast-scroll bar, where the page's A-Z strip is not */
 	lv_image_dsc_t dsc;
@@ -602,6 +603,18 @@ static void on_fill(lv_timer_t *t) {
 }
 
 static void update_bar(void) {
+	if (horizontal() && f.hbar && f.hthumb && f.count > 1) {
+		int32_t track = lv_obj_get_width(f.hbar);
+		int32_t len = (int32_t)((size_t)track * WINDOW / f.count);
+		if (len < BAR_THUMB_MIN) len = BAR_THUMB_MIN;
+		if (len > track) len = track;
+		double frac = f.pos / (double)(f.count - 1);
+		if (frac < 0) frac = 0;
+		if (frac > 1) frac = 1;
+		int32_t x = (int32_t)lround(frac * (double)(track - len));
+		lv_obj_set_x(f.hthumb, x);
+		lv_obj_set_width(f.hthumb, len);
+	}
 	if (!f.bar || !f.bar_shown) return;
 	int32_t track = fastscroll_track_h(f.bar);
 	int32_t len = (int32_t)((size_t)track * WINDOW / f.count);
@@ -1031,8 +1044,23 @@ static void lay_out(void) {
 	if (f.px) release_all(); /* the stage's and the centred cover's size */
 	flow_set_layout(big ? STAGE_H_BIG : STAGE_H_MINI, big ? COVER_BIG : COVER_MINI);
 	lv_obj_set_size(f.stage, FLOW_W, FLOW_H);
-	lv_obj_set_y(f.title, FLOW_H + TITLE_GAP);
-	lv_obj_set_y(f.artist, FLOW_H + TITLE_GAP + ARTIST_DOWN);
+	if (horizontal()) {
+		lv_obj_set_y(f.title, 0);
+		lv_obj_set_y(f.artist, ARTIST_DOWN);
+		lv_obj_set_y(f.stage, 56);
+	} else {
+		lv_obj_set_y(f.stage, 0);
+		lv_obj_set_y(f.title, FLOW_H + TITLE_GAP);
+		lv_obj_set_y(f.artist, FLOW_H + TITLE_GAP + ARTIST_DOWN);
+	}
+	if (f.hbar) {
+		bool h = horizontal();
+		lv_obj_set_flag(f.hbar, LV_OBJ_FLAG_HIDDEN, !h);
+		if (h) {
+			lv_obj_set_pos(f.hbar, 24, 56 + FLOW_H + 6);
+			lv_obj_set_width(f.hbar, FLOW_W - 48);
+		}
+	}
 	if (f.bar && f.bar_shown) {
 		fastscroll_layout(f.bar, false);
 		update_bar();
@@ -1054,6 +1082,8 @@ void coverflow_set_orient(coverflow_orient_t orient) {
 	f.dragging = false;
 	stop();
 	if (!f.stage) return;
+	f.laid = false;
+	lay_out();
 	if (f.count && memory()) {
 		changed();
 		fill();
@@ -1102,6 +1132,19 @@ void coverflow_create(lv_obj_t *body, const coverflow_ops_t *ops) {
 	lv_obj_add_event_cb(f.stage, on_draw, LV_EVENT_DRAW_MAIN_BEGIN, NULL);
 	f.title = line(body, 0, type_headline, ROLE_TEXT);
 	f.artist = line(body, 0, type_body, ROLE_TEXT_DIM);
+	f.hbar = lv_obj_create(body);
+	lv_obj_remove_style_all(f.hbar);
+	lv_obj_set_size(f.hbar, FLOW_W - 48, 4);
+	lv_obj_set_style_radius(f.hbar, 2, 0);
+	lv_obj_set_style_bg_color(f.hbar, lv_color_hex(0x808080), 0);
+	lv_obj_set_style_bg_opa(f.hbar, LV_OPA_30, 0);
+	lv_obj_add_flag(f.hbar, LV_OBJ_FLAG_HIDDEN);
+	f.hthumb = lv_obj_create(f.hbar);
+	lv_obj_remove_style_all(f.hthumb);
+	lv_obj_set_height(f.hthumb, 4);
+	lv_obj_set_style_radius(f.hthumb, 2, 0);
+	lv_obj_set_style_bg_color(f.hthumb, lv_color_hex(0xffffff), 0);
+	lv_obj_set_style_bg_opa(f.hthumb, LV_OPA_60, 0);
 	lay_out();
 	f.bar = fastscroll_create(body, on_bar, NULL);
 	if (f.bar) { /* over the covers, beside them */

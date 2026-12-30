@@ -232,24 +232,13 @@ static void shell_escape_single(const char *in, char *out, size_t cap) {
 	out[o] = '\0';
 }
 
-static char *http_get(const char *url, size_t *out_n, char *err, size_t errcap) {
-	if (err && errcap) err[0] = '\0';
+static char *run_cmd_capture(const char *cmd, size_t *out_n) {
 	*out_n = 0;
-	char eurl[1024];
-	shell_escape_single(url, eurl, sizeof eurl);
-	char cmd[1200];
-	/* timeout, size cap, no progress, fail on http error, follow redirects, https preferred by URL */
-	snprintf(cmd, sizeof cmd,
-		"curl -fsSL --connect-timeout 5 --max-time %d --max-filesize %d -A 'koto-lyricsearch/1.0' %s 2>/dev/null",
-		HTTP_TIMEOUT, (int)HTTP_MAX_BYTES, eurl);
 	FILE *p = popen(cmd, "r");
-	if (!p) {
-		snprintf(err, errcap, "curl failed");
-		return NULL;
-	}
+	if (!p) return NULL;
 	size_t cap = 8192, n = 0;
 	char *buf = malloc(cap);
-	if (!buf) { pclose(p); snprintf(err, errcap, "out of memory"); return NULL; }
+	if (!buf) { pclose(p); return NULL; }
 	for (;;) {
 		if (n + 4096 > cap) {
 			size_t ncap = cap * 2;
@@ -268,13 +257,34 @@ static char *http_get(const char *url, size_t *out_n, char *err, size_t errcap) 
 	}
 	buf[n] = '\0';
 	int st = pclose(p);
-	if (n == 0) {
-		free(buf);
-		snprintf(err, errcap, (st == 0) ? "empty response" : "network error");
-		return NULL;
-	}
+	(void)st;
+	if (n == 0) { free(buf); return NULL; }
 	*out_n = n;
 	return buf;
+}
+
+static char *http_get(const char *url, size_t *out_n, char *err, size_t errcap) {
+	if (err && errcap) err[0] = '\0';
+	*out_n = 0;
+	char eurl[1024];
+	shell_escape_single(url, eurl, sizeof eurl);
+	char cmd0[1400], cmd1[1400], cmd2[1400];
+	snprintf(cmd0, sizeof cmd0,
+		"curl -fsSLk --connect-timeout 5 --max-time %d -A 'koto-lyricsearch/1.0' %s 2>/dev/null",
+		HTTP_TIMEOUT, eurl);
+	snprintf(cmd1, sizeof cmd1,
+		"wget -q -T %d -O - --no-check-certificate --header='User-Agent: koto-lyricsearch/1.0' %s 2>/dev/null",
+		HTTP_TIMEOUT, eurl);
+	snprintf(cmd2, sizeof cmd2,
+		"busybox wget -q -T %d -O - %s 2>/dev/null",
+		HTTP_TIMEOUT, eurl);
+	const char *cmds[3] = {cmd0, cmd1, cmd2};
+	for (int i = 0; i < 3; i++) {
+		char *buf = run_cmd_capture(cmds[i], out_n);
+		if (buf) return buf;
+	}
+	if (err && errcap) snprintf(err, errcap, "network error (curl/wget failed)");
+	return NULL;
 }
 
 static int score_result(const ls_query_t *q, const ls_result_t *r) {
@@ -553,7 +563,7 @@ static void show_results(void) {
 	clear_list();
 	if (!g.list) return;
 	if (g.n == 0) {
-		set_status("No lyrics found");
+		set_status("No lyrics found. Check Wi-Fi/connection.");
 		return;
 	}
 	set_status("Tap a result to save");

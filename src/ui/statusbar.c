@@ -18,10 +18,7 @@ static int sb_margin_right(void) {
 	return m;
 }
 static int sb_margin_left(void) {
-	int m = sb_margin_right() * 115 / 100; /* ~15% bigger than right */
-	if (m < 7) m = 7;
-	if (m > 23) m = 23;
-	return m;
+	return sb_margin_right();
 }
 #define LEFT_X (sb_margin_left())
 #define RIGHT_X (480 - sb_margin_right())

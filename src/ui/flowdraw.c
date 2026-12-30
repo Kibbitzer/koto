@@ -479,30 +479,14 @@ static inline void row_step_h(placed_h_t *q, int32_t h16) {
 	}
 }
 
-static const uint16_t *texture_row_h(const placed_h_t *q, float un, uint16_t *tmp) {
-	const flow_tex_t *t = q->tex;
-	int w = t->w[q->level];
-	float pos = un * w;
-	int u = (int)pos;
-	u = u < 0 ? 0 : u >= w ? w - 1 : u;
-	const uint16_t *src = t->px[q->level] + u * t->h;
-	if (!q->filter) return src;
-	float delta = pos - (u + 0.5f);
-	int next = u + (delta < 0 ? -1 : 1);
-	if (next < 0 || next >= w) return src;
-	uint32_t a = (uint32_t)(fabsf(delta) * q->filter * 32 + 0.5f);
-	if (!a) return src;
-	const uint16_t *other = t->px[q->level] + next * t->h;
-	const uint32_t half = (16u << 21) | (16u << 11) | 16u;
-	for (int x = 0; x < t->h; x++) tmp[x] = mix32(SPREAD(src[x]), other[x], a, half);
-	return tmp;
-}
-
 static inline uint16_t shade_h(uint16_t c, uint32_t light) {
 	uint32_t v = ((SPREAD(c) * light + dim_to * (32 - light)) >> 5) & 0x07E0F81Fu;
 	return (uint16_t)(v | v >> 16);
 }
 
+/* Horizontal: main axis = screen X (scroll), cross axis = screen Y.
+ * Keep art upright: screen X -> cover X (perspective), screen Y -> cover Y.
+ * Render columns into column-major scratch (contiguous writes), then blit rows contiguously. */
 void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 	dim_to = SPREAD(bg);
 	side_dim = (bg >> 5 & 0x3F) >= 32 ? SIDE_DIM_LIGHT : SIDE_DIM;
@@ -517,7 +501,6 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 		sbuf = nb;
 		sbuf_n = need;
 	}
-	/* Render columns into column-major scratch (contiguous writes), then blit rows contiguously. */
 	for (int x = 0; x < FLOW_W; x++) {
 		uint16_t *col = sbuf + (size_t)x * FLOW_H;
 		for (int y = 0; y < FLOW_H; y++) col[y] = bg;
@@ -536,22 +519,54 @@ void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 			if (y0 < 0) y0 = 0;
 			if (y1 > FLOW_H) y1 = FLOW_H;
 			if (!cov_none && y0 >= left_cov && y1 <= right_cov) continue;
-			uint16_t tmp[FLOW_COVER_MAX];
-			const uint16_t *src = texture_row_h(q, (q->num0 + q->num * x) / den + 0.5f, tmp);
+
+			/* cover X from screen X (perspective), cover Y from screen Y (linear) */
+			float un = (q->num0 + q->num * x) / den + 0.5f;
+			const flow_tex_t *t = q->tex;
+			int tw = t->w[q->level];
+			int th = t->h;
+			int u = (int)(un * tw);
+			if (u < 0) u = 0;
+			if (u >= tw) u = tw - 1;
+
 			row_step_h(q, h16);
 			const uint32_t step = q->step;
 			uint32_t v0 = (uint32_t)(y0 * 16 - top16 + 8) * (step >> 4);
 			int upto = cov_none ? y1 : (left_cov < y1 ? left_cov : y1);
 			uint32_t light = q->light >= FULL_LIGHT ? 32 : ((uint32_t)q->light + 8) >> 4;
+			int corner = (int)(CORNER_R * ((float)h16 / 16.0f / (float)FLOW_COVER) + 0.5f);
+			float edge_u_px = (u < tw / 2 ? (u + 0.5f) : (tw - 0.5f - u)) * ((float)h16 / 16.0f / (float)tw);
 			for (int y = y0; y < upto; y++, v0 += step) {
-				uint16_t c = src[v0 >> 16];
+				int vi = (int)(v0 >> 16);
+				if (vi < 0) vi = 0;
+				if (vi >= th) vi = th - 1;
+				if (corner > 1 && edge_u_px < (float)corner) {
+					int dy = y - y0; int dy2 = y1 - 1 - y; if (dy2 < dy) dy = dy2;
+					if (dy < corner) {
+						float cx = (float)corner - edge_u_px;
+						float cy = (float)corner - (float)dy;
+						if (cx * cx + cy * cy > (float)(corner * corner)) continue;
+					}
+				}
+				uint16_t c = t->px[q->level][vi * tw + u];
 				col[y] = (light >= 32) ? c : shade_h(c, light);
 			}
 			if (!cov_none) {
 				int from = right_cov > y0 ? right_cov : y0;
 				uint32_t vv = (uint32_t)(from * 16 - top16 + 8) * (step >> 4);
 				for (int y = from; y < y1; y++, vv += step) {
-					uint16_t c = src[vv >> 16];
+					int vi = (int)(vv >> 16);
+					if (vi < 0) vi = 0;
+					if (vi >= th) vi = th - 1;
+					if (corner > 1 && edge_u_px < (float)corner) {
+						int dy = y - y0; int dy2 = y1 - 1 - y; if (dy2 < dy) dy = dy2;
+						if (dy < corner) {
+							float cx = (float)corner - edge_u_px;
+							float cy = (float)corner - (float)dy;
+							if (cx * cx + cy * cy > (float)(corner * corner)) continue;
+						}
+					}
+					uint16_t c = t->px[q->level][vi * tw + u];
 					col[y] = (light >= 32) ? c : shade_h(c, light);
 				}
 			}

@@ -2863,46 +2863,18 @@ static void near_look(void) {
 	}
 }
 
-static void alt_grow_exec(void *var, int32_t v) {
-	(void)var;
-	int32_t s = v;
-	if (s < COVER) s = COVER;
-	if (s > ALT_COVER_W) s = ALT_COVER_W;
-	lv_obj_set_size(np.cover_box, s, s);
-	lv_obj_set_size(np.cover_img, s, s);
-	lv_obj_set_pos(np.cover_box, (W - s) / 2, ALT_COVER_Y);
-	lv_obj_align(np.cover_img, LV_ALIGN_CENTER, 0, 0);
-	int32_t sc = LV_SCALE_NONE * s / COVER;
-	if (sc < LV_SCALE_NONE) sc = LV_SCALE_NONE;
-	lv_image_set_scale(np.cover_img, sc);
-	lv_image_set_pivot(np.cover_img, (lv_coord_t)(s / 2), (lv_coord_t)(s / 2));
-}
-
 static void alt_cover_restore(bool animate) {
+	(void)animate;
 	if (!np.ready || !np.cover_box) return;
+	if (np_alt_on()) {
+		/* Native 480 slide path: keep 480, no shrink/grow jump. */
+		sync_cover_disp();
+		apply_layout();
+		return;
+	}
 	/* restore std coverslide buffers */
 	coverslide_set_buffers(&np.cover_dsc, &np.cover_px, COVER, KIT_R_COVER_L);
-	if (!np_alt_on()) {
-		apply_layout();
-		return;
-	}
-	if (!animate) {
-		apply_layout();
-		return;
-	}
-	/* Restore layout state but animate cover size 400->480 after slide settles. */
 	apply_layout();
-	/* apply_layout set final 480; animate up from 400 for visual scale-up */
-	alt_grow_exec(np.cover_box, COVER);
-	lv_anim_delete(np.cover_box, alt_grow_exec);
-	lv_anim_t a;
-	lv_anim_init(&a);
-	lv_anim_set_var(&a, np.cover_box);
-	lv_anim_set_exec_cb(&a, alt_grow_exec);
-	lv_anim_set_values(&a, COVER, ALT_COVER_W);
-	lv_anim_set_time(&a, 120);
-	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-	lv_anim_start(&a);
 }
 
 /* The swipe locked. Over the lyrics there is no cover to go with it. */

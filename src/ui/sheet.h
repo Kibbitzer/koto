@@ -17,7 +17,7 @@ typedef void (*sheet_fn)(void *ud, int choice);
 #define SHEET_STEP_UP (-3)
 
 typedef enum {
-	SHEET_ROW_LABEL,  /* a section label (44 px) with an optional action */
+	SHEET_ROW_LABEL,  /* a section label (44 px; 64 px with its optional action) */
 	SHEET_ROW_ACTION, /* a plain row */
 	SHEET_ROW_CHECK,  /* a choice: a tick at the right when checked */
 	SHEET_ROW_SWITCH, /* a toggle, operated by tapping anywhere on the row */

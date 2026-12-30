@@ -24,6 +24,17 @@ def check_menu(rig, page, label, key):
     assert f"{page}.sort={key}" in saved and f"{page}.genre=rock" not in saved, saved
 
 
+def check_stays_open(rig):
+    """Playlists' sort and Files' switch take a second tap in the same opening."""
+    for page, taps, saved in (("playlists", ("Recently played", "Recently changed"), "playlists.sort=changed"),
+                              ("files", ("Show hidden files",) * 2, "files.hidden=0")):
+        rig.ini.write_text("setup.done=1\n")
+        out = rig.run(f"go {page}", "wait 500", "tap 444 86", "wait 400",
+                      *[line for t in taps for line in (f"sheettap {t}", "wait 500")])
+        assert out.count("sheettap: ok") == 2, f"{page}: {out}"
+        assert saved in rig.ini.read_text().splitlines(), f"{page}: {rig.ini.read_text()}"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as base:
         rig = Rig(Path(base))
@@ -34,4 +45,5 @@ if __name__ == "__main__":
         check_menu(rig, "tracks", "Recently added", "recent")
         check_menu(rig, "albums", "Year", "year")
         check_menu(rig, "artists", "Most albums", "albums")
+        check_stays_open(rig)
     print("sort and filters: ok")

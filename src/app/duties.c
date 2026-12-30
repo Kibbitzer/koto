@@ -537,7 +537,7 @@ static void suspend(void) {
 static void empty_tick(lv_timer_t *t) {
 	bool called_off = d.bat.external && !d.empty_on_cable;
 	if (!called_off && !d.quitting && mono_ms() - d.empty_at < EMPTY_WARN_MS) {
-		ui_toast(tr("Battery empty: powering off"));
+		ui_toast_status(TOAST_BATTERY_EMPTY, tr("Battery empty: powering off"));
 		return;
 	}
 	lv_timer_delete(t);
@@ -568,7 +568,7 @@ static void battery_empty(void) {
 		return;
 	}
 	duties_wake();
-	ui_toast(tr("Battery empty: powering off"));
+	ui_toast_status(TOAST_BATTERY_EMPTY, tr("Battery empty: powering off"));
 }
 
 /* In this order: the screen comes on before the sheet shows on it; the

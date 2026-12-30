@@ -1244,13 +1244,13 @@ static void handle_event(const engine_event_t *ev) {
 			}
 		}
 		if (ev->index < 0) {
-			ui_toast(trn("%llu error while playing", "%llu errors while playing", (long)ev->ms), (unsigned long long)ev->ms);
+			ui_toast_status(TOAST_ERROR, trn("%llu error while playing", "%llu errors while playing", (long)ev->ms), (unsigned long long)ev->ms);
 		} else if ((size_t)ev->index < app.n) {
 			char shown[256];
-			ui_toast("%s: %s", base_name(app.paths[ev->index]), engine_error_shown(ev->message, shown, sizeof shown));
+			ui_toast_status(TOAST_ERROR, "%s: %s", base_name(app.paths[ev->index]), engine_error_shown(ev->message, shown, sizeof shown));
 		} else {
 			char shown[256];
-			ui_toast("%s", engine_error_shown(ev->message, shown, sizeof shown));
+			ui_toast_status(TOAST_ERROR, "%s", engine_error_shown(ev->message, shown, sizeof shown));
 		}
 		break;
 	case EV_QUEUE_END:
@@ -1362,7 +1362,7 @@ static bool send_cmd(engine_cmd_type_t type) {
 static bool spotify_gate(const char *path) {
 	if (!radio_gate(path)) return false;
 	if (!spotify_path(path) || spotify_ensure(path)) return true;
-	ui_toast(tr("No connection"));
+	ui_toast_status(TOAST_ERROR, tr("No connection"));
 	return false;
 }
 
@@ -1424,7 +1424,7 @@ static bool compact_queue(app_state_t *s) {
 	memset(s, 0, sizeof *s);
 	s->position_ms = app.pt.pos_ms;
 	if (!state_from_queue(s, app.paths, &app.q, playpoint_save_track(&app.pt, &app.q))) {
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return false;
 	}
 	size_t made = 0;
@@ -1432,7 +1432,7 @@ static bool compact_queue(app_state_t *s) {
 	if (made < s->n) {
 		folder_free(s->paths, made); /* the copies made, and the array */
 		free(s->order);
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return false;
 	}
 	return true;
@@ -1707,7 +1707,7 @@ static void act_sound_set(const ui_sound_t *in) {
 /* The equalizer's actions (step 6b-iii): the store's settings, eq.on and eq.active in sound.c. */
 
 static void eq_save_failed(void) {
-	ui_toast("%s", tr("Couldn't save the equalizer"));
+	ui_toast_status(TOAST_ERROR, "%s", tr("Couldn't save the equalizer"));
 }
 
 static size_t act_eq_list(ui_eq_item_t *out, size_t cap) {
@@ -2039,7 +2039,7 @@ static bool ui_play(const char *const *paths, size_t n, size_t start, int shuffl
 	char **copy;
 	if (!copy_paths(paths, n, &copy)) {
 		if (radio_path(paths[start])) radio_paused(); /* the gate's start: the engine is not there */
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return false;
 	}
 	/* Queue explicit intent even if the UI snapshot agrees: an earlier
@@ -2218,14 +2218,14 @@ static void ui_play_episode(int64_t id) {
 	if (again) save_book(true);
 	ud_show_t show;
 	if (!app.ud || !app.lib || !userdata_episode_get(app.ud, id, &e) || !e.file[0]) {
-		ui_toast(tr("Episode not found"));
+		ui_toast_status(TOAST_ERROR, tr("Episode not found"));
 		return;
 	}
 	size_t n;
 	ud_episode_t *rows;
 	char **paths = show_queue(&e, &n, &rows);
 	if (!paths) {
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return;
 	}
 	if (!userdata_show_get(app.ud, e.show, &show)) memset(&show, 0, sizeof show);
@@ -2269,20 +2269,20 @@ static void ui_play_book(const char *key) {
 	}
 	lib_book_t book;
 	if (!app.lib || !key || !library_book_by_key(app.lib, key, &book)) {
-		ui_toast(tr("Book not found"));
+		ui_toast_status(TOAST_ERROR, tr("Book not found"));
 		return;
 	}
 	lib_track_query_t q = {.scope = LIB_TRACKS_BOOK, .id = book.album_id};
 	char **paths = NULL;
 	size_t n = library_track_paths(app.lib, &q, &paths);
 	if (n == 0) {
-		ui_toast(tr("Book not found"));
+		ui_toast_status(TOAST_ERROR, tr("Book not found"));
 		return;
 	}
 	char **rels = book_rels(paths, n);
 	if (!rels) {
 		library_free_paths(paths, n);
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return;
 	}
 	/* Already the queue: its place now, not the one saved up to 30 s ago. */
@@ -2610,7 +2610,7 @@ static void queue_undo(void) {
 	pq_remove_tracks(&app.q, first, n);
 	episode_renumbered();
 	save_soon();
-	ui_toast_status(TOAST_SUCCESS, tr("Removed from queue"));
+	ui_toast(tr("Removed from queue"));
 	ui_queue_changed();
 }
 
@@ -2631,7 +2631,7 @@ static bool queue_insert(const char *const *paths, size_t n, bool next, const ch
 	if (next && q_guess_refuses()) return false;
 	char **grown;
 	if (!paths_grown(paths, n, &grown)) {
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return false;
 	}
 	q_sync_pos();
@@ -2687,7 +2687,7 @@ static void act_episode_queue(int64_t id, bool next) {
 		return;
 	}
 	if (!app.ud || !app.lib || !userdata_episode_get(app.ud, id, &e) || !e.file[0]) {
-		ui_toast(tr("Episode not found"));
+		ui_toast_status(TOAST_ERROR, tr("Episode not found"));
 		return;
 	}
 	if (q_guess_refuses()) return;
@@ -2712,7 +2712,7 @@ static void act_episode_queue(int64_t id, bool next) {
 	char *path = malloc(len);
 	if (!path || !qeps_add(&e)) { /* its row first: the queue's change reads its title */
 		free(path);
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return;
 	}
 	snprintf(path, len, "%s/%s", root, e.file);
@@ -2937,7 +2937,7 @@ static void fileop_deleted(const fileop_result_t *r) {
 	ui_favourites_changed();
 	ui_fileop_done(r->path, r->files, r->failed);
 	if (r->failed) {
-		ui_toast(trn("Couldn't delete %zu file", "Couldn't delete %zu files", (long)r->failed), r->failed);
+		ui_toast_status(TOAST_ERROR, trn("Couldn't delete %zu file", "Couldn't delete %zu files", (long)r->failed), r->failed);
 	} else {
 		const char *slash = strrchr(r->path, '/');
 		ui_toast(tr("Deleted '%s'"), slash ? slash + 1 : r->path);
@@ -3332,7 +3332,7 @@ static bool act_set_clock(const ui_clock_t *c) {
 	if (!keep && !clock_set_local(c->year, c->month, c->day, c->hour, c->minute)) {
 		clock_apply_saved(); /* nothing changed: Setup stays open */
 		fprintf(stderr, "koto: cannot set the clock\n");
-		ui_toast(tr("Cannot set the clock"));
+		ui_toast_status(TOAST_ERROR, tr("Cannot set the clock"));
 		return false;
 	}
 	char v[16];

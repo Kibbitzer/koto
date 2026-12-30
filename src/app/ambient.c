@@ -239,7 +239,7 @@ static void start(void) {
 		printf("ambient: %s not found\n", amb.sound);
 		if (root) set_sound(noise_prefs[0]);
 		else amb.stand_in = true;
-		ui_toast(tr("Sound not found"));
+		ui_toast_status(TOAST_ERROR, tr("Sound not found"));
 	}
 	bool was = amb.on;
 	amb.on = true;
@@ -424,7 +424,7 @@ void ambient_event(const engine_event_t *ev) {
 	}
 	/* Off on its own: the switch follows. */
 	amb.on = false;
-	if (strcmp(ev->message, "card file gone") == 0) ui_toast(tr("Sound not found"));
+	if (strcmp(ev->message, "card file gone") == 0) ui_toast_status(TOAST_ERROR, tr("Sound not found"));
 	else if (strcmp(ev->message, "too short to loop") == 0) ui_toast(tr("Too short to loop"));
 	changed(ev->message);
 	ambient_volume_changed(); /* the lift goes with it */

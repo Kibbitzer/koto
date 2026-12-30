@@ -928,7 +928,7 @@ static void load_file(const lib_playlist_t *p, bool notify, int32_t scroll_y) {
 	const char *why;
 	s.listed = 0;
 	if (!file_entries(p, &s.paths, &n, &listed, &len, &why)) {
-		if (notify) ui_toast("%s", why);
+		if (notify) ui_toast_status(TOAST_ERROR, "%s", why);
 		set_meta(why);
 		return;
 	}

@@ -151,7 +151,7 @@ static void on_tap(lv_event_t *e) {
 	snprintf(why, sizeof why, "%s", tr("Can't read the file"));
 	int id = ui_actions() && ui_actions()->eq_import ? ui_actions()->eq_import(path, why, sizeof why) : -1;
 	if (id < 0) {
-		ui_toast("%s", why);
+		ui_toast_status(TOAST_ERROR, "%s", why);
 		return;
 	}
 	shown_name(in->ents[i].name, name, sizeof name);

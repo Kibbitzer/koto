@@ -298,7 +298,7 @@ static void power_failed(const char *why) {
 	w.on = false;
 	save_on();
 	scan_send();
-	ui_toast(stopped ? tr("Wi-Fi stopped") : tr("Wi-Fi didn't start"));
+	ui_toast_status(TOAST_ERROR, stopped ? tr("Wi-Fi stopped") : tr("Wi-Fi didn't start"));
 	changed();
 }
 
@@ -490,7 +490,7 @@ static void set_on(bool on, bool for_work) {
 	if (!w.started) {
 		if (on) { /* no stack: as a start that failed (the switch goes back) */
 			printf("wifi: not turned on: the Wi-Fi stack is not running\n");
-			ui_toast(tr("Wi-Fi didn't start"));
+			ui_toast_status(TOAST_ERROR, tr("Wi-Fi didn't start"));
 		}
 		changed();
 		return;

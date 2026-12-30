@@ -146,7 +146,7 @@ static void update_empty(size_t n) {
 		else snprintf(say.head, sizeof say.head, "%s", tr("No favourite tracks yet"));
 		snprintf(say.text, sizeof say.text, "%s", tr("Long-press a track to add it."));
 	}
-	if (filtered) say.primary = (emptypage_button_t){tr("Reset filters"), NULL, reset_filters};
+	if (filtered) say.primary = (emptypage_button_t){tr("Show all tracks"), NULL, reset_filters};
 	emptypage_show(&s.empty, s.scr.root, KIT_TOPBAR_H, EMPTYPAGE_H, &say);
 }
 

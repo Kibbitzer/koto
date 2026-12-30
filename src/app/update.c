@@ -39,6 +39,11 @@ static void toast(const char *text) {
 	ui_toast("%s", tr(text));
 }
 
+static void toast_error(const char *text) {
+	printf("update: toast: %s\n", text);
+	ui_toast_status(TOAST_ERROR, "%s", tr(text));
+}
+
 /* ---- the files ------------------------------------------------------------------------------------------------ */
 
 static void koto_path(char out[PATH_CAP], const char *name) {
@@ -138,7 +143,7 @@ static void settle(void) {
 		/* TR: %s is a version, "0.10.0" */
 		ui_toast(tr("koto updated to %s"), r.version);
 	} else {
-		toast(TR_MARK("The update wasn't installed"));
+		toast_error(TR_MARK("The update wasn't installed"));
 	}
 }
 
@@ -146,9 +151,9 @@ static void settle(void) {
 
 static void check_failed(const char *error) {
 	if (strcmp(error, "http-404") == 0) toast(TR_MARK("No update found")); /* the release has no update.txt */
-	else if (strcmp(error, "signature") == 0) toast(TR_MARK("The update can't be trusted: its signature is wrong"));
+	else if (strcmp(error, "signature") == 0) toast_error(TR_MARK("The update can't be trusted: its signature is wrong"));
 	else if (strcmp(error, "clock") == 0) toast(TR_MARK("Set the date and time first"));
-	else toast(TR_MARK("Couldn't check for updates"));
+	else toast_error(TR_MARK("Couldn't check for updates"));
 }
 
 static void check_line(podnet_job_t *j, const pod_line_t *l) {
@@ -236,9 +241,9 @@ static void get_end(podnet_job_t *j, podnet_end_t end, const pod_line_t *last) {
 	look();
 	if (end == PODNET_FAILED) {
 		if (strcmp(last->error, "signature") == 0 || strcmp(last->error, "too-big") == 0)
-			toast(TR_MARK("The update was damaged on the way. Download it again."));
-		else if (strcmp(last->error, "io") == 0) toast(TR_MARK("The update can't be saved to the card"));
-		else toast(TR_MARK("The download stopped. Download again to go on."));
+			toast_error(TR_MARK("The update was damaged on the way. Download it again."));
+		else if (strcmp(last->error, "io") == 0) toast_error(TR_MARK("The update can't be saved to the card"));
+		else toast_error(TR_MARK("The download stopped. Download again to go on."));
 	}
 	ui_update_changed();
 }
@@ -307,13 +312,13 @@ void update_download(void) {
 	koto_path(path, "");
 	struct statvfs v;
 	if (!fs_make_dirs(path) || statvfs(path, &v) != 0) {
-		toast(TR_MARK("The update can't be saved to the card"));
+		toast_error(TR_MARK("The update can't be saved to the card"));
 		return;
 	}
 	look();
 	uint64_t need = up.latest.size > up.have ? up.latest.size - up.have : 0;
 	if ((uint64_t)v.f_bavail * v.f_frsize < need + ROOM_LEFT) {
-		toast(TR_MARK("Not enough space on the card"));
+		toast_error(TR_MARK("Not enough space on the card"));
 		return;
 	}
 	image_path(path, up.latest.version, "");

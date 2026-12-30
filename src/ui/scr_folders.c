@@ -750,12 +750,14 @@ static void on_view_chosen(void *ud, int choice) {
 	(void)ud;
 	if (choice != 0) return;
 	prefs_set("files.hidden", show_hidden() ? "0" : "1");
+	sheet_set_checked(0, show_hidden());
 	files_reload();
 }
 
 static void on_view(lv_event_t *e) {
 	sheet_row_t row = {.kind = SHEET_ROW_SWITCH, .text = tr("Show hidden files"), .checked = show_hidden()};
 	sheet_pop_from(lv_event_get_current_target_obj(e));
+	sheet_set_keep_open();
 	sheet_open_rows(tr("View"), &row, 1, on_view_chosen, NULL);
 }
 

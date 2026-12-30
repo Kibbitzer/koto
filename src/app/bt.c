@@ -361,7 +361,7 @@ static void power_failed(const char *why) {
 	bt.want[0] = bt.letgo[0] = '\0';
 	save_on();
 	duties_set_bt(false);
-	ui_toast(was_up ? tr("Bluetooth stopped") : tr("Bluetooth didn't start"));
+	ui_toast_status(TOAST_ERROR, was_up ? tr("Bluetooth stopped") : tr("Bluetooth didn't start"));
 	changed();
 }
 

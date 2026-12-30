@@ -116,7 +116,7 @@ bool pladd_append(const char *playlist_abs, const char *name, const char *const 
 	}
 	else
 		/* TR: %s is the playlist's name (library data). */
-		ui_toast_status(TOAST_SUCCESS, tr("Added to %s"), name);
+		ui_toast(tr("Added to %s"), name);
 	return err == PL_OK || err == PL_FULL;
 }
 

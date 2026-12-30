@@ -487,7 +487,7 @@ static void update_error_toast(void) {
 	unlink(path);
 	if (!got) return;
 	line[strcspn(line, "\r\n")] = '\0';
-	if (line[0]) ui_toast("%s", line);
+	if (line[0]) ui_toast_status(TOAST_ERROR, "%s", line);
 }
 
 void system_start(loop_t *loop) {
@@ -950,7 +950,7 @@ bool system_set_adb(bool on) {
 		return false;
 	}
 	if (usbg_adb(on, err, sizeof err)) return true;
-	ui_toast(tr("ADB: %s"), err[0] ? err : tr("failed"));
+	ui_toast_status(TOAST_ERROR, tr("ADB: %s"), err[0] ? err : tr("failed"));
 	return false;
 }
 
@@ -1021,7 +1021,7 @@ static void check_tick(lv_timer_t *t) {
 	if (chk.result == UPT_OK) {
 		printf("update: %s checked (an image for the %s)\n", chk.path, chk.device);
 		if (chk.place && !chk.place()) {
-			ui_toast(tr("The update can't be saved to the card"));
+			ui_toast_status(TOAST_ERROR, tr("The update can't be saved to the card"));
 			return;
 		}
 		restart(PEND_UPDATE, "update");
@@ -1086,7 +1086,7 @@ static void check_start(bool (*place)(void), void (*refused)(void)) {
 	atomic_store(&chk.hashed, false);
 	chk.detail[0] = chk.device[0] = '\0';
 	if (pthread_create(&chk.thread, NULL, check_run, NULL) != 0) {
-		ui_toast(place ? tr("Cannot check the update") : tr("Cannot check r1.upt"));
+		ui_toast_status(TOAST_ERROR, place ? tr("Cannot check the update") : tr("Cannot check r1.upt"));
 		return;
 	}
 	chk.running = true;
@@ -1127,7 +1127,7 @@ void system_boot_stock(void) {
 	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	if (fd < 0) {
 		fprintf(stderr, "koto: cannot write %s\n", path);
-		ui_toast(tr("Cannot restart into the stock player"));
+		ui_toast_status(TOAST_ERROR, tr("Cannot restart into the stock player"));
 		return;
 	}
 	fsync(fd);

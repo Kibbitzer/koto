@@ -881,7 +881,8 @@ void ui_cover_progress(size_t checked, size_t total);
 bool ui_scanning(void);
 /* A toast: a pill just over the mini player (its bottom at y 704) for 3 s; a new one replaces it. */
 void ui_toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-typedef enum { TOAST_SUCCESS, TOAST_ERROR, TOAST_BATTERY_LOW, TOAST_BATTERY_CHARGING } toast_kind_t;
+/* With an icon, for what needs attention: something that failed, or the battery. Done, refused and busy are plain. */
+typedef enum { TOAST_ERROR, TOAST_BATTERY_LOW, TOAST_BATTERY_EMPTY, TOAST_BATTERY_CHARGING } toast_kind_t;
 void ui_toast_status(toast_kind_t kind, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 /* The same with an icon: glyph (an ICON_* string of icons_r24) left of the text. */
 void ui_toast_icon(const char *glyph, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

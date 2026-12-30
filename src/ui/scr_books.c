@@ -655,15 +655,13 @@ static void on_sheet(void *ud, int choice) {
 	(void)ud;
 	if (choice >= R_SORT0 && choice < R_SORT0 + SORTS) choose(choice - R_SORT0, s.show);
 	else if (choice >= R_SHOW0 && choice < R_SHOW0 + SHOWS) choose(s.sort, choice - R_SHOW0);
-	else if (choice == R_SHOW) choose(s.sort, 0);
 	else return;
 	sortsheet_select(R_SORT0, SORTS, s.sort);
 	sortsheet_select(R_SHOW0, SHOWS, s.show);
-	sheet_set_checked(R_SHOW, s.show != 0);
 }
 
 static void on_sort(lv_event_t *e) {
-	sheet_row_t rows[R_COUNT] = {[R_SHOW] = sortsheet_filters(s.show != 0)};
+	sheet_row_t rows[R_COUNT] = {[R_SHOW] = {.kind = SHEET_ROW_LABEL, .text = tr("Show")}};
 	for (int i = 0; i < SORTS; i++)
 		rows[R_SORT0 + i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(sorts[i].label), .checked = i == s.sort};
 	for (int i = 0; i < SHOWS; i++)

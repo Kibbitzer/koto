@@ -427,7 +427,6 @@ static void toast_message(const lv_font_t *font, role_t role, const char *glyph,
 	} else {
 		lv_obj_add_flag(ui.toast_icon, LV_OBJ_FLAG_HIDDEN);
 	}
-	lv_obj_set_style_text_font(ui.toast_text, glyph ? type_label : type_body, 0);
 	lv_obj_set_style_max_width(ui.toast_text, text_w, 0);
 	lv_label_set_text(ui.toast_text, text);
 	toast_up(TOAST_MS);
@@ -443,8 +442,8 @@ void ui_toast(const char *fmt, ...) {
 void ui_toast_status(toast_kind_t kind, const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
-	if (kind == TOAST_SUCCESS) toast_message(&icons_f32, ROLE_ACCENT, ICON_CHECK_CIRCLE, fmt, ap);
-	else if (kind == TOAST_ERROR) toast_message(&icons_f24, ROLE_REMOVE_TEXT, ICON_X_CIRCLE, fmt, ap);
+	if (kind == TOAST_ERROR) toast_message(&icons_f24, ROLE_REMOVE_TEXT, ICON_X_CIRCLE, fmt, ap);
+	else if (kind == TOAST_BATTERY_EMPTY) toast_message(&icons_r28, ROLE_REMOVE_TEXT, ICON_BATTERY_EMPTY, fmt, ap);
 	else if (kind == TOAST_BATTERY_LOW) toast_message(&icons_r28, ROLE_REMOVE_TEXT, ICON_BATTERY_LOW, fmt, ap);
 	else toast_message(&icons_r28, ROLE_ACCENT, ICON_BATTERY_CHARGING, fmt, ap);
 	va_end(ap);

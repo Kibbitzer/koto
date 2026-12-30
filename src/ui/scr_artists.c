@@ -108,7 +108,7 @@ static void update_empty(size_t n) {
 	if (!filtered) emptypage_library(EMPTY_ARTISTS, &say); /* an empty genre is ignored (check_genre) */
 	else if (s.genre_key[0]) snprintf(say.head, sizeof say.head, tr("No artists with favourites in %s"), s.genre_name);
 	else snprintf(say.head, sizeof say.head, "%s", tr("No artists with favourites yet"));
-	if (filtered) say.primary = (emptypage_button_t){tr("Reset filters"), NULL, reset_filters};
+	if (filtered) say.primary = (emptypage_button_t){tr("Show all artists"), NULL, reset_filters};
 	emptypage_show(&s.empty, s.scr.root, KIT_TOPBAR_H, EMPTYPAGE_H, &say);
 }
 

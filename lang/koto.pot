@@ -3352,9 +3352,6 @@ msgstr ""
 msgid "Reset"
 msgstr ""
 
-msgid "Reset filters"
-msgstr ""
-
 msgid "Reset listening stats"
 msgstr ""
 
@@ -3592,6 +3589,15 @@ msgstr ""
 msgid "Show"
 msgstr ""
 
+msgid "Show all albums"
+msgstr ""
+
+msgid "Show all artists"
+msgstr ""
+
+msgid "Show all tracks"
+msgstr ""
+
 msgid "Show hidden files"
 msgstr ""
 
@@ -3767,9 +3773,6 @@ msgid "Song Radio"
 msgstr ""
 
 msgid "Songs not on the card"
-msgstr ""
-
-msgid "Sort"
 msgstr ""
 
 msgid "Sort by"

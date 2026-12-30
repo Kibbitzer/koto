@@ -114,7 +114,7 @@ static void toast_err(pl_err_t err, const char *name, const char *failed) {
 		snprintf(text, sizeof text, tr("A playlist called %s exists"), name);
 		lv_label_set_text(s.message, text);
 	} else {
-		ui_toast("%s", failed);
+		ui_toast_status(TOAST_ERROR, "%s", failed);
 	}
 }
 

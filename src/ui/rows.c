@@ -1417,7 +1417,7 @@ static void unfav_undo(void) {
 		ui_toast_status(TOAST_ERROR, tr("Could not save the favourite"));
 		return;
 	}
-	ui_toast_status(TOAST_SUCCESS, tr("Back in Favourites"));
+	ui_toast(tr("Back in Favourites"));
 	ui_favourites_changed();
 }
 
@@ -1437,7 +1437,7 @@ static bool set_favourite(const char *key, bool album, bool on, const char *titl
 	}
 	ui_favourites_stale();
 	if (on || !added) {
-		ui_toast_status(TOAST_SUCCESS, on ? tr("Added to Favourites") : tr("Removed from Favourites"));
+		ui_toast(on ? tr("Added to Favourites") : tr("Removed from Favourites"));
 		return true;
 	}
 	snprintf(unfav.key, sizeof unfav.key, "%s", key);

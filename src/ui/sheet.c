@@ -735,27 +735,28 @@ static void hairline(lv_obj_t *row, int32_t row_h, int32_t x) {
 static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, size_t i, size_t n) {
 	const sheet_row_t *r = &rows[i];
 	if (r->kind == SHEET_ROW_LABEL) {
-		lv_obj_t *row = plain(list, 0, y, sh.w, LABEL_ROW_H);
+		const int32_t h = r->value ? KIT_TOUCH_MIN : LABEL_ROW_H; /* an action needs a full target */
+		lv_obj_t *row = plain(list, 0, y, sh.w, h);
 		/* Close to the rows it names. */
 		int32_t inset = row_inset();
-		int32_t top = r->value ? (LABEL_ROW_H - lv_font_get_line_height(type_caption)) / 2
-			: LABEL_ROW_H - lv_font_get_line_height(type_caption) - 6;
+		int32_t top = r->value ? (h - lv_font_get_line_height(type_caption)) / 2
+			: h - lv_font_get_line_height(type_caption) - 6;
 		lv_obj_t *label = kit_section_label(row, r->text ? r->text : "", KIT_MARGIN + inset, top);
 		over_text(label, ROLE_TEXT_DIM);
 		if (r->value) {
 			int32_t w = LV_MIN(sh.w / 2, glyph_w(type_secondary, r->value) + 2 * KIT_MARGIN);
 			lv_obj_set_width(label, sh.w - 2 * inset - KIT_MARGIN - w);
 			lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
-			lv_obj_t *a = sh.label_action[i] = plain(row, sh.w - inset - w, 0, w, LABEL_ROW_H);
+			lv_obj_t *a = sh.label_action[i] = plain(row, sh.w - inset - w, 0, w, h);
 			lv_obj_add_flag(a, LV_OBJ_FLAG_CLICKABLE);
 			lv_obj_add_event_cb(a, on_option, LV_EVENT_CLICKED, (void *)(intptr_t)i);
 			set_pressed(a, pressed_role());
 			lv_obj_set_style_radius(a, CARD_R, 0);
-			lv_obj_t *l = line(a, type_secondary, ROLE_ACCENT, 0, 0, LABEL_ROW_H, w - KIT_MARGIN, r->value);
+			lv_obj_t *l = line(a, type_secondary, ROLE_ACCENT, 0, 0, h, w - KIT_MARGIN, r->value);
 			lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
 			if (!r->checked) lv_obj_add_flag(a, LV_OBJ_FLAG_HIDDEN);
 		}
-		return LABEL_ROW_H;
+		return h;
 	}
 	if (r->kind == SHEET_ROW_STEPPER) {
 		/* Not pressable itself: the minus, the value and the plus, in that order. */
@@ -787,11 +788,6 @@ static int32_t build_row(lv_obj_t *list, int32_t y, const sheet_row_t *rows, siz
 		lv_obj_align(toggle, LV_ALIGN_RIGHT_MID, -KIT_MARGIN, 0);
 		lv_obj_set_state(toggle, LV_STATE_CHECKED, r->checked);
 	} else if (r->kind == SHEET_ROW_CHECK) {
-		if (sh.pop) {
-			set_bg_in(row, ROLE_ACCENT_CHIP, LV_STATE_CHECKED);
-			set_bg_in(row, pressed_role(), LV_STATE_CHECKED | LV_STATE_PRESSED);
-			lv_obj_set_state(row, LV_STATE_CHECKED, r->checked);
-		}
 		reserved = TICK_D + SLOT_GAP;
 		lv_obj_t *t = plain(row, rw - KIT_MARGIN - TICK_D, (base_h - TICK_D) / 2, TICK_D, TICK_D);
 		lv_obj_set_style_radius(t, LV_RADIUS_CIRCLE, 0);
@@ -1781,7 +1777,6 @@ void sheet_set_checked(size_t row, bool on) {
 		return;
 	}
 	if (!sh.row_tick[row]) return;
-	if (sh.pop) lv_obj_set_state(lv_obj_get_parent(sh.row_tick[row]), LV_STATE_CHECKED, on);
 	if (on) lv_obj_remove_flag(sh.row_tick[row], LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_add_flag(sh.row_tick[row], LV_OBJ_FLAG_HIDDEN);
 	if (sh.row_text[row]) set_text(sh.row_text[row], NULL, on ? ROLE_ACCENT : sh.row_role[row]);

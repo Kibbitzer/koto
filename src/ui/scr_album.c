@@ -132,7 +132,7 @@ static void on_heart(lv_event_t *e) {
 	if (!s.key[0]) return;
 	bool on = !s.fav;
 	if (!userdata_set_favourite_album(u, s.key, on, (int64_t)time(NULL))) {
-		ui_toast("%s", tr("Could not save the favourite"));
+		ui_toast_status(TOAST_ERROR, "%s", tr("Could not save the favourite"));
 		return;
 	}
 	s.fav = on;

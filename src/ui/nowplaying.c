@@ -1836,8 +1836,8 @@ void nowplaying_favourite(void) {
 		return;
 	}
 	if (!toggle_heart()) return;
-	if (ui_is_stream(np.path)) ui_toast_status(TOAST_SUCCESS, np.fav_on ? tr("Added to Liked Songs") : tr("Removed from Liked Songs"));
-	else ui_toast_status(TOAST_SUCCESS, np.fav_on ? tr("Added to Favourites") : tr("Removed from Favourites"));
+	if (ui_is_stream(np.path)) ui_toast(np.fav_on ? tr("Added to Liked Songs") : tr("Removed from Liked Songs"));
+	else ui_toast(np.fav_on ? tr("Added to Favourites") : tr("Removed from Favourites"));
 }
 
 void nowplaying_favourites_changed(void) {

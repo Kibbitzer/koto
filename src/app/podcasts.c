@@ -152,8 +152,8 @@ static const char *card_root(void) {
 }
 
 /* fmt is English: the log gets it, the screen gets its translation (same arguments). */
-static void toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-static void toast(const char *fmt, ...) {
+static void toast(bool error, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void toast(bool error, const char *fmt, ...) {
 	char text[256], shown[256];
 	va_list ap, ap2;
 	va_start(ap, fmt);
@@ -163,7 +163,8 @@ static void toast(const char *fmt, ...) {
 	vsnprintf(shown, sizeof shown, tr(fmt), ap2);
 	va_end(ap2);
 	printf("podcasts: toast: %s\n", text);
-	ui_toast("%s", shown);
+	if (error) ui_toast_status(TOAST_ERROR, "%s", shown);
+	else ui_toast("%s", shown);
 }
 
 /* ---- listeners and the busy flag ------------------------------------------------------------------------------ */
@@ -582,7 +583,7 @@ static void refresh_feed_end(feed_t *f, podnet_end_t end) {
 		}
 	} else if (end == PODNET_FAILED) {
 		/* TR: %s is a podcast's title; its feed could not be read: "Serial: couldn't check". */
-		toast(TR_MARK("%s: couldn't check"), f->name);
+		toast(true, TR_MARK("%s: couldn't check"), f->name);
 	}
 	if (end != PODNET_STOPPED) refresh_next();
 }
@@ -599,7 +600,7 @@ static void preview_feed_end(feed_t *f, podnet_end_t end) {
 		printf("podcasts: previewing %s (%zu episodes)\n", f->title[0] ? f->title : f->name, f->n);
 		return;
 	}
-	if (end == PODNET_FAILED) toast(TR_MARK("%s: couldn't check"), f->name);
+	if (end == PODNET_FAILED) toast(true, TR_MARK("%s: couldn't check"), f->name);
 	pc.preview_failed = true;
 	f->n = 0;
 }
@@ -617,8 +618,8 @@ static void feed_end(podnet_job_t *j, podnet_end_t end, const pod_line_t *last) 
 	switch (f->why) {
 	case FEED_SUBSCRIBE:
 		pc.subscribing--;
-		if (end == PODNET_DONE && show_add(f) >= 0) toast(TR_MARK("Subscribed"));
-		else if (end == PODNET_DONE || end == PODNET_FAILED) toast(TR_MARK("%s: couldn't check"), f->name);
+		if (end == PODNET_DONE && show_add(f) >= 0) toast(false, TR_MARK("Subscribed"));
+		else if (end == PODNET_DONE || end == PODNET_FAILED) toast(true, TR_MARK("%s: couldn't check"), f->name);
 		break;
 	case FEED_REFRESH: refresh_feed_end(f, end); break;
 	case FEED_IMPORT:
@@ -669,7 +670,7 @@ static void search_end(podnet_job_t *j, podnet_end_t end, const pod_line_t *last
 		for (size_t i = 0; i < pc.nresults; i++) cover_fetch(pc.results[i].artwork, SEARCH_COVER);
 	} else if (end == PODNET_FAILED) {
 		printf("podcasts: search failed: %s\n", last ? last->error : "?");
-		toast(TR_MARK("Search failed"));
+		toast(true, TR_MARK("Search failed"));
 	}
 	pc.npending = 0;
 	changed();
@@ -745,8 +746,8 @@ void pod_subscribe(const char *feed) {
 	}
 	if (p && !pc.preview_failed) { /* its preview read it: added from that */
 		pc.preview = NULL;
-		if (show_add(p) >= 0) toast(TR_MARK("Subscribed"));
-		else toast(TR_MARK("%s: couldn't check"), p->name);
+		if (show_add(p) >= 0) toast(false, TR_MARK("Subscribed"));
+		else toast(true, TR_MARK("%s: couldn't check"), p->name);
 		feed_free(p);
 		changed();
 		return;
@@ -907,7 +908,7 @@ static void opml_end(podnet_job_t *j, podnet_end_t end, const pod_line_t *last) 
 			char text[96];
 			pod_import_text(0, 0, text, sizeof text);
 			log_import(0, 0);
-			ui_toast("%s", text);
+			ui_toast_status(TOAST_ERROR, "%s", text);
 		}
 		import_clear();
 		changed();
@@ -1025,7 +1026,7 @@ static void dl_line(podnet_job_t *j, const pod_line_t *l) {
 		d->total_checked = true;
 		const char *root = card_root();
 		if (root && l->total > l->have && !pod_space_ok(free_bytes(root), l->total - l->have)) {
-			toast(TR_MARK("Not enough space on the card"));
+			toast(true, TR_MARK("Not enough space on the card"));
 			d->cancelling = true;
 			dl_remove_files(d);
 			podnet_cancel(j);
@@ -1045,7 +1046,7 @@ static void dl_end(podnet_job_t *j, podnet_end_t end, const pod_line_t *last) {
 	} else if (end == PODNET_FAILED) {
 		printf("podcasts: download of %s failed: %s\n", d->rel, last ? last->error : "?");
 		/* too-big: it would have eaten into the floor (r1net removed the part) */
-		toast(last && strcmp(last->error, "too-big") == 0 ? TR_MARK("Not enough space on the card") : TR_MARK("Download failed"));
+		toast(true, last && strcmp(last->error, "too-big") == 0 ? TR_MARK("Not enough space on the card") : TR_MARK("Download failed"));
 	} else if (end == PODNET_CANCELLED && !d->dropping) {
 		dl_remove_files(d);
 		userdata_episode_set_partial(pc.ud, d->id, "");
@@ -1064,7 +1065,7 @@ bool pod_download(int64_t episode) {
 		return false;
 	if (e.file[0] || !e.url[0] || dl_find(episode) || pc.ndl == DOWNLOADS_MAX) return false;
 	if (!pod_space_ok(free_bytes(root), e.size)) {
-		toast(TR_MARK("Not enough space on the card"));
+		toast(true, TR_MARK("Not enough space on the card"));
 		return false;
 	}
 	dl_t *d = &pc.dl[pc.ndl];
@@ -1085,7 +1086,7 @@ bool pod_download(int64_t episode) {
 	*strrchr(dir, '/') = '\0';
 	if (!fs_make_dirs(dir)) {
 		printf("podcasts: cannot make %s\n", dir);
-		toast(TR_MARK("Download failed"));
+		toast(true, TR_MARK("Download failed"));
 		return false;
 	}
 	podnet_job_t *j = podnet_job(PODNET_GET, PODNET_LAST, e.url, abs);
@@ -1308,7 +1309,7 @@ static void wait_stop(void) {
 
 /* No connection came: the work that needs one goes ("No Wi-Fi"); a download's .part stays. */
 static void drop_network_work(void) {
-	toast(TR_MARK("No Wi-Fi"));
+	toast(false, TR_MARK("No Wi-Fi"));
 	free(pc.refresh);
 	pc.refresh = NULL;
 	pc.refresh_n = pc.refresh_at = 0;
@@ -1379,7 +1380,7 @@ static bool gate(const podnet_job_t *j) {
 		uint64_t room = free_bytes(root);
 		if (!pod_space_ok(room, need)) {
 			printf("podcasts: %s: not enough space to start\n", d->rel);
-			toast(TR_MARK("Not enough space on the card"));
+			toast(true, TR_MARK("Not enough space on the card"));
 			d->dropping = true; /* its .part, if any, stays for a later tap */
 			podnet_cancel(d->job);
 			return false;

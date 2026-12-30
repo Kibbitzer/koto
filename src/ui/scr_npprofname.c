@@ -85,7 +85,7 @@ static void on_action(void *ud) {
 		ui_toast_status(TOAST_ERROR, tr("Could not save the profile"));
 		return;
 	}
-	ui_toast_status(TOAST_SUCCESS, tr("Saved %s"), name);
+	ui_toast(tr("Saved %s"), name);
 	nav_back();
 }
 

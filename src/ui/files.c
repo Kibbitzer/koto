@@ -250,7 +250,7 @@ void files_copied(const char *src, const char *dest, bool ok, bool cancelled) {
 		pr_status();
 	}
 	const char *name = src ? base_of(src) : "";
-	if (ok) ui_toast_status(TOAST_SUCCESS, tr("Copied '%s'"), name);
+	if (ok) ui_toast(tr("Copied '%s'"), name);
 	else if (cancelled) ui_toast(tr("Copy cancelled"));
 	else ui_toast_status(TOAST_ERROR, tr("Couldn't copy '%s'"), name);
 	files_reload();
@@ -306,7 +306,7 @@ static void on_dest(const char *dest_in) {
 	if (!act->file_move(sub.abs, to)) return; /* a refusal is toasted */
 	char where[3 * FOLDERPATH_MAX + 16];
 	folder_label(dest, where, sizeof where);
-	ui_toast_status(TOAST_SUCCESS, tr("Moved '%s' to %s"), sub.name, where);
+	ui_toast(tr("Moved '%s' to %s"), sub.name, where);
 	files_reload();
 }
 

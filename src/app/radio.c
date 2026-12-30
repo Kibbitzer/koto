@@ -148,7 +148,7 @@ static uint32_t scaled(uint32_t ms) {
 
 static void toast(const char *text) {
 	printf("radio: toast: %s\n", text);
-	ui_toast("%s", tr(text)); /* callers pass TR_MARK literals: the log keeps English */
+	ui_toast_status(TOAST_ERROR, "%s", tr(text)); /* callers pass TR_MARK literals: the log keeps English */
 }
 
 static void notify_cb(void *ud) {

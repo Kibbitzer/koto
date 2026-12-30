@@ -145,6 +145,7 @@ static void on_sort_chosen(void *ud, int choice) {
 	(void)ud;
 	if (choice < 0 || choice >= SORTS || choice == s.sort) return; /* cancelled, or the sort shown */
 	s.sort = choice;
+	sortsheet_select(0, SORTS, s.sort);
 	prefs_set("playlists.sort", sorts[s.sort].pref);
 	refresh();
 	vlist_scroll_to(s.list, 0);
@@ -154,7 +155,8 @@ static void on_sort(lv_event_t *e) {
 	sheet_row_t rows[SORTS];
 	for (int i = 0; i < SORTS; i++) rows[i] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = tr(sorts[i].label), .checked = i == s.sort};
 	sheet_pop_from(lv_event_get_current_target_obj(e));
-	sheet_open_rows(tr("Sort"), rows, SORTS, on_sort_chosen, NULL);
+	sheet_set_keep_open();
+	sheet_open_rows(tr("Sort by"), rows, SORTS, on_sort_chosen, NULL);
 }
 
 static void new_playlist(void) {

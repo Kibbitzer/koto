@@ -144,7 +144,7 @@ static bool on_touch_watch(int old_fd, int new_fd, void *ud) {
 /* Not when one runs already: the person, a copy or LocalSend was quicker (theirs never wait for this). */
 static void scan_timer(lv_timer_t *t) {
 	(void)t;
-	if (lib && !library_scan_running(lib) && !library_scan_start(lib)) ui_toast(tr("Cannot start the library scan"));
+	if (lib && !library_scan_running(lib) && !library_scan_start(lib)) ui_toast_status(TOAST_ERROR, tr("Cannot start the library scan"));
 }
 
 static void on_first_frame(lv_event_t *e) {

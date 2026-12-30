@@ -974,10 +974,10 @@ static void saved_read(svc_t *sp, list_t *l) {
 
 static void like_failed(svc_t *sp, bool on) {
 	if (sp->d->id == SVC_TIDAL) {
-		ui_toast(on ? tr("Couldn't add to Tracks") : tr("Couldn't remove from Tracks"));
+		ui_toast_status(TOAST_ERROR, on ? tr("Couldn't add to Tracks") : tr("Couldn't remove from Tracks"));
 		return;
 	}
-	ui_toast(on ? tr("Couldn't add to Liked Songs") : tr("Couldn't remove from Liked Songs"));
+	ui_toast_status(TOAST_ERROR, on ? tr("Couldn't add to Liked Songs") : tr("Couldn't remove from Liked Songs"));
 }
 
 /* A playlist's name, from the playlists list held; "" when it is not there. */
@@ -989,7 +989,7 @@ static const char *playlist_name(svc_t *sp, const char *pl) {
 }
 
 static void edit_failed(bool add, const char *name) {
-	if (!name[0]) ui_toast(add ? tr("Couldn't add to the playlist") : tr("Couldn't remove from the playlist"));
+	if (!name[0]) ui_toast_status(TOAST_ERROR, add ? tr("Couldn't add to the playlist") : tr("Couldn't remove from the playlist"));
 	/* TR: %s is a Spotify playlist's name. */
 	else if (add) ui_toast_status(TOAST_ERROR, tr("Couldn't add to %s"), name);
 	/* TR: %s is a Spotify playlist's name. */
@@ -1421,9 +1421,9 @@ static void helper_lost(svc_t *sp, const char *why) {
 		sp->blocked = true;
 		LOG("lost twice within a minute: not started again until asked\n");
 		/* TR: %s is the service's name: "Spotify stopped". */
-		ui_toast(tr("%s stopped"), sp->d->name);
+		ui_toast_status(TOAST_ERROR, tr("%s stopped"), sp->d->name);
 	} else if (playing) {
-		ui_toast(tr("No connection"));
+		ui_toast_status(TOAST_ERROR, tr("No connection"));
 	}
 	sp->last_loss_ms = now;
 	notify();
@@ -1561,7 +1561,7 @@ void spotify_suspend(void) {
 static void no_network(svc_t *sp) {
 	bool playing = svc_playing(sp);
 	stop_helper(sp, "no network", true);
-	if (playing) ui_toast(tr("No connection"));
+	if (playing) ui_toast_status(TOAST_ERROR, tr("No connection"));
 }
 
 /* ---- a connection that goes for a moment while a track plays: the ride --------------------------------- */
@@ -1581,7 +1581,7 @@ static void ride_over(lv_timer_t *t) {
 		no_network(sp); /* (ends the ride) */
 	} else {
 		ride_end(sp);
-		if (waiting) ui_toast(tr("No connection"));
+		if (waiting) ui_toast_status(TOAST_ERROR, tr("No connection"));
 	}
 	if (waiting) player_refresh();
 }
@@ -1768,13 +1768,13 @@ sp_err_t spotify_engine_error(const char *path, const char *message) {
 				ui_toast(tr("%s is busy. Wait a minute, then try again"), sp->d->name);
 			} else {
 				/* TR: %s is the service's name, here and below: Spotify or TIDAL. */
-				ui_toast(tr("%s refused this account"), sp->d->name);
+				ui_toast_status(TOAST_ERROR, tr("%s refused this account"), sp->d->name);
 			}
 			return SP_ERR_STOP;
 		}
 		/* TR: %s is the service's name: Spotify or TIDAL. It limits how fast songs load: this one is skipped. */
 		if (is_busy) ui_toast(tr("%s is busy"), sp->d->name);
-		else ui_toast(tr("%s refused this song"), sp->d->name);
+		else ui_toast_status(TOAST_ERROR, tr("%s refused this song"), sp->d->name);
 		return SP_ERR_HANDLED;
 	}
 	if (strcmp(message, unplayable) == 0) {
@@ -1801,7 +1801,7 @@ sp_err_t spotify_engine_error(const char *path, const char *message) {
 		if (account && ride_wait(sp)) return SP_ERR_HANDLED;
 		if (sp->pid > 0 && sp->account == UI_SP_SIGNED_OUT) ui_toast(tr("Not signed in to %s"), sp->d->name);
 		else if (sp->pid > 0 && (sp->account == UI_SP_NOT_PREMIUM || spstream_no_premium(sp->d->id))) ui_toast(tr("Spotify needs Premium"));
-		else if (sp->pid > 0 || !wifi_connected()) ui_toast(tr("No connection"));
+		else if (sp->pid > 0 || !wifi_connected()) ui_toast_status(TOAST_ERROR, tr("No connection"));
 		return SP_ERR_HANDLED;
 	}
 	if (spotify_path(path) && (strncmp(message, "cannot open: ", 13) == 0 || strcmp(message, "read error") == 0 ||
@@ -2326,7 +2326,7 @@ static void queue_tracks(svc_t *sp, const sp_meta_t *tracks, size_t n, bool next
 	if (!paths || !m) {
 		free(paths);
 		free(m);
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return;
 	}
 	for (size_t i = 0; i < n; i++) paths[i] = tracks[i].path;
@@ -2364,7 +2364,7 @@ static void queue_loaded(svc_t *sp, list_t *l) {
 	}
 	sp_meta_t *tracks = calloc(l->n ? l->n : 1, sizeof *tracks);
 	if (!tracks) {
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return;
 	}
 	size_t n = 0;
@@ -2413,7 +2413,7 @@ void spotify_ui_play(const char *key, size_t start, int shuffle, const char *ori
 	if (!paths || !meta) {
 		free(paths);
 		free(meta);
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return;
 	}
 	size_t k = 0;
@@ -2429,7 +2429,7 @@ void spotify_ui_play(const char *key, size_t start, int shuffle, const char *ori
 	if (!sorted) {
 		free(paths);
 		free(meta);
-		ui_toast(tr("Out of memory"));
+		ui_toast_status(TOAST_ERROR, tr("Out of memory"));
 		return;
 	}
 	memcpy(sorted, meta, playable * sizeof *sorted);

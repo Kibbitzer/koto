@@ -151,6 +151,16 @@ void coverslide_set_layout(int32_t x, int32_t box_size, int32_t radius) {
 	}
 }
 
+void coverslide_set_buffers(lv_image_dsc_t *dsc, uint16_t **px, int32_t src_size, int32_t radius_src) {
+	cs.c.dsc = dsc;
+	cs.c.px = px;
+	cs.c.size = (int)src_size;
+	cs.radius_src = (int)radius_src;
+	size_t n = (size_t)src_size * (size_t)src_size;
+	uint16_t *nb = realloc(cs.px, n * sizeof *nb);
+	if (nb) { cs.px = nb; cs.ok = false; memset(cs.px, 0, n * sizeof *cs.px); }
+}
+
 void coverslide_init(const coverslide_cfg_t *c) {
 	memset(&cs, 0, sizeof cs);
 	cs.c = *c;

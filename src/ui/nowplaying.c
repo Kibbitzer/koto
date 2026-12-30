@@ -2837,6 +2837,28 @@ static void near_look(void) {
 	}
 }
 
+static int alt_slide_dir;
+static void alt_slide_x_cb(void *v, int32_t x) { lv_obj_set_x((lv_obj_t *)v, x); }
+static void alt_slide_in_done(lv_anim_t *a) {
+	(void)a;
+	lv_obj_set_x(np.cover_box, np_cover_x());
+}
+static void alt_slide_out_done(lv_anim_t *a) {
+	(void)a;
+	/* cover already updated by bind(); slide new in from opposite side */
+	int32_t to = np_cover_x();
+	lv_obj_set_x(np.cover_box, to - alt_slide_dir * W);
+	lv_anim_t b;
+	lv_anim_init(&b);
+	lv_anim_set_var(&b, np.cover_box);
+	lv_anim_set_exec_cb(&b, alt_slide_x_cb);
+	lv_anim_set_values(&b, to - alt_slide_dir * W, to);
+	lv_anim_set_time(&b, 140);
+	lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
+	lv_anim_set_ready_cb(&b, alt_slide_in_done);
+	lv_anim_start(&b);
+}
+
 /* The swipe locked. Over the lyrics there is no cover to go with it. */
 static void cover_begin(int dir) {
 	if (np.skip_still || lyrics_on()) {
@@ -2844,8 +2866,20 @@ static void cover_begin(int dir) {
 		return;
 	}
 	settle_cancel();
-	if (np_alt_on()) { /* 480 scaled slide stutters on target; swap directly */
-		cover_finish();
+	if (np_alt_on()) {
+		/* Simple 1:1 slide anim (no neighbor buffer). */
+		alt_slide_dir = dir;
+		int32_t from = np_cover_x();
+		int32_t to = from + dir * W;
+		lv_anim_t a;
+		lv_anim_init(&a);
+		lv_anim_set_var(&a, np.cover_box);
+		lv_anim_set_exec_cb(&a, alt_slide_x_cb);
+		lv_anim_set_values(&a, from, to);
+		lv_anim_set_time(&a, 140);
+		lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+		lv_anim_set_ready_cb(&a, alt_slide_out_done);
+		lv_anim_start(&a);
 		return;
 	}
 	coverslide_set_layout(np_cover_x(), np_cover_w(), KIT_R_COVER_L);

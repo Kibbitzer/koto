@@ -2002,7 +2002,7 @@ static void paint_reflection(void) {
 	uint16_t bg = nighttint_px(style_rgb(ROLE_BG));
 	for (int y = 0; y < sh; y++) {
 		uint16_t *d = np.refl_px + (size_t)y * sw;
-		if (np.grad_ok) memcpy(d, np.grad_px + (size_t)(sy + y) * W + sx, (size_t)sw * sizeof *d);
+		if (np.grad_ok && np.grad_px) memcpy(d, np.grad_px + (size_t)(sy + y) * W + sx, (size_t)sw * sizeof *d);
 		else
 			for (int x = 0; x < sw; x++) d[x] = bg;
 	}
@@ -2193,7 +2193,8 @@ static void repaint(void) {
 	paint_reflection();
 	if (np.cover_ok) {
 		finish_cover();
-		show_image(np.cover_img, &np.cover_dsc, true);
+		if (np_alt_on()) sync_cover_disp();
+		show_image(np.cover_img, np_alt_on() ? &np.cover_disp_dsc : &np.cover_dsc, true);
 	}
 	np.lyr_fade = false;
 	paint_lyrics();
@@ -2224,7 +2225,8 @@ static void paint_change(bool draft) {
 		paint_reflection();
 		if (np.cover_ok) {
 			finish_cover();
-			if (page) show_image(np.cover_img, &np.cover_dsc, true); /* its corners */
+			if (np_alt_on()) sync_cover_disp();
+			if (page) show_image(np.cover_img, np_alt_on() ? &np.cover_disp_dsc : &np.cover_dsc, true); /* its corners */
 		}
 		np.draft = false;
 		np.rough = draft;
@@ -2380,6 +2382,12 @@ static void bind(bool reread_heart) {
 			bool want_alt = alt_active();
 			if (want_alt != np.alt) {
 				np.alt = want_alt;
+				if (np.cover_ok && !coverslide_busy()) {
+					tint_cover();
+					paint_reflection();
+					finish_cover();
+					sync_cover_disp();
+				}
 				apply_layout();
 				np.repaint_due = !layer_shown();
 				if (layer_shown()) repaint();
@@ -2552,9 +2560,10 @@ static void settle_commit(void) {
 			tint_cover();
 		}
 		finish_cover();
+		if (np_alt_on()) sync_cover_disp();
 	}
 	show_radio_icon(np.live && !np.cover_key[0]);
-	show_image(np.cover_img, &np.cover_dsc, np.cover_ok);
+	show_image(np.cover_img, (np_alt_on() && np.cover_ok) ? &np.cover_disp_dsc : &np.cover_dsc, np.cover_ok);
 	lv_obj_set_style_bg_opa(np.cover_box, np.cover_ok ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
 	if (st.refl_ok && np.refl_px) {
 		init_dsc(&np.refl_dsc, np.refl_px, st.refl_w, st.refl_h);
@@ -2706,9 +2715,41 @@ static bool settle_step(bool moving) {
 		bool floor = st.look.floor;
 		const uint16_t *src = cover_src;
 		int src_size = COVER, src_radius = KIT_R_COVER_L;
-		const int sx = floor ? 0 : (COVER_X - BACKDROP_REFL_PAD);
-		const int sy = floor ? COVER_Y + COVER : REFL_Y;
-		const int sw = floor ? W : REFL_W, sh = H - sy;
+		uint16_t *scaled = NULL;
+		int cover_w = np_cover_w();
+		int cover_x = np_cover_x();
+		int cover_y = np_cover_y();
+		if (np_alt_on() && cover_w != COVER) {
+			scaled = malloc((size_t)cover_w * (size_t)cover_w * sizeof *scaled);
+			if (scaled) {
+				for (int y = 0; y < cover_w; y++) {
+					int sy0 = y * COVER / cover_w;
+					for (int x = 0; x < cover_w; x++) scaled[y * cover_w + x] = cover_src[sy0 * COVER + x * COVER / cover_w];
+				}
+				src = scaled;
+				src_size = cover_w;
+				src_radius = 0;
+			}
+		}
+		int sx = floor ? 0 : (cover_x - BACKDROP_REFL_PAD);
+		const int sy = floor ? (cover_y + cover_w) : (cover_y + cover_w + BACKDROP_REFL_GAP);
+		int sw = floor ? W : (cover_w + 2 * BACKDROP_REFL_PAD);
+		const int sh = H - sy;
+		uint16_t *plain_full = NULL;
+		int plain_lw = sw, plain_off = 0;
+		if (!floor && (sx < 0 || sx + sw > W)) {
+			plain_lw = sw;
+			plain_off = sx < 0 ? -sx : 0;
+			sx = sx < 0 ? 0 : sx;
+			if (sx + sw > W) sw = W - sx;
+			plain_full = malloc((size_t)plain_lw * (size_t)sh * sizeof *plain_full);
+			if (!plain_full) { free(scaled); st.phase = ST_READY; return true; }
+		}
+		if (!floor && !plain_full) {
+			if (sx < 0) { sw += sx; sx = 0; }
+			if (sx + sw > W) sw = W - sx;
+		}
+		if (sw <= 0 || sh <= 0) { free(plain_full); free(scaled); st.phase = ST_READY; return true; }
 		st.refl_x = sx;
 		st.refl_y = sy;
 		st.refl_w = sw;
@@ -2722,6 +2763,26 @@ static bool settle_step(bool moving) {
 				for (int x = 0; x < sw; x++) d[x] = bg_px;
 		}
 		int rows = (sh * st.look.reach + 50) / 100, peak = st.look.strength * 256 / 100;
+		if (plain_full) {
+			/* Alt plain overflow needs crop; do one-shot (small buffer) to avoid width mismatch. */
+			backdrop_reflect(src, src_size, src_radius, plain_full, sh, peak, st.look.fade);
+			for (int y = 0; y < sh; y++) memcpy(np.refl_px + (size_t)y * (size_t)sw,
+				plain_full + (size_t)y * (size_t)plain_lw + plain_off, (size_t)sw * sizeof *np.refl_px);
+			free(plain_full);
+			free(scaled);
+			st.refl_ok = true;
+			st.phase = ST_READY;
+			return true;
+		}
+		if (scaled) {
+			/* Alt: one-shot to avoid holding scaled src across incremental steps. */
+			if (floor) backdrop_reflect_floor(src, src_size, src_radius, np.refl_px, sw, sh, rows, peak, st.look.fade);
+			else backdrop_reflect(src, src_size, src_radius, np.refl_px, sh, peak, st.look.fade);
+			free(scaled);
+			st.refl_ok = true;
+			st.phase = ST_READY;
+			return true;
+		}
 		if (!backdrop_refl_begin(&st.refl, floor, src, src_size, src_radius, np.refl_px, sw, sh, rows, peak,
 			    st.look.fade)) {
 			st.phase = ST_READY;

@@ -32,7 +32,7 @@ static struct {
 	int dir;
 	int32_t off;  /* the page's cover's offset now */
 	int32_t from; /* where the drag took it */
-	int32_t x, box_size, disp_radius, radius_src; /* displayed rect at rest; radius_src in source pixels */
+	int32_t x, y, box_size, disp_radius, radius_src; /* displayed rect at rest; radius_src in source pixels */
 } cs;
 
 static int32_t pitch(void) {
@@ -59,7 +59,7 @@ static void corners_copy(uint16_t *px, corners_t *c, bool save) {
 }
 
 static uint16_t behind_at(int x, int y, void *ud) {
-	return cs.c.behind(x + *(const int32_t *)ud, y, NULL);
+	return cs.c.behind(cs.x + x + *(const int32_t *)ud, cs.y + y, NULL);
 }
 
 /* The cover's corners rounded into what is behind them off px from the cover's place: a background made from the cover
@@ -157,6 +157,7 @@ void coverslide_set_layout(int32_t x, int32_t box_size, int32_t radius) {
 	cs.disp_radius = radius;
 	cs.radius_src = cs.box_size > 0 ? radius * cs.c.size / cs.box_size : cs.c.radius;
 	if (!cs.c.box) return;
+	cs.y = lv_obj_get_style_y(cs.c.box, 0);
 	sync_box_geom();
 	if (cs.state == REST) lv_obj_set_x(cs.c.box, cs.x);
 	else {
@@ -181,6 +182,7 @@ void coverslide_init(const coverslide_cfg_t *c) {
 	memset(&cs, 0, sizeof cs);
 	cs.c = *c;
 	cs.x = c->x;
+	cs.y = lv_obj_get_style_y(c->box, 0);
 	cs.box_size = c->size;
 	cs.disp_radius = c->radius;
 	cs.radius_src = c->radius;
@@ -297,7 +299,13 @@ void coverslide_rest(bool corners) {
 	cs.state = REST;
 	cs.has = cs.ok = cs.skipped = false;
 	cs.off = 0;
-	if (corners && *cs.c.ok) round_at(*cs.c.px, &cs.main_c, 0);
+	if (corners && *cs.c.ok) {
+		if (cs.c.raw && cs.radius_src > 0) {
+			corners_copy((uint16_t *)cs.c.raw, &cs.main_c, true);
+			for (int i = 0; i < 4; i++) nighttint_buf(cs.main_c.px[i], cs.radius_src, cs.radius_src, cs.radius_src);
+		}
+		round_at(*cs.c.px, &cs.main_c, 0);
+	}
 	lv_obj_set_x(cs.c.box, cs.x);
 	lv_obj_add_flag(cs.box, LV_OBJ_FLAG_HIDDEN);
 	cs.c.moved(0);

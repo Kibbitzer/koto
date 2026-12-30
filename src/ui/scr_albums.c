@@ -302,16 +302,6 @@ static void on_sheet(void *ud, int choice) {
 		nav_go(SCR_GENRES, GENRES_ALBUMS);
 		return;
 	}
-<<<<<<< HEAD
-	if (choice == R_FAV || choice == R_SHOW) {
-		if (choice == R_SHOW && s.genre_key[0]) {
-			s.genre_key[0] = s.applied_genre[0] = '\0';
-			prefs_set("albums.genre", "");
-		}
-		s.favourites = choice == R_FAV && !s.favourites;
-		sheet_set_checked(R_FAV, s.favourites);
-		sheet_set_checked(R_SHOW, s.favourites || s.genre_key[0]);
-=======
 	if (choice == R_FLOW_H) {
 		bool h = coverflow_orient() != COVERFLOW_HORIZONTAL;
 		coverflow_set_orient(h ? COVERFLOW_HORIZONTAL : COVERFLOW_VERTICAL);
@@ -324,11 +314,12 @@ static void on_sheet(void *ud, int choice) {
 	}
 	if (choice == R_FAV || choice == R_SHOW) {
 		if (choice == R_SHOW && s.genre_key[0]) {
-			s.genre_key[0] = s.applied_genre[0] = '\0';
+			s.genre_key[0] = s.applied_genre[0] = ' ';
 			prefs_set("albums.genre", "");
 		}
 		s.favourites = choice == R_FAV && !s.favourites;
->>>>>>> 5fc1b60 (feat(ui): round-2 fixes and UI options (coverflow/corners/accent/np/ytm/lyrics))
+		sheet_set_checked(R_FAV, s.favourites);
+		sheet_set_checked(R_SHOW, s.favourites || s.genre_key[0]);
 		s.save_fav_due = true;
 		schedule_prefs_save();
 		s.applied_fav = s.favourites;

@@ -16,9 +16,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The releases' address; `R1NET_UPDATE_URL` replaces it (tests).
-pub const BASE: &str = "https://github.com/zcolman1/koto/releases";
+pub const BASE: &str = "https://github.com/Kibbitzer/koto/releases";
 /// The Ed25519 public key of the releases (tools/release.py keygen prints it), base64.
-pub const KEY: &str = "EjNjFOOqSKdaHqQkv/X3T/vdZbnPG2jx3HvQ7eT1gBk=";
+pub const KEY: &str = "uqiL2+U4YJbhS2AvUCpNFjygAh+or/MSqtaa7eNxmmA=";
 /// The largest update.txt read.
 const MANIFEST_MAX: usize = 4 << 10;
 /// The largest image: uptcheck.h's UPT_FILE_MAX.

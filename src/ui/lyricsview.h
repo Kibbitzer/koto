@@ -26,6 +26,8 @@ void lyricsview_show(lyricsview_t *v, bool on);
 void lyricsview_fade(lyricsview_t *v, uint16_t (*behind)(int32_t x, int32_t y));
 /* The view's object, which every tap and hold that is not a seek reaches. */
 lv_obj_t *lyricsview_obj(const lyricsview_t *v);
+/* Move/resize frame (keeps content). */
+void lyricsview_resize(lyricsview_t *v, int32_t y, int32_t h);
 /* Whether a press at (x, y) belongs to the view (shown and inside it): Now Playing's close gesture leaves it alone. */
 bool lyricsview_owns_touch(const lyricsview_t *v, int32_t x, int32_t y);
 

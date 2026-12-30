@@ -127,7 +127,10 @@ def write_ota_update(ota_dir, entries):
     for e in entries:
         lines += [f"{k}={e[k]}" for k in OTA_KEYS]
         lines.append("")
-    (Path(ota_dir) / "ota_update.in").write_text("\n".join(lines) + "\n")
+    target = Path(ota_dir) / "ota_update.in"
+    if target.exists():
+        target.chmod(0o644)
+    target.write_text("\n".join(lines) + "\n")
 
 
 def verify_ota_dir(ota_dir):

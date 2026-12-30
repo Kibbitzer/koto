@@ -1981,10 +1981,23 @@ static void paint_reflection(void) {
 		/* Alt full-bleed: plain reflect needs full lw buffer; render then crop visible window. */
 		plain_lw = sw;
 		plain_off = sx < 0 ? -sx : 0;
+		int full_sx = sx;
 		sx = sx < 0 ? 0 : sx;
 		if (sx + sw > W) sw = W - sx;
 		plain_full = malloc((size_t)plain_lw * (size_t)sh * sizeof *plain_full);
 		if (!plain_full) { free(scaled); np.refl_ok = false; refl_visible(); return; }
+		/* Prefill full buffer with background (including offscreen edges) for blend. */
+		for (int y = 0; y < sh; y++) {
+			uint16_t *d = plain_full + (size_t)y * plain_lw;
+			for (int x = 0; x < plain_lw; x++) {
+				int gx = full_sx + x;
+				if (gx < 0) gx = 0;
+				if (gx >= W) gx = W - 1;
+				if (np.grad_ok && np.grad_px) d[x] = np.grad_px[(size_t)(sy + y) * W + gx];
+				else d[x] = nighttint_px(style_rgb(ROLE_BG));
+			}
+		}
+		(void)plain_off; /* used below for crop */
 	}
 	if (!floor && !plain_full) {
 		if (sx < 0) { sw += sx; sx = 0; }
@@ -2740,10 +2753,22 @@ static bool settle_step(bool moving) {
 		if (!floor && (sx < 0 || sx + sw > W)) {
 			plain_lw = sw;
 			plain_off = sx < 0 ? -sx : 0;
+			int full_sx = sx;
 			sx = sx < 0 ? 0 : sx;
 			if (sx + sw > W) sw = W - sx;
 			plain_full = malloc((size_t)plain_lw * (size_t)sh * sizeof *plain_full);
 			if (!plain_full) { free(scaled); st.phase = ST_READY; return true; }
+			for (int y = 0; y < sh; y++) {
+				uint16_t *d = plain_full + (size_t)y * plain_lw;
+				for (int x = 0; x < plain_lw; x++) {
+					int gx = full_sx + x;
+					if (gx < 0) gx = 0;
+					if (gx >= W) gx = W - 1;
+					const uint16_t *bg_src = st.bg_replace ? (st.bg_ok ? st.bg : NULL) : (np.grad_ok ? np.grad_px : NULL);
+					if (bg_src) d[x] = bg_src[(size_t)(sy + y) * W + gx];
+					else d[x] = nighttint_px(style_rgb(ROLE_BG));
+				}
+			}
 		}
 		if (!floor && !plain_full) {
 			if (sx < 0) { sw += sx; sx = 0; }

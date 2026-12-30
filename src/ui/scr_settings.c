@@ -975,9 +975,9 @@ static void rgb_text(int v, char *buf, size_t n) {
 
 static void refresh_colour(void) {
 	read_sys();
-	lv_obj_set_state(s.sw[ROW_PANEL_CAL], LV_STATE_CHECKED, s.sys.panel_cal && s.sys.panel_cal_available);
-	lv_obj_set_state(s.sw[ROW_PANEL_CAL], LV_STATE_DISABLED, !s.sys.panel_cal_available);
-	lv_obj_set_flag(lv_obj_get_parent(s.sw[ROW_PANEL_CAL]), LV_OBJ_FLAG_CLICKABLE, s.sys.panel_cal_available);
+	lv_obj_set_state(s.sw[ROW_PANEL_CAL], LV_STATE_CHECKED, s.sys.panel_cal);
+	lv_obj_set_state(s.sw[ROW_PANEL_CAL], LV_STATE_DISABLED, false);
+	lv_obj_set_flag(lv_obj_get_parent(s.sw[ROW_PANEL_CAL]), LV_OBJ_FLAG_CLICKABLE, true);
 	if (s.value[ROW_TEMP]) {
 		char t[16];
 		snprintf(t, sizeof t, "%d", colortemp_get_level());
@@ -1150,7 +1150,7 @@ static void on_row(lv_event_t *e) {
 		break;
 	}
 	case ROW_PANEL_CAL:
-		if (a && a->set_panel_cal && s.sys.panel_cal_available) {
+		if (a && a->set_panel_cal) {
 			a->set_panel_cal(!lv_obj_has_state(s.sw[ROW_PANEL_CAL], LV_STATE_CHECKED));
 			refresh_colour();
 		}

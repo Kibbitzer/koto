@@ -2573,6 +2573,7 @@ static void settle_commit(void) {
 	np.rough = np.bg_rough = false;
 	settle_reset();
 	coverslide_rest(false);
+	if (np_alt_on()) apply_layout();
 	paint_lyrics();
 }
 
@@ -2787,6 +2788,7 @@ static void cover_finish(void) {
 	np.want[0] = '\0';
 	lv_timer_pause(np.want_timer);
 	coverslide_rest(!art);
+	if (np_alt_on()) apply_layout();
 	if (bg && !(art && cover_style(bg_style()) && np.cover_key[0] && np.dominant != 0)) paint_background(np.dominant);
 	if (art) {
 		show_radio_icon(np.live && !np.cover_key[0]);
@@ -2890,12 +2892,16 @@ static void cover_begin(int dir) {
 	}
 	settle_cancel();
 	if (np_alt_on()) {
-		/* Use real coverslide (gesture follow/glide/reflection fade). 1:1 480 buffers.
-		 * Neighbor image not shown (size mismatch with 400 thumbs/raw) - main cover still follows finger. */
-		sync_cover_disp();
-		coverslide_set_buffers(&np.cover_disp_dsc, &np.cover_disp, ALT_COVER_W, 0);
-		coverslide_set_layout(ALT_COVER_X, ALT_COVER_W, 0);
-		coverslide_begin(dir, NULL);
+		/* Stock 400px 1:1 coverslide path: temp switch to 400 so neighbor/thumb sizes match. */
+		lv_image_set_scale(np.cover_img, LV_SCALE_NONE);
+		lv_obj_set_size(np.cover_box, COVER, COVER);
+		lv_obj_set_pos(np.cover_box, (W - COVER) / 2, ALT_COVER_Y);
+		lv_obj_set_size(np.cover_img, COVER, COVER);
+		lv_obj_align(np.cover_img, LV_ALIGN_CENTER, 0, 0);
+		lv_image_set_pivot(np.cover_img, COVER / 2, COVER / 2);
+		coverslide_set_layout((W - COVER) / 2, COVER, 0);
+		int on = dir < 0;
+		if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;
 		return;
 	}
 	coverslide_set_layout(np_cover_x(), np_cover_w(), KIT_R_COVER_L);

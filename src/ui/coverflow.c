@@ -381,7 +381,7 @@ static void render(void) {
 		card[n].hidden = f.hide_center && i == mid;
 		n++;
 	}
-	if (horizontal()) render_horizontal(nighttint_px(style_rgb(ROLE_BG)), mid);
+	if (horizontal()) flow_draw_h(f.px, card, n, nighttint_px(style_rgb(ROLE_BG)));
 	else flow_draw(f.px, card, n, nighttint_px(style_rgb(ROLE_BG)));
 	/* R1_FRAMELOG=1: C <place> <draw ms> <covers drawn at 160 px> <covers drawn as a colour> <the centred one's px>
 	 * <covers in sight drawn as a colour> */

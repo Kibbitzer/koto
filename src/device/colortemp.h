@@ -7,8 +7,8 @@
 /* Software white balance (Sonix-inspired). RGB565 LUT on display path.
  * Level tenths: 330 warm .. 500 neutral .. 670 cool. 0..100 legacy migrated.
  * Neutral = exact no-op. */
-#define COLORTEMP_MIN 330
-#define COLORTEMP_MAX 670
+#define COLORTEMP_MIN 200
+#define COLORTEMP_MAX 800
 #define COLORTEMP_NEUTRAL 500
 #define COLORTEMP_CHANNEL_MIN 0
 #define COLORTEMP_CHANNEL_MAX 100

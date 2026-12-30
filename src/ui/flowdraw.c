@@ -412,3 +412,189 @@ void flow_draw(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
 		while (ne--) row[edge[ne].x] = blend32(edge[ne].c, row[edge[ne].x], (uint32_t)edge[ne].cover);
 	}
 }
+
+/* ---- horizontal variant (main axis = x, cross axis = y) ---- */
+
+#define HCENTRE_M (FLOW_W / 2.0f)
+#define HCENTRE_C (FLOW_CENTRE_Y)
+
+typedef struct {
+	int l, r, at; /* main axis (x) coverage */
+	float dist;
+	float num0, num, den0, den, high;
+	const flow_tex_t *tex;
+	int level, light;
+	float filter;
+	int32_t h16;
+	uint32_t step;
+} placed_h_t;
+
+static int place_h(placed_h_t *out, const flow_card_t *cards, int n) {
+	int np = 0;
+	for (int i = 0; i < n && i < MAX_CARDS; i++) {
+		if (cards[i].hidden) continue;
+		float p = cards[i].p;
+		if (fabsf(p) < 0.05f) p *= smooth(fabsf(p) / 0.05f);
+		float t = p < -1 ? -1 : p > 1 ? 1 : p, a = fabsf(t);
+		float c = cosf(t * TURN), sn = sinf(t * TURN), mc = t * GAP + (p - t) * STEP, z = EYE + a * DEPTH;
+		float half = FLOW_COVER / 2.0f;
+		float fl = HCENTRE_M + (mc - half * c) * EYE / (z + half * sn);
+		float fr = HCENTRE_M + (mc + half * c) * EYE / (z - half * sn);
+		int l = (int)ceilf(fl - 0.5f), r = (int)ceilf(fr - 0.5f);
+		if (l < 0) l = 0;
+		if (r > FLOW_W) r = FLOW_W;
+		if (l >= r) continue;
+		placed_h_t q = {.l = l, .r = r, .at = i, .dist = fabsf(p), .tex = cards[i].tex};
+		float m0 = 0.5f - HCENTRE_M;
+		q.num0 = (m0 * z - mc * EYE) * (1.0f / FLOW_COVER);
+		q.num = z * (1.0f / FLOW_COVER);
+		q.den0 = c * EYE + m0 * sn;
+		q.den = sn;
+		q.high = FLOW_COVER / (z * c + mc * sn);
+		q.light = FULL_LIGHT - (int)(smooth(a) * side_dim * 16 + 0.5f);
+		if (q.tex) {
+			if (a > 0 && a < 0.035f && q.tex->h == FLOW_COVER)
+				q.filter = fminf(1, (0.035f - a) / 0.020f);
+			float squeeze = q.tex->w[0] / (fr - fl);
+			q.level = squeeze > 3.2f ? 2 : squeeze > 1.6f ? 1 : 0;
+			if (q.level >= q.tex->levels) q.level = q.tex->levels - 1;
+		}
+		int j = np++;
+		for (; j && out[j - 1].dist > q.dist; j--) out[j] = out[j - 1];
+		out[j] = q;
+	}
+	return np;
+}
+
+static bool swap_front_h(const placed_h_t *ps, int np, int x) {
+	if (np < 2 || ps[1].dist >= 1 || x < ps[0].l || x >= ps[0].r || x < ps[1].l || x >= ps[1].r) return false;
+	return ps[1].high * (ps[1].den0 + ps[1].den * x) > ps[0].high * (ps[0].den0 + ps[0].den * x);
+}
+
+static inline void row_step_h(placed_h_t *q, int32_t h16) {
+	if (h16 != q->h16) {
+		q->h16 = h16;
+		q->step = ((uint32_t)q->tex->h << 20) / (uint32_t)h16;
+	}
+}
+
+static const uint16_t *texture_row_h(const placed_h_t *q, float un, uint16_t *tmp) {
+	const flow_tex_t *t = q->tex;
+	int w = t->w[q->level];
+	float pos = un * w;
+	int u = (int)pos;
+	u = u < 0 ? 0 : u >= w ? w - 1 : u;
+	const uint16_t *src = t->px[q->level] + u * t->h;
+	if (!q->filter) return src;
+	float delta = pos - (u + 0.5f);
+	int next = u + (delta < 0 ? -1 : 1);
+	if (next < 0 || next >= w) return src;
+	uint32_t a = (uint32_t)(fabsf(delta) * q->filter * 32 + 0.5f);
+	if (!a) return src;
+	const uint16_t *other = t->px[q->level] + next * t->h;
+	const uint32_t half = (16u << 21) | (16u << 11) | 16u;
+	for (int x = 0; x < t->h; x++) tmp[x] = mix32(SPREAD(src[x]), other[x], a, half);
+	return tmp;
+}
+
+static inline uint16_t shade_h(uint16_t c, uint32_t light) {
+	uint32_t v = ((SPREAD(c) * light + dim_to * (32 - light)) >> 5) & 0x07E0F81Fu;
+	return (uint16_t)(v | v >> 16);
+}
+
+void flow_draw_h(uint16_t *dst, const flow_card_t *cards, int n, uint16_t bg) {
+	dim_to = SPREAD(bg);
+	side_dim = (bg >> 5 & 0x3F) >= 32 ? SIDE_DIM_LIGHT : SIDE_DIM;
+	placed_h_t ps[MAX_CARDS];
+	int np = place_h(ps, cards, n);
+	for (int x = 0; x < FLOW_W; x++) {
+		bool swap = swap_front_h(ps, np, x);
+		int top = HCENTRE_C, bottom = HCENTRE_C;
+		bool none = true;
+		/* fill background later by tracking coverage */
+		/* Collect spans by drawing nearest-first into column */
+		/* simple: clear column to bg, then draw far-to-near? no, nearest-first like vertical */
+		/* We'll do: for this column, compute coverage and paint. */
+		/* First pass: determine cover range */
+		for (int i = 0; i < np; i++) {
+			placed_h_t *q = &ps[swap && i < 2 ? 1 - i : i];
+			if (x < q->l || x >= q->r || !q->tex) continue;
+			float den = q->den0 + q->den * x;
+			int32_t h16 = (int32_t)(q->high * den * 16 + 0.5f);
+			if (h16 < 16) continue;
+			int32_t top16 = (int32_t)(HCENTRE_C * 16) - h16 / 2;
+			int y0 = (top16 + 15) >> 4;
+			int y1 = (top16 + h16) >> 4;
+			if (y0 < 0) y0 = 0;
+			if (y1 > FLOW_H) y1 = FLOW_H;
+			if (none || y0 < top) top = y0;
+			if (none || y1 > bottom) bottom = y1;
+			none = false;
+		}
+		if (none) { top = 0; bottom = 0; }
+		for (int y = 0; y < top; y++) dst[y * FLOW_W + x] = bg;
+		for (int y = bottom; y < FLOW_H; y++) dst[y * FLOW_W + x] = bg;
+		/* paint nearest-first, skip already covered pixels by simple span tracking */
+		int left_cov = HCENTRE_C, right_cov = HCENTRE_C; /* top/bottom covered */
+		bool cov_none = true;
+		for (int i = 0; i < np; i++) {
+			placed_h_t *q = &ps[swap && i < 2 ? 1 - i : i];
+			if (x < q->l || x >= q->r || !q->tex) continue;
+			float den = q->den0 + q->den * x;
+			int32_t h16 = (int32_t)(q->high * den * 16 + 0.5f);
+			if (h16 < 16) continue;
+			int32_t top16 = (int32_t)(HCENTRE_C * 16) - h16 / 2;
+			int y0 = (top16 + 15) >> 4;
+			int y1 = (top16 + h16) >> 4;
+			if (y0 < 0) y0 = 0;
+			if (y1 > FLOW_H) y1 = FLOW_H;
+			if (!cov_none && y0 >= left_cov && y1 <= right_cov) continue;
+			uint16_t tmp[FLOW_COVER_MAX];
+			const uint16_t *src = texture_row_h(q, (q->num0 + q->num * x) / den + 0.5f, tmp);
+			row_step_h(q, h16);
+			const uint32_t step = q->step;
+			uint32_t v0 = (uint32_t)(y0 * 16 - top16 + 8) * (step >> 4);
+			int upto = cov_none ? y1 : (left_cov < y1 ? left_cov : y1);
+			for (int y = y0; y < upto; y++, v0 += step) {
+				uint16_t c = src[v0 >> 16];
+				dst[y * FLOW_W + x] = (q->light >= FULL_LIGHT) ? c : shade_h(c, (q->light + 8) >> 4);
+			}
+			if (!cov_none) {
+				int from = right_cov > y0 ? right_cov : y0;
+				uint32_t vv = (uint32_t)(from * 16 - top16 + 8) * (step >> 4);
+				for (int y = from; y < y1; y++, vv += step) {
+					uint16_t c = src[vv >> 16];
+					dst[y * FLOW_W + x] = (q->light >= FULL_LIGHT) ? c : shade_h(c, (q->light + 8) >> 4);
+				}
+			}
+			if (cov_none || y0 < left_cov) left_cov = y0;
+			if (cov_none || y1 > right_cov) right_cov = y1;
+			cov_none = false;
+		}
+		/* fill gap (shouldn't happen) */
+		if (!cov_none) {
+			for (int y = top; y < left_cov; y++) dst[y * FLOW_W + x] = bg;
+			for (int y = right_cov; y < bottom; y++) dst[y * FLOW_W + x] = bg;
+		}
+	}
+}
+
+int flow_hit_h(const flow_card_t *cards, int n, int x, int y) {
+	placed_h_t ps[MAX_CARDS];
+	int np = place_h(ps, cards, n);
+	bool swap = swap_front_h(ps, np, x);
+	for (int j = 0; j < np; j++) {
+		int i = swap && j < 2 ? 1 - j : j;
+		if (x < ps[i].l || x >= ps[i].r) continue;
+		float den = ps[i].den0 + ps[i].den * x;
+		int32_t h16 = (int32_t)(ps[i].high * den * 16 + 0.5f);
+		if (h16 < 16) continue;
+		int32_t top16 = (int32_t)(HCENTRE_C * 16) - h16 / 2;
+		float half = h16 / 32.0f; /* half in pixels */
+		int y0 = (top16 + 15) >> 4;
+		int y1 = (top16 + h16) >> 4;
+		(void)half;
+		if (y >= y0 && y < y1) return ps[i].at;
+	}
+	return -1;
+}

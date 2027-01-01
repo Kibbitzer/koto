@@ -531,7 +531,7 @@ def check_album_layouts(rig):
     """The album page is in the layout of Settings > Display > Album pages: the save where the library's page has its
     heart, and a playlist opened from it with its own header."""
     plus = "plus-circle"
-    for layout, save in (("compact", "378 86"), ("centred", "424 588"), ("poster", "424 534"), ("side", "420 346")):
+    for layout, save in (("compact", "378 86"), ("centred", "424 588"), ("poster", "424 474"), ("side", "420 346")):
         out, _ = rig.play(f"layout_{layout}", [*WIFI, "go spotify", "wait 800", f"splistopen album:{A01} Album Vorbis", "wait 800",
                                                "dump", f"tap {save}", "wait 600", "dump",
                                                f"splistopen playlist:{P01} Road", "wait 800", "dump"],

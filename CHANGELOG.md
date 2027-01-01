@@ -39,6 +39,7 @@
 - The curves are smooth lines, without steps or bumps.
 
 ### Library
+- With **Album pages** set to **Poster**, the buttons and songs sit higher, so more of the songs show.
 - Switching between the list and the grid keeps your place, in Audiobooks, Finished and on an
   artist's page, instead of going back to the top.
 - After playing a song from a History list, tap **PLAYING FROM** on Now Playing to go back to it.

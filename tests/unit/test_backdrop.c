@@ -1548,7 +1548,7 @@ static void test_pagebg_poster_ink_ends(void) {
 	pagebg_view_create(&v, root);
 	appearance_t was = style_appearance();
 	style_set_appearance(APPEARANCE_DARK); /* the page's own text is light */
-	CHECK(pagebg_view_bind_poster(&v, "pppppppppppppppp", 0x808080, 586, 400, 0));
+	CHECK(pagebg_view_bind_poster(&v, "pppppppppppppppp", 0x808080, 526, 340, 0));
 	CHECK(statusbar_ink() == INK_PAGE && statusbar_ink_right() == INK_DARK);
 	CHECK(pagebg_view_ink(&v, PAGEBG_INK_LEFT, 70, 102, INK_PAGE) == INK_PAGE);
 	CHECK(pagebg_view_ink(&v, PAGEBG_INK_CORNER, 70, 102, INK_PAGE) == INK_DARK);
@@ -1575,13 +1575,13 @@ static void test_pagebg_poster(void) {
 		for (int white = 0; white < 2; white++) {
 			style_set_appearance(light_page ? APPEARANCE_LIGHT : APPEARANCE_DARK);
 			poster_grey = white ? 0xFFFF : 0;
-			CHECK(pagebg_view_bind_poster(&v, white ? "wwwwwwwwwwwwwwww" : "kkkkkkkkkkkkkkkk", 0x808080, 586, 400, 0) && v.px);
+			CHECK(pagebg_view_bind_poster(&v, white ? "wwwwwwwwwwwwwwww" : "kkkkkkkkkkkkkkkk", 0x808080, 526, 340, 0) && v.px);
 			if (!v.px) continue;
 			int changed = 0, back = 0;
-			for (int i = 0; i < 300 * PAGEBG_W; i++) changed += v.px[i] != poster_grey;
+			for (int i = 0; i < 256 * PAGEBG_W; i++) changed += v.px[i] != poster_grey;
 			CHECK(changed == 0);
 			int32_t last = -1;
-			for (int y = 300; y < 470; y++) { /* a row's green, level x 480 */
+			for (int y = 256; y < 470; y++) { /* a row's green, level x 480 */
 				int32_t sum = 0;
 				for (int x = 0; x < PAGEBG_W; x++) sum += v.px[y * PAGEBG_W + x] >> 5 & 63;
 				int32_t gone = white ? 63 * PAGEBG_W - sum : sum;

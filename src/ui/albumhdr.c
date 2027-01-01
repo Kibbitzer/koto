@@ -41,7 +41,7 @@ _Static_assert(PAGEBG_LIST_Y == KIT_STATUS_H + KIT_TOPBAR_H, "the list starts un
 #define SIDE_ART (4 * SIDE_BTN + 3 * SIDE_GAP)
 #define SIDE_X (KIT_MARGIN + SIDE_ART + SIDE_GAP)
 /* The poster's title stands on its buttons and grows up into the cover: the list starts at one place on every album. */
-#define POSTER_BUTTONS_Y 380
+#define POSTER_BUTTONS_Y 320
 #define POSTER_LINE_Y (POSTER_BUTTONS_Y + KIT_BUTTON_H + 20)
 
 /* ---- the setting ------------------------------------------------------------------------------ */

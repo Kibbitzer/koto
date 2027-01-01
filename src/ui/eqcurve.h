@@ -26,15 +26,16 @@ void eq_fmt_hz_short(int hz, char *buf, size_t n);
 /* Hundredths: "0.70". */
 void eq_fmt_q(int q_x100, char *buf, size_t n);
 
-/* A plot w by h with no background of its own (it lies on a card): the grid, the decades named at its foot, the curve,
- * flat until eqcurve_set. ±6 dB, or 6 dB more at a time, to ±24, once the curve needs it. Freed with its parent. */
-lv_obj_t *eqcurve_create(lv_obj_t *parent, int32_t w, int32_t h);
+/* A plot w by h with no background of its own: the decades named at its foot, the curve, flat until eqcurve_set, and
+ * on a card (carded) the grid; the editor's lies on the page itself, with the 0 dB line alone. ±6 dB, or 6 dB more at a
+ * time, to ±24, once the curve needs it. Freed with its parent. */
+lv_obj_t *eqcurve_create(lv_obj_t *parent, int32_t w, int32_t h, bool carded);
 void eqcurve_set_height(lv_obj_t *curve, int32_t h);
 /* The range as narrow as the next eqcurve_set needs: another setting, or one made flat. */
 void eqcurve_refit(lv_obj_t *curve);
-/* Draws eq's bands; on false (the EQ is off): in a quiet colour. band: the dots show and this one is picked, with its
- * frequency's line and its own share of the curve; -1: no dots. */
-void eqcurve_set(lv_obj_t *curve, const dsp_eq_settings_t *eq, int band, bool on);
+/* Draws eq's bands; on false (the EQ is off): in a quiet colour. band: the dots show and this one is picked, and own: with
+ * its own share of the curve; -1: no dots. */
+void eqcurve_set(lv_obj_t *curve, const dsp_eq_settings_t *eq, int band, bool own, bool on);
 /* The engine's headroom for eq as text ("Headroom −3.5 dB"), the master taken as on. */
 void eqcurve_headroom(const dsp_eq_settings_t *eq, char *buf, size_t n);
 

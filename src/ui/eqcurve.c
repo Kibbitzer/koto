@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "src/core/lang.h"
+#include "src/ui/aaline.h"
 #include "src/ui/kit.h"
 #include "src/ui/style.h"
 #include "src/ui/theme.h"
@@ -14,7 +15,7 @@
 #define PAD 14          /* from its top and the foot to the range's ends */
 #define FOOT 22         /* the decades' names */
 #define LINE_W 3
-#define OWN_W 1         /* the picked band's own response */
+#define OWN_W 1.5f      /* the picked band's own response */
 #define OWN_POINTS 64
 #define FILL_OPA 41     /* 16 % */
 #define TOP_DB 24       /* the widest range; the narrowest is 6 */
@@ -86,6 +87,55 @@ void eqcurve_headroom(const dsp_eq_settings_t *eq, char *buf, size_t n) {
 	snprintf(buf, n, tr("Headroom %s"), g);
 }
 
+/* ---- a curve's ink ------------------------------------------------------------ */
+
+/* An object that shows a mask in its line colour (PROP_LINE), and has the mask. */
+static void ink_event(lv_event_t *e) {
+	lv_obj_t *ink = lv_event_get_current_target_obj(e);
+	lv_draw_buf_t *mask = lv_obj_get_user_data(ink);
+	if (!mask) return;
+	if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+		lv_draw_buf_destroy(mask);
+		return;
+	}
+	lv_area_t at;
+	lv_obj_get_coords(ink, &at);
+	at.x2 = at.x1 + mask->header.w - 1;
+	at.y2 = at.y1 + mask->header.h - 1;
+	lv_draw_image_dsc_t d;
+	lv_draw_image_dsc_init(&d);
+	d.src = mask;
+	d.recolor = lv_obj_get_style_line_color(ink, 0);
+	lv_draw_image(lv_event_get_layer(e), &d, &at);
+}
+
+static lv_obj_t *ink_create(lv_obj_t *box, role_t r) {
+	lv_obj_t *ink = lv_obj_create(box);
+	lv_obj_remove_style_all(ink);
+	lv_obj_remove_flag(ink, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+	style_apply(ink, PROP_LINE, r, 0);
+	lv_obj_add_event_cb(ink, ink_event, LV_EVENT_DRAW_MAIN, NULL);
+	lv_obj_add_event_cb(ink, ink_event, LV_EVENT_DELETE, NULL);
+	return ink;
+}
+
+/* The ink's mask, w by h and empty; false: no memory for it, and it shows nothing. */
+static bool ink_clear(lv_obj_t *ink, int32_t w, int32_t h, aaline_mask_t *m) {
+	lv_draw_buf_t *mask = lv_obj_get_user_data(ink);
+	if (mask && (mask->header.w != w || mask->header.h != h)) {
+		lv_draw_buf_destroy(mask);
+		mask = NULL;
+	}
+	if (!mask) mask = lv_draw_buf_create((uint32_t)w, (uint32_t)h, LV_COLOR_FORMAT_A8, 0);
+	lv_obj_set_user_data(ink, mask);
+	if (!mask) return false;
+	lv_draw_buf_clear(mask, NULL);
+	lv_obj_set_size(ink, w, h);
+	lv_obj_invalidate(ink);
+	*m = (aaline_mask_t){mask->data, (int)w, (int)h, mask->header.stride};
+	return true;
+}
+
 /* ---- the curve ------------------------------------------------------------- */
 
 static const struct {
@@ -95,63 +145,48 @@ static const struct {
 enum { DECADES = sizeof decades / sizeof decades[0], LEVELS = 5 /* the range's ends, halves and 0 dB */ };
 
 typedef struct {
-	lv_obj_t *line, *own, *stem;
+	lv_obj_t *line, *own; /* inks: the curve with its area, and the picked band's */
 	lv_obj_t *level[LEVELS], *mark[DECADES], *name[DECADES]; /* the grid */
 	lv_obj_t *end[2]; /* "+6" and "−6" */
 	lv_obj_t *dot[DSP_EQ_BANDS];
 	int32_t w, h;
 	int range; /* dB from 0 to the ends: 6, 12, 18 or 24 */
 	double hz[EQCURVE_POINTS];
-	lv_point_precise_t pts[EQCURVE_POINTS], own_pts[OWN_POINTS];
 } curve_t;
 
 static int32_t x_of(const curve_t *c, double hz) {
 	return SIDE + (int32_t)lround(log10(hz / 20.0) / 3.0 * (c->w - 1 - 2 * SIDE));
 }
 
-static int32_t y_of(const curve_t *c, double db) {
+static float level_of(const curve_t *c, double db) {
 	if (!(db < c->range)) db = c->range; /* NaN too */
 	if (db < -c->range) db = -c->range;
-	return PAD + (int32_t)lround((c->range - db) / (2 * c->range) * (c->h - FOOT - 1 - 2 * PAD));
+	return PAD + (float)((c->range - db) / (2 * c->range) * (c->h - FOOT - 1 - 2 * PAD));
+}
+
+static int32_t y_of(const curve_t *c, double db) {
+	return (int32_t)lroundf(level_of(c, db));
 }
 
 static void on_delete(lv_event_t *e) {
 	lv_free(lv_event_get_user_data(e));
 }
 
-/* The area between the curve and 0 dB, in columns: one for a run of points at about the same level. */
-static void on_draw(lv_event_t *e) {
-	curve_t *c = lv_event_get_user_data(e);
-	lv_area_t at;
-	lv_obj_get_coords(lv_event_get_current_target_obj(e), &at);
-	lv_draw_rect_dsc_t d;
-	lv_draw_rect_dsc_init(&d);
-	d.bg_color = lv_obj_get_style_line_color(c->line, 0);
-	d.bg_opa = FILL_OPA;
-	int32_t zero = y_of(c, 0);
-	for (int i = 0, k; i + 1 < EQCURVE_POINTS; i = k) {
-		int32_t y = (int32_t)(c->pts[i].y + c->pts[i + 1].y) / 2;
-		for (k = i + 1; k + 1 < EQCURVE_POINTS && LV_ABS((int32_t)c->pts[k + 1].y - y) < 2; k++) {}
-		if (LV_ABS(y - zero) < 2) continue;
-		lv_area_t a = {at.x1 + (int32_t)c->pts[i].x, at.y1 + LV_MIN(y, zero), at.x1 + (int32_t)c->pts[k].x - 1, at.y1 + LV_MAX(y, zero)};
-		lv_draw_rect(lv_event_get_layer(e), &d, &a);
-	}
+/* n levels from 20 Hz to 20 kHz in ink; area: with what lies between them and 0 dB tinted. */
+static void draw_levels(const curve_t *c, lv_obj_t *ink, const double *db, int n, float width, bool area) {
+	float y[EQCURVE_POINTS], x0 = (float)x_of(c, 20), x1 = (float)x_of(c, 20000);
+	aaline_mask_t m;
+	if (!ink_clear(ink, c->w, c->h - FOOT, &m)) return;
+	for (int i = 0; i < n; i++) y[i] = level_of(c, db[i]);
+	aaline_curve(&m, y, n, x0, x1, width);
+	if (area) aaline_fill(&m, y, n, x0, x1, (float)y_of(c, 0), FILL_OPA);
 }
 
-static lv_obj_t *add_line(lv_obj_t *box, const lv_point_precise_t *pts, uint32_t n, int32_t w, role_t r) {
-	lv_obj_t *l = lv_line_create(box);
-	lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
-	style_apply(l, PROP_LINE, r, 0);
-	lv_obj_set_style_line_width(l, w, 0);
-	lv_obj_set_style_line_rounded(l, true, 0);
-	lv_line_set_points(l, pts, n);
-	return l;
-}
-
-/* The grid, and the curve flat, for the height as it is. */
+/* The grid for the height and range as they are; the curve is drawn by the next eqcurve_set. */
 static void place(lv_obj_t *box, curve_t *c) {
 	lv_obj_set_size(box, c->w, c->h);
-	for (int i = 0; i < LEVELS; i++) lv_obj_set_y(c->level[i], y_of(c, c->range - c->range * i / 2.0));
+	for (int i = 0; i < LEVELS; i++)
+		if (c->level[i]) lv_obj_set_y(c->level[i], y_of(c, c->range - c->range * i / 2.0));
 	for (int i = 0; i < 2; i++) {
 		char t[8];
 		snprintf(t, sizeof t, "%s%d", i ? MINUS : "+", c->range);
@@ -159,17 +194,12 @@ static void place(lv_obj_t *box, curve_t *c) {
 		lv_obj_set_y(c->end[i], i ? c->h - FOOT - PAD - lv_font_get_line_height(type_caption) : PAD);
 	}
 	for (int i = 0; i < DECADES; i++) {
-		lv_obj_set_height(c->mark[i], c->h - FOOT - 2 * PAD);
+		if (c->mark[i]) lv_obj_set_height(c->mark[i], c->h - FOOT - 2 * PAD);
 		lv_obj_set_y(c->name[i], c->h - FOOT - 4);
 	}
-	lv_obj_set_size(c->line, c->w, c->h - FOOT);
-	lv_obj_set_size(c->own, c->w, c->h - FOOT);
-	lv_obj_set_height(c->stem, c->h - FOOT - 2 * PAD);
-	for (int i = 0; i < EQCURVE_POINTS; i++) c->pts[i].y = y_of(c, 0);
-	lv_line_set_points(c->line, c->pts, EQCURVE_POINTS);
 }
 
-lv_obj_t *eqcurve_create(lv_obj_t *parent, int32_t w, int32_t h) {
+lv_obj_t *eqcurve_create(lv_obj_t *parent, int32_t w, int32_t h, bool carded) {
 	curve_t *c = lv_malloc_zeroed(sizeof *c);
 	LV_ASSERT_MALLOC(c);
 	c->w = w;
@@ -179,40 +209,35 @@ lv_obj_t *eqcurve_create(lv_obj_t *parent, int32_t w, int32_t h) {
 	lv_obj_remove_style_all(box);
 	lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_set_user_data(box, c);
-	lv_obj_add_event_cb(box, on_draw, LV_EVENT_DRAW_MAIN, c);
 	lv_obj_add_event_cb(box, on_delete, LV_EVENT_DELETE, c);
 
 	for (int i = 0; i < DECADES; i++) {
 		int32_t x = x_of(c, decades[i].hz);
-		c->mark[i] = kit_hairline(box, x, PAD, 1, ROLE_SEP_CARD);
+		if (carded) c->mark[i] = kit_hairline(box, x, PAD, 1, ROLE_SEP_CARD);
 		c->name[i] = kit_label(box, type_caption, ROLE_TEXT_DIM, 60);
 		lv_obj_set_style_text_align(c->name[i], LV_TEXT_ALIGN_CENTER, 0);
 		lv_label_set_text(c->name[i], decades[i].name);
 		lv_obj_set_x(c->name[i], x - 30);
 	}
-	for (int i = 0; i < LEVELS; i++) c->level[i] = kit_hairline(box, SIDE, 0, w - 2 * SIDE, i == LEVELS / 2 ? ROLE_TEXT_FAINT : ROLE_SEP_CARD);
+	for (int i = 0; i < LEVELS; i++)
+		if (carded || i == LEVELS / 2) c->level[i] = kit_hairline(box, SIDE, 0, w - 2 * SIDE, i == LEVELS / 2 ? ROLE_TEXT_FAINT : ROLE_SEP_CARD);
 	for (int i = 0; i < 2; i++) {
 		c->end[i] = kit_label(box, type_caption, ROLE_TEXT_FAINT, SCALE_W);
 		lv_obj_set_style_text_align(c->end[i], LV_TEXT_ALIGN_RIGHT, 0);
 		lv_obj_set_x(c->end[i], w - SIDE - SCALE_W);
 	}
-	for (int i = 0; i < EQCURVE_POINTS; i++) {
-		c->hz[i] = 20.0 * pow(1000.0, (double)i / (EQCURVE_POINTS - 1));
-		c->pts[i].x = x_of(c, c->hz[i]);
-	}
-	for (int i = 0; i < OWN_POINTS; i++) c->own_pts[i].x = c->pts[i * (EQCURVE_POINTS - 1) / (OWN_POINTS - 1)].x;
-	c->stem = kit_hairline(box, 0, PAD, 1, ROLE_TEXT_DIM);
-	c->own = add_line(box, c->own_pts, OWN_POINTS, OWN_W, ROLE_TEXT_DIM);
-	c->line = add_line(box, c->pts, EQCURVE_POINTS, LINE_W, ROLE_CTL);
+	for (int i = 0; i < EQCURVE_POINTS; i++) c->hz[i] = 20.0 * pow(1000.0, (double)i / (EQCURVE_POINTS - 1));
+	c->own = ink_create(box, ROLE_TEXT_DIM);
+	c->line = ink_create(box, ROLE_CTL);
 	for (int i = 0; i < DSP_EQ_BANDS; i++) {
 		lv_obj_t *d = c->dot[i] = lv_obj_create(box);
 		lv_obj_remove_style_all(d);
 		lv_obj_remove_flag(d, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 		lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-		style_apply(d, PROP_BORDER, ROLE_CARD, 0);
+		style_apply(d, PROP_BORDER, carded ? ROLE_CARD : ROLE_BG_GROUPED, 0); /* what is behind it */
 	}
 	place(box, c);
-	eqcurve_set(box, &(dsp_eq_settings_t){0}, -1, true);
+	eqcurve_set(box, &(dsp_eq_settings_t){0}, -1, false, true);
 	return box;
 }
 
@@ -232,9 +257,7 @@ static void place_dot(curve_t *c, int i, double hz, double db, bool picked, bool
 	int32_t edge = picked ? DOT_EDGE : 0;
 	if (lv_obj_get_style_border_width(o, 0) != edge) lv_obj_set_style_border_width(o, edge, 0);
 	style_bg(o, !lit ? ROLE_TEXT_FAINT : picked ? ROLE_CTL_FILL : ROLE_CTL);
-	if (!picked) return;
-	if (lv_obj_get_index(o) != (int32_t)lv_obj_get_child_count(lv_obj_get_parent(o)) - 1) lv_obj_move_foreground(o);
-	lv_obj_set_x(c->stem, x);
+	if (picked && lv_obj_get_index(o) != (int32_t)lv_obj_get_child_count(lv_obj_get_parent(o)) - 1) lv_obj_move_foreground(o);
 }
 
 void eqcurve_refit(lv_obj_t *curve) {
@@ -253,21 +276,18 @@ static void fit(lv_obj_t *curve, curve_t *c, const double *db) {
 	place(curve, c);
 }
 
-void eqcurve_set(lv_obj_t *curve, const dsp_eq_settings_t *eq, int band, bool lit) {
+void eqcurve_set(lv_obj_t *curve, const dsp_eq_settings_t *eq, int band, bool own, bool lit) {
 	curve_t *c = lv_obj_get_user_data(curve);
 	dsp_eq_settings_t on = *eq;
 	on.enabled = true; /* the setting as designed, whatever the master */
 	double db[EQCURVE_POINTS], at[DSP_EQ_BANDS];
 	dsp_eq_response(&on, EQCURVE_RATE, c->hz, db, EQCURVE_POINTS);
 	fit(curve, c, db);
-	for (int i = 0; i < EQCURVE_POINTS; i++) c->pts[i].y = y_of(c, db[i]);
 	style_apply(c->line, PROP_LINE, lit ? ROLE_CTL : ROLE_TEXT_FAINT, 0);
-	lv_line_set_points(c->line, c->pts, EQCURVE_POINTS);
-	lv_obj_invalidate(curve); /* the area under it */
+	draw_levels(c, c->line, db, EQCURVE_POINTS, LINE_W, true);
 
 	for (int i = 0; i < DSP_EQ_BANDS; i++) lv_obj_set_flag(c->dot[i], LV_OBJ_FLAG_HIDDEN, band < 0 || !(eq->bands[i].enabled || i == band));
-	lv_obj_set_flag(c->stem, LV_OBJ_FLAG_HIDDEN, band < 0);
-	lv_obj_set_flag(c->own, LV_OBJ_FLAG_HIDDEN, band < 0 || !eq->bands[band].enabled || !eq->bands[band].gain_tdb);
+	lv_obj_set_flag(c->own, LV_OBJ_FLAG_HIDDEN, band < 0 || !own || !eq->bands[band].enabled || !eq->bands[band].gain_tdb);
 	if (band < 0) return;
 	double hz[DSP_EQ_BANDS];
 	for (int i = 0; i < DSP_EQ_BANDS; i++) hz[i] = LV_MIN(eq->bands[i].hz, MOST_HZ);
@@ -276,34 +296,31 @@ void eqcurve_set(lv_obj_t *curve, const dsp_eq_settings_t *eq, int band, bool li
 	if (lv_obj_has_flag(c->own, LV_OBJ_FLAG_HIDDEN)) return;
 	for (int i = 0; i < DSP_EQ_BANDS; i++) on.bands[i].enabled = i == band;
 	double own_hz[OWN_POINTS];
-	for (int i = 0; i < OWN_POINTS; i++) own_hz[i] = c->hz[i * (EQCURVE_POINTS - 1) / (OWN_POINTS - 1)];
+	for (int i = 0; i < OWN_POINTS; i++) own_hz[i] = 20.0 * pow(1000.0, (double)i / (OWN_POINTS - 1));
 	dsp_eq_response(&on, EQCURVE_RATE, own_hz, db, OWN_POINTS);
-	for (int i = 0; i < OWN_POINTS; i++) c->own_pts[i].y = y_of(c, db[i]);
-	lv_line_set_points(c->own, c->own_pts, OWN_POINTS);
+	draw_levels(c, c->own, db, OWN_POINTS, OWN_W, false);
 }
 
 /* ---- a setting's small line -------------------------------------------------- */
 
 lv_obj_t *eqcurve_spark(lv_obj_t *parent, int32_t w, int32_t h, const dsp_eq_settings_t *eq) {
-	lv_point_precise_t *pts = lv_malloc(SPARK_POINTS * sizeof *pts);
-	LV_ASSERT_MALLOC(pts);
 	dsp_eq_settings_t on = *eq;
 	on.enabled = true;
 	double hz[SPARK_POINTS], db[SPARK_POINTS];
+	float y[SPARK_POINTS];
 	for (int i = 0; i < SPARK_POINTS; i++) hz[i] = 20.0 * pow(1000.0, (double)i / (SPARK_POINTS - 1));
 	dsp_eq_response(&on, EQCURVE_RATE, hz, db, SPARK_POINTS);
 	for (int i = 0; i < SPARK_POINTS; i++) {
 		double v = !(db[i] < SPARK_DB) ? SPARK_DB : db[i] < -SPARK_DB ? -SPARK_DB : db[i];
-		pts[i].x = 2 + i * (w - 5) / (SPARK_POINTS - 1);
-		pts[i].y = 2 + (int32_t)lround((SPARK_DB - v) / (2 * SPARK_DB) * (h - 5));
+		y[i] = 2 + (float)((SPARK_DB - v) / (2 * SPARK_DB) * (h - 5));
 	}
 	lv_obj_t *box = lv_obj_create(parent);
 	lv_obj_remove_style_all(box);
 	lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_set_size(box, w, h);
 	kit_hairline(box, 0, h / 2, w, ROLE_SEP_CARD);
-	lv_obj_t *l = add_line(box, pts, SPARK_POINTS, LINE_W, ROLE_TEXT_DIM);
-	lv_obj_add_event_cb(l, on_delete, LV_EVENT_DELETE, pts);
+	aaline_mask_t m;
+	if (ink_clear(ink_create(box, ROLE_TEXT_DIM), w, h, &m)) aaline_curve(&m, y, SPARK_POINTS, 2, (float)(w - 3), LINE_W);
 	return box;
 }
 

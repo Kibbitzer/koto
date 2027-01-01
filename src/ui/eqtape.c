@@ -15,11 +15,8 @@
 #define TICK_MID 16
 #define TICK_MAJOR 24
 #define NEEDLE_W 4
-#define NEEDLE_OVER 4 /* past the longest tick, above and below */
-#define BAR_H 4       /* from 0 dB to the needle, under the ticks */
-#define BAR_GAP 8
-#define BAR_SIDE 20   /* it stops this far from the sides */
-#define EDGE 90       /* the ticks fade out over this at the sides */
+#define NEEDLE_OVER 6 /* past the longest tick, above and below */
+#define EDGE 90       /* the ticks fade out over this at the sides, or over a fifth of a narrower scale */
 
 /* ---- the scales -------------------------------------------------------------- */
 
@@ -136,29 +133,29 @@ typedef struct {
 	lv_draw_label_dsc_t label;
 } draw_t;
 
-/* A mark at place x, faded towards the sides; name: a major one's. */
+/* A mark at place x, faded towards the sides; name: a major one's ("": it stands as tall, with none). */
 static void mark(draw_t *d, int32_t x, int32_t h, const char *name) {
-	int32_t dx = x - t.pos, edge = d->w / 2 - LV_ABS(dx);
+	int32_t dx = x - t.pos, edge = d->w / 2 - LV_ABS(dx), fade = LV_MIN(EDGE, d->w / 5);
 	if (edge <= 0) return;
-	lv_opa_t opa = edge >= EDGE ? LV_OPA_COVER : (lv_opa_t)(edge * 255 / EDGE);
+	lv_opa_t opa = edge >= fade ? LV_OPA_COVER : (lv_opa_t)(edge * 255 / fade);
 	d->tick.bg_opa = name ? opa : opa / 2;
 	int32_t left = d->mid + dx - 1, y = d->at.y1 + TICK_Y + TICK_MAJOR - h;
 	lv_area_t a = {left, y, left + 1, y + h - 1};
 	lv_draw_rect(d->layer, &d->tick, &a);
-	if (!name) return;
+	if (!name || !*name) return;
 	d->label.opa = opa;
 	d->label.text = name;
 	lv_area_t l = {left - 40, d->at.y1 + LABEL_Y, left + 41, d->at.y1 + LABEL_Y + lv_font_get_line_height(type_caption) - 1};
 	lv_draw_label(d->layer, &d->label, &l);
 }
 
-/* A mark each half dB, or each 0.2 dB with the halves left out, a dB's named. */
+/* A mark each half dB, every second dB named, or each 0.2 dB with the halves left out, every dB named. */
 static void draw_gain(draw_t *d) {
 	int by = t.scale == EQTAPE_HALF_DB ? 5 : 2, reach = d->w * 10 / (2 * EQTAPE_DB), v0 = eqtape_lo(t.scale) + t.pos * 10 / EQTAPE_DB;
 	for (int v = floor_div(v0 - reach, by) * by; v <= v0 + reach; v += by) {
 		if (v < eqtape_lo(t.scale) || v > eqtape_hi(t.scale)) continue;
-		char name[16];
-		snprintf(name, sizeof name, "%s%d", v < 0 ? "\xe2\x88\x92" : v ? "+" : "", LV_ABS(v) / 10);
+		char name[16] = "";
+		if (by == 2 || v % 20 == 0) snprintf(name, sizeof name, "%s%d", v < 0 ? "\xe2\x88\x92" : v ? "+" : "", LV_ABS(v) / 10);
 		mark(d, eqtape_x(t.scale, v), v % 10 ? by == 5 ? TICK_MID : TICK_MINOR : TICK_MAJOR, v % 10 ? NULL : name);
 	}
 }
@@ -197,12 +194,7 @@ static void on_draw(lv_event_t *e) {
 	d.tick.bg_opa = LV_OPA_COVER;
 	d.tick.radius = LV_RADIUS_CIRCLE;
 	int32_t foot = d.at.y1 + TICK_Y + TICK_MAJOR, x = d.mid - NEEDLE_W / 2;
-	if (!is_log(t.scale)) {
-		int32_t zero = d.mid + LV_CLAMP(BAR_SIDE - d.w / 2, eqtape_x(t.scale, 0) - t.pos, d.w / 2 - BAR_SIDE);
-		lv_area_t bar = {LV_MIN(zero, d.mid), foot + BAR_GAP, LV_MAX(zero, d.mid), foot + BAR_GAP + BAR_H - 1};
-		if (zero != d.mid) lv_draw_rect(d.layer, &d.tick, &bar);
-	}
-	lv_area_t needle = {x, d.at.y1 + TICK_Y - NEEDLE_OVER, x + NEEDLE_W - 1, foot + BAR_GAP + BAR_H - 1};
+	lv_area_t needle = {x, d.at.y1 + TICK_Y - NEEDLE_OVER, x + NEEDLE_W - 1, foot + NEEDLE_OVER - 1};
 	lv_draw_rect(d.layer, &d.tick, &needle);
 }
 

@@ -29,6 +29,15 @@
 - A search that starts with "The" or "A" no longer brings up everything with the rest of it
   somewhere in the name.
 
+### Equalizer
+- The page for editing a preset is simpler: a larger curve, the bands in one card with only their
+  frequencies, and one scale for the value you are changing. Tap **EQ on** at the top to hear the
+  music without it.
+- A parametric preset shows only the bands it uses. Tap **+** to add one, and hold a frequency to
+  remove it. Tap **Frequency**, **Gain** or **Q** to move it with the scale, and tap it again to type
+  a value.
+- The curves are smooth lines, without steps or bumps.
+
 ### Library
 - Switching between the list and the grid keeps your place, in Audiobooks, Finished and on an
   artist's page, instead of going back to the top.

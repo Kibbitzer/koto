@@ -37,7 +37,7 @@ typedef struct {
 } eqtape_hold_t;
 int32_t eqtape_drag(eqtape_scale_t s, int32_t pos, int32_t move, eqtape_hold_t *hold);
 
-/* One at a time (the editor's). changed(v): a drag took it to v. */
+/* One at a time (the editor's), of any width (lv_obj_set_size). changed(v): a drag took it to v. */
 lv_obj_t *eqtape_create(lv_obj_t *parent, int32_t w, int32_t h, void (*changed)(int v));
 /* The scale and the value under the needle: at once on another scale or with slide false, else it slides there. Nothing
  * for what a drag has just told. */

@@ -1820,11 +1820,6 @@ msgstr ""
 msgid "Files"
 msgstr ""
 
-#. TR: one of a parametric EQ's ten filters; %d is its number, 1 to 10
-#, c-format
-msgid "Filter %d"
-msgstr ""
-
 #, c-format
 msgid "Filter %ld: %s not supported"
 msgstr ""

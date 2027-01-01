@@ -18,6 +18,7 @@
 #include "src/library/thumb.h"
 #include "src/ui/azstrip.h"
 #include "src/ui/cplogic.h"
+#include "src/ui/aaline.h"
 #include "src/ui/eqcurve.h"
 #include "src/ui/eqtape.h"
 #include "src/ui/bookprog.h"
@@ -348,6 +349,55 @@ static void test_fmt_counts(void) {
 
 /* The equalizer's scales: every step is a place of its own on the tape, wide enough to stop at, and the way from one
  * end to the other and back is by the same steps. */
+/* A column's ink, in pixels. */
+static float aaline_column(const uint8_t *px, int w, int h, int x) {
+	int sum = 0;
+	for (int y = 0; y < h; y++) sum += px[y * w + x];
+	return (float)sum / 255;
+}
+
+static void test_aaline(void) {
+	enum { W = 40, H = 20 };
+	uint8_t px[W * H];
+	aaline_mask_t m = {px, W, H, W};
+	/* A level line has its width in ink at any place between two rows, and its middle there. */
+	for (int k = 0; k <= 10; k++) {
+		float at = 9 + (float)k / 10, y[4] = {at, at, at, at}, mid = 0;
+		memset(px, 0, sizeof px);
+		aaline_curve(&m, y, 4, 5, 34, 3);
+		CHECK(fabsf(aaline_column(px, W, H, 20) - 3) < 0.03f);
+		for (int r = 0; r < H; r++) mid += (float)(r * px[r * W + 20]) / 255 / 3;
+		CHECK(fabsf(mid - at) < 0.05f);
+		CHECK(aaline_column(px, W, H, 2) == 0 && aaline_column(px, W, H, 37) == 0); /* past its round ends */
+	}
+	/* A slope moves its ink a little each column: no steps, no bumps. */
+	float slope[5] = {5, 6, 7, 8, 9}, last = 0;
+	memset(px, 0, sizeof px);
+	aaline_curve(&m, slope, 5, 0, W - 1, 3);
+	for (int x = 3; x < W - 3; x++) {
+		float ink = aaline_column(px, W, H, x), mid = 0;
+		for (int r = 0; r < H; r++) mid += (float)(r * px[r * W + x]) / 255 / ink;
+		CHECK(fabsf(ink - 3) < 0.1f);
+		CHECK(x == 3 || (mid - last > 0.03f && mid - last < 0.18f)); /* 4 rows in 39 columns */
+		last = mid;
+	}
+	/* The area from the line to the level, either way; under the line it changes nothing. */
+	float up[2] = {4.5f, 4.5f};
+	memset(px, 0, sizeof px);
+	aaline_fill(&m, up, 2, 5, 34, 10, 51);
+	CHECK(px[7 * W + 20] == 51 && px[3 * W + 20] == 0 && px[12 * W + 20] == 0 && px[7 * W + 4] == 0 && px[7 * W + 35] == 0);
+	CHECK(px[10 * W + 20] > 20 && px[10 * W + 20] < 31); /* half of the level's own row */
+	memset(px, 0, sizeof px);
+	aaline_fill(&m, (float[]){15, 15}, 2, 5, 34, 10, 51);
+	CHECK(px[12 * W + 20] == 51 && px[8 * W + 20] == 0);
+	memset(px, 255, sizeof px);
+	aaline_fill(&m, up, 2, 5, 34, 10, 51);
+	CHECK(px[7 * W + 20] == 255);
+	/* Past the mask on every side: cut there (the sanitizer looks on). */
+	aaline_curve(&m, (float[]){-30, 50, -30}, 3, -10, W + 10, 5);
+	aaline_fill(&m, (float[]){-30, 50, -30}, 3, -10, W + 10, 60, 51);
+}
+
 static void test_eqtape_scales(void) {
 	static const eqtape_scale_t all[] = {EQTAPE_HALF_DB, EQTAPE_GAIN, EQTAPE_HZ, EQTAPE_Q};
 	for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
@@ -2392,6 +2442,7 @@ void run_ui_pure_tests(void) {
 	RUN(test_eqtape_scales);
 	RUN(test_eqtape_off_step);
 	RUN(test_eqtape_hold);
+	RUN(test_aaline);
 	RUN(test_eq_fmt_short);
 	RUN(test_fmt_book_title);
 	RUN(test_fmt_lines_and_truncation);

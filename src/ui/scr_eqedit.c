@@ -23,36 +23,43 @@
 #define CARD_X 16
 #define CARD_W 448
 #define GAP 10
-/* The curve's card: from under the bar to the cells, its head over the plot. */
+/* The curve, on the page itself: from under the bar to the cells, the EQ's switch over the plot. */
+#define CURVE_X 8
+#define CURVE_W (480 - 2 * CURVE_X)
 #define CURVE_Y (KIT_TOPBAR_H + 2)
-#define HEAD_H 52
-#define HEAD_PAD 16
-#define SW_H 38 /* the switch's pill, its target KIT_TOUCH_MIN */
+#define HEAD_H 40
+#define SW_H 38 /* the switch's pill, its target KIT_TOUCH_MIN from the curve's top */
+#define SW_Y 2
 #define SW_PAD 14
 #define SW_DOT 10
 #define SW_GAP 8
-/* The bands: two rows of five. */
+/* The bands: two rows of five on one card. */
 #define COLS 5
-#define CELL_W 83
+#define CELL_W 88
 #define CELL_H KIT_TOUCH_MIN
-#define CELL_GAP 8
-#define CELL_R 14
-#define CELL_PAD 10
-#define CELLS_H (2 * CELL_H + CELL_GAP)
-/* The control's card. */
+#define CELLS_PAD 4
+#define CELL_R (KIT_R_CARD - CELLS_PAD)
+#define CELLS_H (2 * CELL_H + 2 * CELLS_PAD)
+/* The control's card: a filter's four things over a minus, the scale and a plus; or a graphic band's gain between the
+ * two, over the scale. */
 #define PAD 6
-#define TAB_W ((CARD_W - 2 * PAD) / T_COUNT)
 #define TAB_H 66
 #define TAB_R 14
-#define ROW_H 84
-#define STEP_W 92
+#define CARET_W 12
+#define CARET_GAP 6
 #define STEP_H 74
 #define TAPE_H 74
-#define CTL_H (ROW_H + TAPE_H)
+#define F_STEP_W 72 /* a filter's */
+#define F_TAPE_X (PAD + F_STEP_W + 8)
+#define F_PANEL_H (3 * PAD + TAB_H + STEP_H)
+#define STEP_W 92 /* a graphic band's */
 #define STEP_INSET 8
+#define ROW_H 84
+#define G_PANEL_H (ROW_H + TAPE_H + PAD)
 #define NUM_W (CARD_W - 2 * (STEP_INSET + STEP_W + 8)) /* the value, between the two */
-#define PENCIL_GAP 4
-#define CAPTION_W (NUM_W - 2 * (24 + PENCIL_GAP))
+#define PENCIL_W 24
+#define PENCIL_GAP 2
+#define CAPTION_W (NUM_W - 2 * (PENCIL_W + PENCIL_GAP))
 #define FIRST_GRAPHIC 5 /* 1 kHz: picked until another is */
 #define HOLD_FAST 12    /* a held minus or plus: this many steps, then HOLD_BY at a time */
 #define HOLD_BY 5
@@ -71,23 +78,17 @@ enum { TYPES = 4 }; /* Off, then the three of dsp_eq_type_t */
 
 static const char *const tab_names[T_COUNT] = {TR_MARK("Type"), TR_MARK("Frequency"), TR_MARK("Gain"), TR_MARK("Q")};
 static const char *const type_names[3] = {TR_MARK("Peak"), TR_MARK("Low shelf"), TR_MARK("High shelf")};
-/* A type's response as a small line. */
-#define SHAPE_W 20
-#define SHAPE_H 12
-static const lv_point_precise_t shapes[3][6] = {
-	{{1, 10}, {5, 10}, {8, 2}, {11, 2}, {14, 10}, {18, 10}},
-	{{1, 2}, {3, 2}, {6, 2}, {13, 10}, {15, 10}, {18, 10}},
-	{{1, 10}, {3, 10}, {6, 10}, {13, 2}, {15, 2}, {18, 2}},
-};
+static const int32_t tab_w[T_COUNT] = {138, 128, 98, 72}; /* the card's width less its padding */
+static const lv_point_precise_t caret[3] = {{1, 1}, {6, 6}, {11, 1}};
 
 static struct {
 	nav_screen_t scr;
 	lv_obj_t *header;
-	lv_obj_t *card, *curve, *headroom; /* the curve's card */
+	lv_obj_t *top, *curve; /* the curve and the switch over it */
 	lv_obj_t *sw, *sw_dot, *sw_text;
-	lv_obj_t *cells, *cell[DSP_EQ_BANDS], *hz[DSP_EQ_BANDS], *gain[DSP_EQ_BANDS], *shape[DSP_EQ_BANDS];
-	lv_obj_t *panel, *tabs, *tab[T_COUNT], *tab_value[T_COUNT]; /* the control's card */
-	lv_obj_t *ctl, *caption, *pencil, *num, *types, *type[TYPES];
+	lv_obj_t *cells, *cell[DSP_EQ_BANDS], *hz[DSP_EQ_BANDS], *add; /* the bands' card; add: the next filter */
+	lv_obj_t *panel, *tabs, *tab[T_COUNT], *tab_name[T_COUNT], *tab_value[T_COUNT], *tab_pencil[T_COUNT], *caret; /* the control's card */
+	lv_obj_t *step[2], *tape, *mid, *caption, *pencil, *num;
 	lv_obj_t *typing, *type_name, *ta, *unit, *hint; /* the field over the cells, hidden until something is typed */
 	keyboard_t *kb;
 	bool renaming; /* the field's text is the name, not a value */
@@ -97,7 +98,7 @@ static struct {
 	dsp_eq_settings_t eq;
 	int slot[DSP_EQ_BANDS]; /* the band each cell shows */
 	int cur;                /* the cell picked */
-	tab_t what;             /* what the control moves */
+	tab_t what;             /* what the control moves; never T_TYPE, which has a sheet */
 	int held;               /* the steps of a held minus or plus */
 	bool unsent;
 	lv_timer_t *send;
@@ -127,9 +128,6 @@ static void send_now(void) {
 	ed.unsent = false;
 	const ui_actions_t *a = ui_actions();
 	if (ed.known && a && a->eq_edit) a->eq_edit(ed.id, &ed.eq);
-	char t[96];
-	eqcurve_headroom(&ed.eq, t, sizeof t);
-	kit_label_set(ed.headroom, t);
 }
 
 static void on_send(lv_timer_t *t) {
@@ -155,9 +153,14 @@ static void send_soon(void) {
 	ed.send = lv_timer_create(on_send, EQ_SEND_MS, NULL);
 }
 
-/* A filter's place in the cells: by frequency, those never used (off, at 0 dB) last. */
+/* A filter that is off at 0 dB is not used: it has no cell until it is added. */
+static bool in_use(const dsp_eq_band_t *b) {
+	return ed.graphic || b->enabled || b->gain_tdb;
+}
+
+/* A filter's place in the cells: by frequency, those not used last. */
 static int sort_key(const dsp_eq_band_t *b) {
-	return b->hz + (!b->enabled && !b->gain_tdb ? 1 << 16 : 0);
+	return b->hz + (in_use(b) ? 0 : 1 << 16);
 }
 
 static void sort_cells(void) {
@@ -190,27 +193,28 @@ static void value_text(int v, char *buf, size_t n) {
 
 /* ---- painting ----------------------------------------------------------------- */
 
-static void set_shape(lv_obj_t *line, dsp_eq_type_t type, role_t r) {
-	const lv_point_precise_t *p = shapes[type];
-	if (lv_line_get_points(line) != p) lv_line_set_points(line, p, 6);
-	style_apply(line, PROP_LINE, r, 0);
-}
-
 static void paint_cell(int i) {
 	const dsp_eq_band_t *b = &ed.eq.bands[ed.slot[i]];
 	bool on = i == ed.cur;
 	char t[24];
 	eq_fmt_hz_short(b->hz, t, sizeof t);
 	kit_label_set(ed.hz[i], t);
-	if (b->enabled) eq_fmt_gain_short(b->gain_tdb, t, sizeof t);
-	kit_label_set(ed.gain[i], b->enabled ? t : trc("switch", "Off"));
-	role_t dim = on ? ROLE_ON_CTL : b->enabled ? ROLE_TEXT_DIM : ROLE_TEXT_FAINT;
-	style_text(ed.hz[i], NULL, dim);
-	style_text(ed.gain[i], NULL, on ? ROLE_ON_CTL : b->enabled ? ROLE_TEXT : ROLE_TEXT_FAINT);
-	style_pressable(ed.cell[i], on ? ROLE_CTL_FILL : ROLE_CARD, on ? ROLE_CTL_PRESSED : ROLE_PRESSED);
-	bool shelf = !ed.graphic && b->type != DSP_EQ_PEAK;
-	lv_obj_set_flag(ed.shape[i], LV_OBJ_FLAG_HIDDEN, !shelf);
-	if (shelf) set_shape(ed.shape[i], b->type, dim);
+	style_text(ed.hz[i], NULL, on ? ROLE_ON_CTL : b->enabled ? ROLE_TEXT : ROLE_TEXT_FAINT);
+	if (on) style_pressable(ed.cell[i], ROLE_CTL_FILL, ROLE_CTL_PRESSED);
+	else style_press_only(ed.cell[i], ROLE_PRESSED);
+}
+
+/* The cells of the bands in use and the one picked, one after another, then the plus while there is another filter. */
+static void place_cells(void) {
+	int n = 0;
+	for (int i = 0; i <= DSP_EQ_BANDS; i++) {
+		bool plus = i == DSP_EQ_BANDS, shown = plus ? !ed.graphic && n < DSP_EQ_BANDS : i == ed.cur || in_use(&ed.eq.bands[ed.slot[i]]);
+		lv_obj_t *o = plus ? ed.add : ed.cell[i];
+		lv_obj_set_flag(o, LV_OBJ_FLAG_HIDDEN, !shown);
+		if (!shown) continue;
+		lv_obj_set_pos(o, CELLS_PAD + n % COLS * CELL_W, CELLS_PAD + n / COLS * CELL_H);
+		n++;
+	}
 }
 
 static int type_choice(void) {
@@ -232,52 +236,70 @@ static void set_fitting(lv_obj_t *l, const char *t, const lv_font_t *font, const
 	kit_label_set(l, t);
 }
 
+/* l (its text set) and what stands w wide after it, together in the middle of all; l is cut where they do not fit. */
+static void centre_pair(lv_obj_t *l, const lv_font_t *font, lv_obj_t *after, int32_t w, int32_t gap, int32_t all, const char *t) {
+	int32_t lw = LV_MIN(text_w(t, font), all - 4 - w - gap), x = (all - lw - gap - w) / 2;
+	lv_obj_set_width(l, lw);
+	lv_obj_align(l, LV_ALIGN_TOP_LEFT, x, lv_obj_get_style_y(l, 0));
+	lv_obj_align_to(after, l, LV_ALIGN_OUT_RIGHT_MID, gap, 0);
+}
+
 static void paint_tabs(void) {
 	char t[24];
 	for (int i = 0; i < T_COUNT; i++) {
 		if (i == T_HZ) eq_fmt_hz(band()->hz, t, sizeof t);
 		else if (i == T_GAIN) eq_fmt_gain(band()->gain_tdb, t, sizeof t);
 		else if (i == T_Q) eq_fmt_q(band()->q_x100, t, sizeof t);
-		set_fitting(ed.tab_value[i], i == T_TYPE ? type_text(type_choice()) : t, type_secondary, type_caption, TAB_W - 4);
-		if (i == (int)ed.what) style_bg(ed.tab[i], ROLE_PRESSED);
+		if (i == T_TYPE) {
+			const char *type = type_text(type_choice());
+			set_fitting(ed.tab_value[i], type, type_secondary, type_caption, tab_w[i] - 4 - CARET_W - CARET_GAP);
+			centre_pair(ed.tab_value[i], lv_obj_get_style_text_font(ed.tab_value[i], 0), ed.caret, CARET_W, CARET_GAP, tab_w[i], type);
+			continue;
+		}
+		set_fitting(ed.tab_value[i], t, type_secondary, type_caption, tab_w[i] - 4);
+		bool on = i == (int)ed.what;
+		if (on) style_pressable(ed.tab[i], ROLE_PRESSED, ROLE_KEY_DOWN);
 		else style_press_only(ed.tab[i], ROLE_PRESSED);
-	}
-	for (int i = 0; i < TYPES; i++) {
-		bool on = i == type_choice();
-		style_pressable(ed.type[i], on ? ROLE_CTL_FILL : ROLE_PRESSED, on ? ROLE_CTL_PRESSED : ROLE_KEY_DOWN);
-		style_text(lv_obj_get_child(ed.type[i], 0), NULL, on ? ROLE_ON_CTL : ROLE_TEXT);
-		if (i) set_shape(lv_obj_get_child(ed.type[i], 1), (dsp_eq_type_t)(i - 1), on ? ROLE_ON_CTL : ROLE_TEXT_DIM);
+		lv_obj_set_flag(ed.tab_pencil[i], LV_OBJ_FLAG_HIDDEN, !on);
+		if (on) {
+			centre_pair(ed.tab_name[i], type_caption, ed.tab_pencil[i], PENCIL_W, PENCIL_GAP, tab_w[i], tr(tab_names[i]));
+		} else {
+			lv_obj_set_width(ed.tab_name[i], tab_w[i] - 4);
+			lv_obj_align(ed.tab_name[i], LV_ALIGN_TOP_LEFT, 2, lv_obj_get_style_y(ed.tab_name[i], 0));
+		}
 	}
 }
 
 /* The control: the value picked; slide: the scale moves to it. */
 static void paint_ctl(bool slide) {
-	if (!ed.graphic) paint_tabs();
-	bool types = !ed.graphic && ed.what == T_TYPE;
-	lv_obj_set_flag(ed.types, LV_OBJ_FLAG_HIDDEN, !types);
-	lv_obj_set_flag(ed.ctl, LV_OBJ_FLAG_HIDDEN, types);
-	if (types) return;
+	eqtape_set(scale(), value(), slide);
+	if (!ed.graphic) {
+		paint_tabs();
+		return;
+	}
 	char t[48];
-	if (ed.graphic) eq_fmt_hz(band()->hz, t, sizeof t);
-	/* TR: one of a parametric EQ's ten filters; %d is its number, 1 to 10 */
-	else snprintf(t, sizeof t, tr("Filter %d"), ed.cur + 1);
+	eq_fmt_hz(band()->hz, t, sizeof t);
 	kit_label_set(ed.caption, t);
 	lv_obj_set_width(ed.caption, LV_MIN(text_w(t, type_caption), CAPTION_W));
 	lv_obj_align_to(ed.pencil, ed.caption, LV_ALIGN_OUT_RIGHT_MID, PENCIL_GAP, 0);
 	value_text(value(), t, sizeof t);
 	set_fitting(ed.num, t, type_display, type_title, NUM_W);
-	eqtape_set(scale(), value(), slide);
 }
 
 static void paint_curve(void) {
-	eqcurve_set(ed.curve, &ed.eq, ed.slot[ed.cur], ed.on);
+	eqcurve_set(ed.curve, &ed.eq, ed.slot[ed.cur], !ed.graphic, ed.on);
 }
 
 static void paint_switch(void) {
 	/* TR: the equalizer is on: the button that turns it off and on to compare */
-	kit_label_set(ed.sw_text, ed.on ? tr("EQ on") : ed.used ? tr("EQ off") :
+	const char *t = ed.on ? tr("EQ on") : ed.used ? tr("EQ off") :
 		/* TR: the equalizer setting shown is not the one chosen: the same button, which chooses it */
-		tr("Not in use"));
+		tr("Not in use");
+	int32_t w = text_w(t, type_secondary), all = 2 * SW_PAD + SW_DOT + SW_GAP + w;
+	kit_label_set(ed.sw_text, t);
+	lv_obj_set_width(ed.sw_text, w);
+	lv_obj_set_width(ed.sw, all);
+	lv_obj_set_x(ed.sw, 480 - CARD_X - all);
 	style_text(ed.sw_text, NULL, ed.on ? ROLE_TEXT : ROLE_TEXT_DIM);
 	style_bg(ed.sw_dot, ed.on ? ROLE_CTL_FILL : ROLE_TEXT_FAINT);
 }
@@ -293,6 +315,7 @@ static void read_state(void) {
 
 static void paint(void) {
 	for (int i = 0; i < DSP_EQ_BANDS; i++) paint_cell(i);
+	place_cells();
 	paint_ctl(false);
 	paint_curve();
 }
@@ -338,21 +361,81 @@ static void on_cell(lv_event_t *e) {
 	ed.cur = i;
 	paint_cell(was);
 	paint_cell(i);
+	place_cells(); /* the one left may be out of use by now */
 	paint_ctl(false);
 	paint_curve();
 }
 
-static void on_tab(lv_event_t *e) {
-	ed.what = (tab_t)(intptr_t)lv_event_get_user_data(e);
-	paint_ctl(false);
+/* The plus: the next filter not in use comes on, flat, and is picked. In a setting with none in use the one shown comes
+ * on too: it stays beside the new one. */
+static void on_add(lv_event_t *e) {
+	(void)e;
+	if (!ed.known) return;
+	bool none = true;
+	int next = -1;
+	for (int i = DSP_EQ_BANDS - 1; i >= 0; i--) {
+		if (in_use(&ed.eq.bands[ed.slot[i]])) none = false;
+		else if (i != ed.cur) next = i;
+	}
+	if (next < 0) return;
+	if (none) band()->enabled = true;
+	ed.cur = next;
+	band()->enabled = true;
+	ed.what = T_GAIN;
+	paint();
+	send_soon();
 }
 
-static void on_type(lv_event_t *e) {
-	int i = (int)(intptr_t)lv_event_get_user_data(e);
-	if (!ed.known || i == type_choice()) return;
-	band()->enabled = i > 0; /* off keeps the type */
-	if (i) band()->type = (dsp_eq_type_t)(i - 1);
+/* The filter picked goes out of use, its gain with it, and the next one in use (or, after the last, the one before) is
+ * picked. With no other in use it stays as the one shown, off. */
+static void on_remove(void *ud, int choice) {
+	(void)ud;
+	if (!ed.known || ed.graphic || choice != 0) return;
+	int next = -1;
+	for (int i = 0; i < DSP_EQ_BANDS; i++)
+		if (i != ed.cur && in_use(&ed.eq.bands[ed.slot[i]]) && next < ed.cur) next = i;
+	band()->enabled = false;
+	band()->gain_tdb = 0;
+	if (next >= 0) ed.cur = next;
+	eqcurve_refit(ed.curve);
+	paint();
+	send_soon();
+}
+
+/* A filter's cell held: it is picked, and a sheet can take it out. */
+static void on_cell_held(lv_event_t *e) {
+	if (!ed.known || ed.graphic) return;
+	on_cell(e);
+	if (!in_use(band())) return;
+	char hz[24];
+	eq_fmt_hz(band()->hz, hz, sizeof hz);
+	const sheet_row_t row = {.kind = SHEET_ROW_ACTION, .text = tr("Remove"), .icon = ICON_TRASH, .red = true};
+	sheet_open_rows(hz, &row, 1, on_remove, NULL);
+}
+
+static void on_type(void *ud, int choice) {
+	(void)ud;
+	if (!ed.known || choice < 0 || choice == type_choice()) return;
+	band()->enabled = choice > 0; /* off keeps the type */
+	if (choice) band()->type = (dsp_eq_type_t)(choice - 1);
 	changed(false);
+}
+
+static void type_value(void);
+
+/* A tap picks what the control moves; on the one picked it types the value. The type has a sheet. */
+static void on_tab(lv_event_t *e) {
+	tab_t i = (tab_t)(intptr_t)lv_event_get_user_data(e);
+	if (i == T_TYPE) {
+		sheet_row_t rows[TYPES];
+		for (int k = 0; k < TYPES; k++) rows[k] = (sheet_row_t){.kind = SHEET_ROW_CHECK, .text = type_text(k), .checked = k == type_choice()};
+		if (ed.known) sheet_open_rows(tr(tab_names[T_TYPE]), rows, TYPES, on_type, NULL);
+	} else if (i == ed.what) {
+		type_value();
+	} else {
+		ed.what = i;
+		paint_ctl(false);
+	}
 }
 
 /* The EQ off and on again, to hear the difference; a setting not in use is put to use. */
@@ -462,19 +545,24 @@ static void type_open(bool rename, const char *label, const char *text, const ch
 	typing_show(true);
 }
 
-/* A tap on the value. */
-static void on_num(lv_event_t *e) {
-	(void)e;
+static void type_value(void) {
 	if (!ed.known) return;
-	char now[24], label[96];
+	char now[24], hz[24], label[96];
 	int by = ed.graphic ? eqtape_step(EQTAPE_HALF_DB, 0) : 1;
 	sheet_typed_text(value() / by, typed_scale(), now, sizeof now);
-	snprintf(label, sizeof label, "%s \xc2\xb7 %s", lv_label_get_text(ed.caption), tr(tab_names[ed.what]));
+	eq_fmt_hz(band()->hz, hz, sizeof hz);
+	snprintf(label, sizeof label, "%s \xc2\xb7 %s", hz, tr(tab_names[ed.what]));
 	type_open(false, label, "", now, ed.what == T_HZ ? "Hz" : ed.what == T_Q ? "" : "dB");
 }
 
+/* A tap on a graphic band's value. */
+static void on_num(lv_event_t *e) {
+	(void)e;
+	type_value();
+}
+
 /* A tap over the field: as it was. */
-static void on_card(lv_event_t *e) {
+static void on_top(lv_event_t *e) {
 	(void)e;
 	typing_show(false);
 }
@@ -538,17 +626,23 @@ static void on_more(lv_event_t *e) {
 /* The cells and the control end where the page's content does; the curve has what is left over them, or over the field. */
 static void layout(void) {
 	int32_t bottom = kit_content_bottom() - KIT_STATUS_H;
-	int32_t top = ed.graphic ? 0 : PAD + TAB_H, panel_h = top + CTL_H + PAD;
+	int32_t panel_h = ed.graphic ? G_PANEL_H : F_PANEL_H, step_w = ed.graphic ? STEP_W : F_STEP_W, inset = ed.graphic ? STEP_INSET : PAD;
+	int32_t step_y = ed.graphic ? STEP_INSET : 2 * PAD + TAB_H;
 	lv_obj_set_flag(ed.tabs, LV_OBJ_FLAG_HIDDEN, ed.graphic);
+	lv_obj_set_flag(ed.mid, LV_OBJ_FLAG_HIDDEN, !ed.graphic);
 	lv_obj_set_pos(ed.panel, CARD_X, bottom - panel_h);
 	lv_obj_set_height(ed.panel, panel_h);
-	lv_obj_set_y(ed.ctl, top);
-	lv_obj_set_y(ed.types, top);
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_width(ed.step[i], step_w);
+		lv_obj_set_pos(ed.step[i], i ? CARD_W - inset - step_w : inset, step_y);
+	}
+	lv_obj_set_width(ed.tape, ed.graphic ? CARD_W : CARD_W - 2 * F_TAPE_X);
+	lv_obj_set_pos(ed.tape, ed.graphic ? 0 : F_TAPE_X, ed.graphic ? ROW_H : step_y);
 	int32_t cells_y = bottom - panel_h - GAP - CELLS_H;
 	lv_obj_set_flag(ed.cells, LV_OBJ_FLAG_HIDDEN, is_typing());
 	lv_obj_set_y(ed.cells, cells_y);
 	int32_t h = (is_typing() ? TYPE_Y : cells_y - GAP) - CURVE_Y;
-	lv_obj_set_height(ed.card, h);
+	lv_obj_set_height(ed.top, h);
 	eqcurve_set_height(ed.curve, h - HEAD_H);
 	paint_curve();
 }
@@ -576,9 +670,6 @@ static void editor_show(intptr_t arg, int32_t scroll_y) {
 	eqcurve_refit(ed.curve);
 	read_state();
 	paint();
-	char t[96];
-	eqcurve_headroom(&ed.eq, t, sizeof t);
-	kit_label_set(ed.headroom, t);
 	layout();
 }
 
@@ -594,13 +685,14 @@ static void editor_hide(void) {
 	keyboard_show(ed.kb, false);
 }
 
-/* The scale and the two buttons beside the value: a drag there is never a swipe back. */
+/* The scale and the two buttons: a drag there is never a swipe back. */
 static bool editor_owns_touch(int32_t x, int32_t y) {
 	if (is_typing()) return keyboard_owns_touch(ed.kb, x, y);
-	if (sheet_is_open() || !lv_obj_is_visible(ed.ctl)) return false;
-	lv_area_t a;
-	lv_obj_get_coords(ed.ctl, &a);
-	return y >= a.y1 && y <= a.y2;
+	if (sheet_is_open()) return false;
+	lv_area_t step, tape;
+	lv_obj_get_coords(ed.step[0], &step);
+	lv_obj_get_coords(ed.tape, &tape);
+	return y >= step.y1 && y <= tape.y2;
 }
 
 void eqedit_state_changed(void) {
@@ -641,86 +733,68 @@ static lv_obj_t *centred(lv_obj_t *parent, const lv_font_t *font, role_t r, int3
 	return l;
 }
 
-static lv_obj_t *add_shape(lv_obj_t *parent) {
-	lv_obj_t *l = lv_line_create(parent);
-	lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_set_size(l, SHAPE_W, SHAPE_H);
-	lv_obj_set_style_line_width(l, 2, 0);
-	lv_obj_set_style_line_rounded(l, true, 0);
-	return l;
-}
-
 static void make_curve(lv_obj_t *root) {
-	ed.card = card(root, CURVE_Y, HEAD_H + CELL_H);
-	lv_obj_add_flag(ed.card, LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_add_event_cb(ed.card, on_card, LV_EVENT_CLICKED, NULL);
-	ed.curve = eqcurve_create(ed.card, CARD_W, CELL_H);
-	lv_obj_set_y(ed.curve, HEAD_H);
+	ed.top = plain(root, 0, CURVE_Y, 480, HEAD_H + CELL_H);
+	lv_obj_add_flag(ed.top, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_event_cb(ed.top, on_top, LV_EVENT_CLICKED, NULL);
+	ed.curve = eqcurve_create(ed.top, CURVE_W, CELL_H, false);
+	lv_obj_set_pos(ed.curve, CURVE_X, HEAD_H);
 
-	int32_t lh = lv_font_get_line_height(type_secondary);
-	const char *names[] = {tr("EQ on"), tr("EQ off"), tr("Not in use")};
-	int32_t w = 0; /* the widest: the pill keeps its place */
-	for (int i = 0; i < 3; i++) w = LV_MAX(w, text_w(names[i], type_secondary));
-	int32_t sw = 2 * SW_PAD + SW_DOT + SW_GAP + w, inset = (HEAD_H - SW_H) / 2;
-	ed.sw = button(ed.card, CARD_W - sw - inset, inset, sw, SW_H, SW_H / 2, on_switch, LV_EVENT_CLICKED, 0);
-	style_pressable(ed.sw, ROLE_PRESSED, ROLE_KEY_DOWN);
-	lv_obj_set_ext_click_area(ed.sw, (KIT_TOUCH_MIN - SW_H) / 2 + 1);
+	ed.sw = button(ed.top, 0, SW_Y, SW_H, SW_H, SW_H / 2, on_switch, LV_EVENT_CLICKED, 0); /* paint_switch: as wide as its text */
+	style_pressable(ed.sw, ROLE_CARD, ROLE_PRESSED);
+	lv_obj_set_ext_click_area(ed.sw, KIT_TOUCH_MIN - SW_Y - SW_H);
 	ed.sw_dot = plain(ed.sw, SW_PAD, (SW_H - SW_DOT) / 2, SW_DOT, SW_DOT);
 	lv_obj_set_style_radius(ed.sw_dot, LV_RADIUS_CIRCLE, 0);
-	ed.sw_text = kit_label(ed.sw, type_secondary, ROLE_TEXT, w);
-	lv_obj_set_pos(ed.sw_text, SW_PAD + SW_DOT + SW_GAP, (SW_H - lh) / 2);
-	ed.headroom = kit_label(ed.card, type_secondary, ROLE_TEXT_DIM, CARD_W - sw - inset - HEAD_PAD - GAP);
-	lv_obj_set_pos(ed.headroom, HEAD_PAD, (HEAD_H - lh) / 2);
+	ed.sw_text = kit_label(ed.sw, type_secondary, ROLE_TEXT, 0);
+	lv_obj_set_pos(ed.sw_text, SW_PAD + SW_DOT + SW_GAP, (SW_H - lv_font_get_line_height(type_secondary)) / 2);
 }
 
 static void make_cells(lv_obj_t *root) {
-	ed.cells = plain(root, CARD_X, 0, CARD_W, CELLS_H);
-	int32_t h1 = lv_font_get_line_height(type_caption), h2 = lv_font_get_line_height(type_secondary), y = (CELL_H - h1 - h2) / 2;
+	ed.cells = card(root, 0, CELLS_H);
 	for (int i = 0; i < DSP_EQ_BANDS; i++) {
-		int32_t x = i % COLS * (CELL_W + CELL_GAP);
-		lv_obj_t *b = ed.cell[i] = button(ed.cells, x, i / COLS * (CELL_H + CELL_GAP), CELL_W, CELL_H, CELL_R, on_cell, LV_EVENT_CLICKED, i);
-		ed.hz[i] = kit_label(b, type_caption, ROLE_TEXT_DIM, CELL_W - CELL_PAD);
-		lv_obj_set_pos(ed.hz[i], CELL_PAD, y);
-		ed.gain[i] = kit_label(b, type_secondary, ROLE_TEXT, CELL_W - CELL_PAD);
-		lv_obj_set_pos(ed.gain[i], CELL_PAD, y + h1);
-		ed.shape[i] = add_shape(b);
-		lv_obj_set_pos(ed.shape[i], CELL_W - SHAPE_W - 6, y + (h1 - SHAPE_H) / 2);
+		lv_obj_t *b = ed.cell[i] = button(ed.cells, 0, 0, CELL_W, CELL_H, CELL_R, on_cell, LV_EVENT_CLICKED, i);
+		ed.hz[i] = centred(b, type_secondary, ROLE_TEXT, (CELL_H - lv_font_get_line_height(type_secondary)) / 2, CELL_W - 4);
+		lv_obj_add_event_cb(b, on_cell_held, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
 	}
+	ed.add = button(ed.cells, 0, 0, CELL_W, CELL_H, CELL_R, on_add, LV_EVENT_CLICKED, 0);
+	style_press_only(ed.add, ROLE_PRESSED);
+	lv_obj_center(kit_icon(ed.add, &icons_r28, ICON_PLUS, ROLE_ACCENT));
 }
 
 static void make_tabs(void) {
-	ed.tabs = plain(ed.panel, PAD, PAD, T_COUNT * TAB_W, TAB_H);
+	ed.tabs = plain(ed.panel, PAD, PAD, CARD_W - 2 * PAD, TAB_H);
 	int32_t h1 = lv_font_get_line_height(type_caption), h2 = lv_font_get_line_height(type_secondary), y = (TAB_H - h1 - h2) / 2;
-	for (int i = 0; i < T_COUNT; i++) {
-		ed.tab[i] = button(ed.tabs, i * TAB_W, 0, TAB_W, TAB_H, TAB_R, on_tab, LV_EVENT_CLICKED, i);
-		lv_label_set_text(centred(ed.tab[i], type_caption, ROLE_TEXT_DIM, y, TAB_W - 4), tr(tab_names[i]));
-		ed.tab_value[i] = centred(ed.tab[i], type_secondary, ROLE_TEXT, y + h1, TAB_W - 4);
+	for (int i = 0, x = 0; i < T_COUNT; x += tab_w[i++]) {
+		ed.tab[i] = button(ed.tabs, x, 0, tab_w[i], TAB_H, TAB_R, on_tab, LV_EVENT_CLICKED, i);
+		ed.tab_name[i] = centred(ed.tab[i], type_caption, ROLE_TEXT_DIM, y, tab_w[i] - 4);
+		lv_label_set_text(ed.tab_name[i], tr(tab_names[i]));
+		ed.tab_value[i] = centred(ed.tab[i], type_secondary, ROLE_TEXT, y + h1, tab_w[i] - 4);
+		if (i != T_TYPE) ed.tab_pencil[i] = kit_icon(ed.tab[i], &icons_r24, ICON_PENCIL_SIMPLE, ROLE_TEXT_DIM);
 	}
-	ed.types = plain(ed.panel, 0, 0, CARD_W, CTL_H);
-	int32_t gap = 8, w = (CARD_W - 2 * PAD - gap) / 2, h = (CTL_H - 2 * gap) / 2;
-	for (int i = 0; i < TYPES; i++) {
-		lv_obj_t *b = ed.type[i] = button(ed.types, PAD + i % 2 * (w + gap), gap + i / 2 * (h + gap), w, h, TAB_R, on_type, LV_EVENT_CLICKED, i);
-		lv_obj_t *l = kit_label(b, type_secondary, ROLE_TEXT, w - 2 * HEAD_PAD - SHAPE_W);
-		lv_label_set_text(l, type_text(i));
-		lv_obj_align(l, LV_ALIGN_LEFT_MID, HEAD_PAD, 0);
-		if (i) lv_obj_align(add_shape(b), LV_ALIGN_RIGHT_MID, -HEAD_PAD, 0);
-	}
+	style_press_only(ed.tab[T_TYPE], ROLE_PRESSED);
+	ed.caret = lv_line_create(ed.tab[T_TYPE]);
+	lv_obj_remove_flag(ed.caret, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_size(ed.caret, CARET_W, 8);
+	lv_obj_set_style_line_width(ed.caret, 2, 0);
+	lv_obj_set_style_line_rounded(ed.caret, true, 0);
+	style_apply(ed.caret, PROP_LINE, ROLE_TEXT_DIM, 0);
+	lv_line_set_points(ed.caret, caret, 3);
+	lv_obj_set_height(kit_hairline(ed.tabs, tab_w[T_TYPE] - 1, 14, 1, ROLE_SEP_CARD), TAB_H - 28);
 }
 
 static void make_ctl(void) {
-	ed.ctl = plain(ed.panel, 0, 0, CARD_W, CTL_H);
 	for (int i = 0; i < 2; i++) {
-		lv_obj_t *b = button(ed.ctl, i ? CARD_W - STEP_INSET - STEP_W : STEP_INSET, STEP_INSET, STEP_W, STEP_H, TAB_R, on_step, LV_EVENT_ALL, i ? 1 : -1);
+		lv_obj_t *b = ed.step[i] = button(ed.panel, 0, 0, STEP_W, STEP_H, TAB_R, on_step, LV_EVENT_ALL, i ? 1 : -1);
 		style_pressable(b, ROLE_PRESSED, ROLE_KEY_DOWN);
 		lv_obj_center(kit_icon(b, &icons_r28, i ? ICON_PLUS : ICON_MINUS, ROLE_TEXT));
 	}
-	lv_obj_t *mid = button(ed.ctl, (CARD_W - NUM_W) / 2, STEP_INSET, NUM_W, STEP_H, TAB_R, on_num, LV_EVENT_CLICKED, 0);
+	lv_obj_t *mid = ed.mid = button(ed.panel, (CARD_W - NUM_W) / 2, STEP_INSET, NUM_W, STEP_H, TAB_R, on_num, LV_EVENT_CLICKED, 0);
 	style_press_only(mid, ROLE_PRESSED);
 	int32_t h1 = lv_font_get_line_height(type_caption), h2 = lv_font_get_line_height(type_display), y = (STEP_H - h1 - h2) / 2;
 	ed.caption = centred(mid, type_caption, ROLE_TEXT_DIM, y, CAPTION_W);
-	ed.pencil = kit_icon(mid, &icons_r24, ICON_PENCIL_SIMPLE, ROLE_TEXT_FAINT);
+	ed.pencil = kit_icon(mid, &icons_r24, ICON_PENCIL_SIMPLE, ROLE_TEXT_DIM);
 	ed.num = centred(mid, type_display, ROLE_TEXT, y + h1, NUM_W);
-	lv_obj_set_y(eqtape_create(ed.ctl, CARD_W, TAPE_H, on_tape), ROW_H);
+	ed.tape = eqtape_create(ed.panel, CARD_W, TAPE_H, on_tape);
 }
 
 static void make_typing(lv_obj_t *root) {

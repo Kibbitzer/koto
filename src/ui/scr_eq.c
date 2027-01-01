@@ -56,7 +56,7 @@ static void refresh_marks(void) {
 	kit_label_set(s.now_kind, s.count ? tr("Choose a preset below") : tr("Tap + to add a preset"));
 	if (shown) {
 		eqcurve_refit(s.curve);
-		eqcurve_set(s.curve, &eq, -1, st.on);
+		eqcurve_set(s.curve, &eq, -1, false, st.on);
 		eqcurve_headroom(&eq, t, sizeof t);
 	}
 	kit_label_set(s.headroom, t[0] ? t : tr("Prevents clipping"));
@@ -211,7 +211,7 @@ static void make_now(lv_obj_t *card) {
 	lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_event_cb(b, on_now, LV_EVENT_CLICKED, NULL);
-	s.curve = eqcurve_create(b, CARD_W, NOW_H);
+	s.curve = eqcurve_create(b, CARD_W, NOW_H, true);
 }
 
 /* A row with a switch, which takes the tap for it; its second line in *line. */

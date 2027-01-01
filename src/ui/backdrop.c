@@ -1982,7 +1982,9 @@ void backdrop_dyn_accent_sync(const char *cover_key) {
 		dyn_apply_user();
 		return;
 	}
-	bool ok = backdrop_copy_fn && backdrop_copy_fn(cover_key, SRC, tmp);
+	bool ok;
+	if (backdrop_copy_fn && backdrop_copy_fn(cover_key, SRC, tmp)) ok = true;
+	else ok = thumbs_load_now(cover_key, SRC, tmp);
 	if (ok) backdrop_dyn_accent_apply_from_thumb(tmp, cover_key);
 	else dyn_apply_user(); /* no cached art yet */
 	free(tmp);

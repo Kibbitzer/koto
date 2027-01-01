@@ -52,12 +52,13 @@ jobs:
         with:
           path: |
             build/sysroot
+            build/fdk-stock
             ~/.cache/r1player-sysroot
           key: sysroot-${{ runner.os }}-v1
 
       - name: Build sysroot if missing
         run: |
-          if [ ! -d build/sysroot/usr/include/alsa ]; then
+          if [ ! -d build/sysroot/usr/include/alsa ] || [ ! -f build/fdk-stock/libfdk-aac.so.2.0.1 ]; then
             make sysroot R1_STOCK_UPT="$RUNNER_TEMP/r1-2.0.upt"
           fi
 

@@ -79,6 +79,8 @@
 #define FLOOR_H (H - FLOOR_Y)
 #define BAR_X 40
 #define BAR_W 400
+#define ALT_BAR_X 24
+#define ALT_BAR_W 432
 #define BAR_Y 564 /* the seek track */
 #define BAR_H 5
 #define KNOB 14
@@ -757,11 +759,13 @@ static void show_progress(uint64_t ms) {
 		set_text(np.total, t);
 		npbook_position(in);
 	}
-	int32_t f = np_seek_fill(in, len, BAR_W);
+	int32_t bar_w = np_alt_on() ? ALT_BAR_W : BAR_W;
+	int32_t bar_x = np_alt_on() ? ALT_BAR_X : BAR_X;
+	int32_t f = np_seek_fill(in, len, bar_w);
 	if (f != np.last_fill) {
 		np.last_fill = f;
 		lv_obj_set_width(np.fill, f);
-		lv_obj_set_x(np.knob, BAR_X + f - KNOB / 2);
+		lv_obj_set_x(np.knob, bar_x + f - KNOB / 2);
 	}
 }
 
@@ -800,7 +804,7 @@ static void on_seek(lv_event_t *e) {
 	if (code == LV_EVENT_PRESSED) {
 		np.seeking = false;
 		np.seek_held = true;
-		knob_held(abs(p.x - (BAR_X + (np.last_fill > 0 ? np.last_fill : 0))) <= KNOB_HIT / 2);
+		knob_held(abs(p.x - ((np_alt_on() ? ALT_BAR_X : BAR_X) + (np.last_fill > 0 ? np.last_fill : 0))) <= KNOB_HIT / 2);
 		np.seek_x0 = p.x;
 		np.seek_y0 = p.y;
 	} else if (code == LV_EVENT_PRESSING) {
@@ -816,7 +820,7 @@ static void on_seek(lv_event_t *e) {
 			np.seek_x0 = p.x; /* from here, so the knob does not jump by the slop */
 			np.seek_fill0 = np.last_fill > 0 ? np.last_fill : 0;
 		}
-		np.seek_ms = span_start() + np_seek_ms(BAR_X + np.seek_fill0 + (p.x - np.seek_x0), BAR_X, BAR_W, span_ms());
+		np.seek_ms = span_start() + np_seek_ms((np_alt_on() ? ALT_BAR_X : BAR_X) + np.seek_fill0 + (p.x - np.seek_x0), (np_alt_on() ? ALT_BAR_X : BAR_X), (np_alt_on() ? ALT_BAR_W : BAR_W), span_ms());
 		show_progress(np.seek_ms);
 	} else if (code == LV_EVENT_RELEASED) {
 		bool was = np.seeking;
@@ -1299,6 +1303,8 @@ static void apply_layout(void) {
 	int32_t times_y = bar_y + 14;
 	/* Books/episodes share npbook's rings at TRANSPORT_Y. */
 	int32_t transport_y = alt && !np.book && !np.episode ? ALT_TRANSPORT_Y : TRANSPORT_Y;
+	int32_t bar_x = alt ? ALT_BAR_X : BAR_X;
+	int32_t bar_w = alt ? ALT_BAR_W : BAR_W;
 
 	/* Alt uses pre-scaled 480x480 disp buffer (no LVGL per-frame scale = faster). */
 	if (!coverslide_busy())
@@ -1347,12 +1353,12 @@ static void apply_layout(void) {
 		lv_obj_set_style_radius(np.queue_btn, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
 
-		lv_obj_set_pos(np.title_box, 40, ALT_TITLE_Y);
-		lv_obj_set_pos(np.artist, 40, ALT_ARTIST_Y);
+		lv_obj_set_pos(np.title_box, 24, ALT_TITLE_Y);
+		lv_obj_set_pos(np.artist, 24, ALT_ARTIST_Y);
 		lv_obj_set_width(np.artist, 264); /* leaves the artist row's right side for the badge */
 		lv_obj_set_pos(np.lines_target, LINES_X, ALT_TITLE_Y - 16);
 		lv_obj_set_size(np.lines_target, LINES_W, 82);
-		lv_obj_set_pos(np.heart, 424 - 32,
+		lv_obj_set_pos(np.heart, 440 - 32,
 		               ALT_TITLE_Y + lv_font_get_line_height(type_np_title) / 2 - 32); /* title row, rightmost */
 	} else {
 		lv_obj_set_pos(down, 0, 0);
@@ -1369,28 +1375,52 @@ static void apply_layout(void) {
 		lv_obj_set_pos(np.heart, 424 - 32, 513 - 32);
 	}
 
-	lv_obj_set_pos(np.track, BAR_X, bar_y);
-	lv_obj_set_pos(np.fill, BAR_X, bar_y);
+	lv_obj_set_pos(np.track, bar_x, bar_y);
+	lv_obj_set_width(np.track, bar_w);
+	lv_obj_set_pos(np.fill, bar_x, bar_y);
+	lv_obj_set_x(np.knob, bar_x - KNOB / 2);
 	lv_obj_set_y(np.knob, bar_y + BAR_H / 2 - KNOB / 2);
 	lv_obj_set_pos(np.seek_zone, 16, seek_top);
 	lv_obj_set_size(np.seek_zone, W - 32, SEEK_BOTTOM - SEEK_TOP);
-	lv_obj_set_pos(np.elapsed, BAR_X, times_y);
-	lv_obj_set_pos(np.total, BAR_X + BAR_W - 100, times_y);
-	lv_obj_set_pos(np.queue_pos, BAR_X, times_y);
-	lv_obj_set_width(np.queue_pos, BAR_W);
+	lv_obj_set_pos(np.elapsed, bar_x, times_y);
+	lv_obj_set_pos(np.total, bar_x + bar_w - 100, times_y);
+	lv_obj_set_pos(np.queue_pos, bar_x, times_y);
+	lv_obj_set_width(np.queue_pos, bar_w);
 	lv_obj_set_y(np.live_label, bar_y + BAR_H / 2 - lv_font_get_line_height(type_np_caption) / 2);
 
-	lv_obj_set_pos(np.shuffle_btn, 56 - 36, transport_y - 36);
-	lv_obj_set_pos(np.prev, 148 - 36, transport_y - 36);
-	lv_obj_set_pos(np.play, 240 - 42, transport_y - 42);
-	lv_obj_set_pos(np.next, 332 - 36, transport_y - 36);
-	lv_obj_set_pos(np.repeat_btn, 424 - 36, transport_y - 36);
+	if (alt) {
+		lv_obj_set_pos(np.shuffle_btn, 56 - 36, transport_y - 36);
+		lv_obj_set_pos(np.prev, 148 - 36, transport_y - 36);
+		lv_obj_set_pos(np.play, 240 - 42, transport_y - 42);
+		lv_obj_set_pos(np.next, 332 - 36, transport_y - 36);
+		lv_obj_set_pos(np.repeat_btn, 424 - 36, transport_y - 36);
+	} else {
+		lv_obj_set_pos(np.shuffle_btn, 56 - 36, transport_y - 36);
+		lv_obj_set_pos(np.prev, 148 - 36, transport_y - 36);
+		lv_obj_set_pos(np.play, 240 - 42, transport_y - 42);
+		lv_obj_set_pos(np.next, 332 - 36, transport_y - 36);
+		lv_obj_set_pos(np.repeat_btn, 424 - 36, transport_y - 36);
+	}
 	lv_obj_set_pos(np.lyr_search, lv_obj_get_x(np.heart), lv_obj_get_y(np.heart));
 	lv_obj_set_flag(np.lyr_search, LV_OBJ_FLAG_HIDDEN, !np.lyr_page);
 	lv_obj_set_flag(np.heart, LV_OBJ_FLAG_HIDDEN, np.lyr_page);
 	if (np.lyr_off) {
 		if (alt) lv_obj_set_pos(np.lyr_off, 424 - LYR_BTN_CHIP / 2, LYR_OFF_Y - LYR_BTN_CHIP / 2);
 		else lv_obj_set_pos(np.lyr_off, lv_obj_get_x(np.heart) - 72, lv_obj_get_y(np.heart) + 12);
+	}
+	if (alt) {
+		lv_obj_set_pos(np.alt_div, bar_x, ALT_DIVIDER_Y);
+		lv_obj_set_width(np.alt_div, bar_w);
+		lv_obj_set_x(np.upnext_hdr, 8);
+		lv_obj_set_x(np.upnext_text, 8);
+		lv_obj_set_width(np.upnext_text, ALT_BAR_W - 24);
+		/* keep the service logo after the header's text */
+		lv_obj_set_x(np.upnext_logo, 8 + (np.upnext_x - 16));
+	} else {
+		lv_obj_set_x(np.upnext_hdr, 16);
+		lv_obj_set_x(np.upnext_text, 16);
+		lv_obj_set_width(np.upnext_text, 376);
+		lv_obj_set_x(np.upnext_logo, np.upnext_x);
 	}
 	coverslide_set_layout(alt_cover ? ALT_COVER_X : COVER_X, alt_cover ? ALT_COVER_W : COVER, alt_cover ? 0 : KIT_R_COVER_L);
 	if (np.lyrics) {

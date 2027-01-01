@@ -60,8 +60,8 @@ void fmt_left(char *out, size_t cap, uint64_t ms) {
 	if (!cap) return;
 	char t[96];
 	fmt_minutes(t, sizeof t, ms);
-	/* TR: %s is a time such as "12 min" or "1 h 5 min": "12 min left". */
 	if (t[0]) {
+		/* TR: %s is a time such as "12 min" or "1 h 5 min": "12 min left". */
 		snprintf(out, cap, tr("%s left"), t);
 		utf8_cut_end(out);
 	} else {
@@ -190,8 +190,8 @@ void fmt_month_year(char *out, size_t cap, int64_t when) {
 	out[0] = 0;
 	time_t t = (time_t)when;
 	struct tm tm;
-	/* TR: short month, year: "Nov 2026". */
 	if (when && (int64_t)t == when && localtime_r(&t, &tm)) {
+		/* TR: short month, year: "Nov 2026". */
 		snprintf(out, cap, tr("%1$s %2$d"), lang_month(tm.tm_mon, true), tm.tm_year + 1900);
 		utf8_cut_end(out);
 	}
@@ -202,8 +202,8 @@ void fmt_date(char *out, size_t cap, int64_t when) {
 	out[0] = 0;
 	time_t t = (time_t)when;
 	struct tm tm;
-	/* TR: day (two digits), short month, year: "05 Nov 2026". */
 	if (when && (int64_t)t == when && localtime_r(&t, &tm)) {
+		/* TR: day (two digits), short month, year: "05 Nov 2026". */
 		snprintf(out, cap, tr("%1$02d %2$s %3$d"), tm.tm_mday, lang_month_in_date(tm.tm_mon, true), tm.tm_year + 1900);
 		utf8_cut_end(out);
 	}

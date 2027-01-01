@@ -10,6 +10,7 @@
 #include "src/ui/nowplaying.h"
 #include "src/ui/nplogic.h"
 #include "src/ui/sheet.h"
+#include "src/ui/kit.h"
 #include "src/ui/theme.h"
 #include "src/ui/thumbs.h"
 #include "src/ui/touch.h"
@@ -365,8 +366,12 @@ static void make_strip(sheetpage_t *p) {
 	lv_obj_set_style_radius(grab, 2, 0);
 
 	lv_obj_t *art = sheetpage_filled(strip, 16, 16, SQUARE, SQUARE, ROLE_PRESSED); /* the square until there is a cover */
+	lv_obj_set_style_radius(art, KIT_R_COVER_S, 0);
+	lv_obj_set_style_clip_corner(art, true, 0);
 	p->s_img = lv_image_create(art);
 	lv_obj_remove_flag(p->s_img, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_style_radius(p->s_img, KIT_R_COVER_S, 0);
+	lv_obj_set_style_clip_corner(p->s_img, true, 0);
 	sheetpage_show(p->s_img, false);
 
 	sheetpage_two_lines(strip, TEXT_X, 0, SHEETPAGE_STRIP_H, TEXT_W, type_body, ROLE_TEXT, type_secondary,

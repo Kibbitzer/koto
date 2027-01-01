@@ -905,6 +905,60 @@ static void refl_visible(void);
  * its start and nothing is animating.
  * One animation is the whole round, from the time in it (np_title_x); the waits move nothing, so draw nothing. */
 #define TITLE_LINE_W 344
+#define TITLE_FADE_W 24
+
+/* A8 masks for the scrolling title's edges: both, right only (start), left only (end). The mask fades the
+ * title box's own layer, so no opaque overlay has to match Now Playing's gradient background. */
+static lv_image_dsc_t title_mask_dsc[3];
+static uint8_t *title_mask_px;
+static int32_t title_mask_h;
+static int title_mask_mode = -1;
+
+static void title_mask_use(int mode) {
+	if (mode >= 0 && !title_mask_px) mode = -1;
+	if (mode == title_mask_mode) return;
+	title_mask_mode = mode;
+	if (mode < 0) lv_obj_remove_local_style_prop(np.title_box, LV_STYLE_BITMAP_MASK_SRC, 0);
+	else lv_obj_set_style_bitmap_mask_src(np.title_box, &title_mask_dsc[mode], 0);
+}
+
+static void title_mask_fill(uint8_t *buf, int32_t h, bool fade_l, bool fade_r) {
+	for (int32_t x = 0; x < TITLE_LINE_W; x++) {
+		int32_t a = 255;
+		if (fade_l && x < TITLE_FADE_W) a = x * 255 / (TITLE_FADE_W - 1);
+		if (fade_r) {
+			int32_t d = TITLE_LINE_W - 1 - x;
+			if (d < TITLE_FADE_W) {
+				int32_t ra = d * 255 / (TITLE_FADE_W - 1);
+				if (ra < a) a = ra;
+			}
+		}
+		for (int32_t y = 0; y < h; y++) buf[(size_t)y * TITLE_LINE_W + (size_t)x] = (uint8_t)a;
+	}
+}
+
+static bool title_mask_prepare(int32_t h) {
+	if (h <= 0) return false;
+	if (title_mask_px && title_mask_h == h) return true;
+	title_mask_use(-1); /* the old descriptor data is about to be replaced */
+	size_t plane = (size_t)TITLE_LINE_W * (size_t)h;
+	uint8_t *nb = realloc(title_mask_px, plane * 3);
+	if (!nb) return false;
+	title_mask_px = nb;
+	title_mask_h = h;
+	title_mask_fill(nb, h, true, true);
+	title_mask_fill(nb + plane, h, false, true);
+	title_mask_fill(nb + plane * 2, h, true, false);
+	for (int i = 0; i < 3; i++) {
+		title_mask_dsc[i] = (lv_image_dsc_t){
+			.header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A8,
+			           .w = TITLE_LINE_W, .h = (uint32_t)h, .stride = TITLE_LINE_W},
+			.data_size = (uint32_t)plane,
+			.data = nb + plane * (size_t)i,
+		};
+	}
+	return true;
+}
 
 static void title_step(void *var, int32_t t) {
 	(void)var;
@@ -912,9 +966,11 @@ static void title_step(void *var, int32_t t) {
 	if (x == np.title_x) return;
 	np.title_x = x;
 	lv_obj_set_x(np.title, x);
+	title_mask_use(x == 0 ? 1 : (x == -np.title_dist ? 2 : 0));
 }
 
 static void title_still(void) {
+	title_mask_use(-1);
 	lv_anim_delete(&np.title_x, title_step);
 	np.title_x = 0;
 	lv_obj_set_x(np.title, 0);
@@ -936,6 +992,7 @@ static void title_roll(bool restart) {
 	np.title_dist = w - TITLE_LINE_W;
 	lv_label_set_long_mode(np.title, LV_LABEL_LONG_MODE_CLIP);
 	lv_obj_set_width(np.title, w);
+	if (title_mask_prepare(lv_obj_get_height(np.title_box))) title_mask_use(1);
 	uint32_t round = np_title_round_ms(np.title_dist);
 	lv_anim_t a;
 	lv_anim_init(&a);
@@ -1214,6 +1271,8 @@ static void paint_alt_overlay(void) {
 	if (!alt) {
 		lv_obj_set_style_bg_opa(down, LV_OPA_TRANSP, 0);
 		lv_obj_set_style_bg_opa(np.queue_btn, LV_OPA_TRANSP, 0);
+		lv_obj_remove_local_style_prop(np.down_icon, LV_STYLE_TEXT_COLOR, 0);
+		lv_obj_remove_local_style_prop(np.queue_icon, LV_STYLE_TEXT_COLOR, 0);
 		style_apply(np.down_icon, PROP_TEXT, ROLE_TEXT, 0);
 		style_apply(np.queue_icon, PROP_TEXT, ROLE_TEXT, 0);
 		glyph_shadow(np.down_sh, np.down_icon, false);
@@ -1341,6 +1400,7 @@ static void apply_layout(void) {
 	}
 	pulldown_reset(&np.pd, seek_top, seek_top + (SEEK_BOTTOM - SEEK_TOP));
 	paint_alt_overlay();
+	if (np.bound) place_badge_current();
 }
 
 void nowplaying_layout_changed(void) {
@@ -1712,11 +1772,16 @@ static int32_t heart_ink_right(void) {
 	return ia.x2 + 1 - pa.x1;
 }
 
-/* The badge shows `text` after `logo` (a streamed song's service, or NULL), hidden when both are empty, right-aligned
- * at x 456 in std and under the heart glyph's right ink edge in alt (centred on y 32 in std, on the artist row in
- * alt); its tap target is at least 64 x 64 around it. In alt it hides while the lyrics replace the lines. */
+/* The badge shows `text` after `logo` (a streamed song's service, or NULL), hidden when both are empty.
+ * Std: plain text in the back button's header style at x 456, centred on y 32.
+ * Alt: outlined pill under the heart, right-aligned to its glyph box, on the artist row.
+ * Its tap target is at least 64 x 64 around it. */
 static void place_badge(const char *text, logo_t logo) {
-	snprintf(badge_text_kept, sizeof badge_text_kept, "%s", text);
+	/* place_badge_current() passes badge_text_kept itself: copy through a local so the snprintf
+	 * source and destination never overlap (an overlapping snprintf clears the text). */
+	char keep[sizeof badge_text_kept];
+	snprintf(keep, sizeof keep, "%s", text);
+	snprintf(badge_text_kept, sizeof badge_text_kept, "%s", keep);
 	badge_logo_kept = logo;
 	if (!text[0] && !logo.glyph) {
 		lv_obj_add_flag(np.format_logo, LV_OBJ_FLAG_HIDDEN);
@@ -1733,16 +1798,29 @@ static void place_badge(const char *text, logo_t logo) {
 		lv_text_get_size(&lsz, logo.glyph, logo.font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 		lead = text[0] ? lsz.x + LOGO_GAP : lsz.x - 1; /* the logo alone fills the text's room */
 	}
-	int32_t w = lead + sz.x + 1 + 2 * BADGE_PAD_H + 2; /* the logo, the text, the padding and the outline */
-	if (w > BADGE_MAX_W) w = BADGE_MAX_W; /* the label clips */
-	lv_obj_set_style_pad_left(np.format, BADGE_PAD_H + lead, 0);
-	set_text(np.format, text);
 	bool alt = np_alt_on();
+	int32_t pad_h = alt ? BADGE_PAD_H : 0;
+	int32_t border = alt ? 1 : 0;
+	int32_t h = alt ? BADGE_H : lv_font_get_line_height(type_np_caption);
+	int32_t w = lead + sz.x + 1 + 2 * pad_h + 2 * border;
+	if (w > BADGE_MAX_W) w = BADGE_MAX_W; /* the label clips */
+	role_t role = alt ? ROLE_NP_DIM : ROLE_TEXT;
+	/* Std matches the plain white header back glyph; alt keeps the outlined caption pill. */
+	style_text(np.format, type_np_caption, role);
+	style_apply(np.format, PROP_BORDER, role, 0);
+	style_apply(np.format_logo, PROP_TEXT, role, 0);
+	lv_obj_set_style_border_width(np.format, border, 0);
+	lv_obj_set_style_radius(np.format, alt ? BADGE_RADIUS : 0, 0);
+	lv_obj_set_style_pad_ver(np.format, alt ? 1 : 0, 0);
+	lv_obj_set_style_pad_hor(np.format, pad_h, 0);
+	lv_obj_set_style_pad_left(np.format, pad_h + lead, 0);
+	lv_obj_set_style_text_align(np.format, alt ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT, 0);
+	set_text(np.format, text);
 	int32_t right = alt ? heart_ink_right() : BADGE_RIGHT;
 	int32_t cy = alt ? ALT_ARTIST_Y + lv_font_get_line_height(type_np_body) / 2 : 32;
-	show_logo(np.format_logo, logo, right - w + 1 + BADGE_PAD_H, cy);
-	lv_obj_set_size(np.format, w, BADGE_H);
-	lv_obj_set_pos(np.format, right - w, cy - BADGE_H / 2);
+	show_logo(np.format_logo, logo, right - w + 1 + pad_h, cy);
+	lv_obj_set_size(np.format, w, h);
+	lv_obj_set_pos(np.format, right - w, cy - h / 2);
 	int32_t tw = w + 16 > 64 ? w + 16 : 64;
 	lv_obj_set_size(np.format_target, tw, 64);
 	lv_obj_set_pos(np.format_target, right + 8 - tw, cy - 32);
@@ -2120,7 +2198,9 @@ static uint16_t behind_cover(int x, int y, void *ud) {
 
 /* Rounds a cover-sized image's corners into what is behind each corner pixel. So it runs after paint_background. */
 static void round_cover(uint16_t *px) {
-	pxscale_round_565_over(px, COVER, KIT_R_COVER_L, behind_cover, NULL);
+	(void)px;
+	square_cover(); /* restore pristine corners; avoids stale/gesture-baked corners lingering */
+	pxscale_round_565_over(np.cover_show, COVER, KIT_R_COVER_L, behind_cover, NULL);
 }
 
 /* What the image draws, before its corners are rounded (round_cover, after paint_reflection): the cover as read,
@@ -2143,6 +2223,7 @@ static void square_cover(void) {
 
 static void sync_cover_disp(void) {
 	if (!np.cover_disp || !np.cover_show) return;
+	if (np.cover_ok && np_alt_on()) square_cover(); /* alt full-bleed: never upscale rounded corners */
 	/* 400->480 bilinear (fixed-point). Runs on cover sync only, not per frame. */
 	for (int y = 0; y < ALT_COVER_H; y++) {
 		uint32_t fy = (uint32_t)y * (COVER - 1) * 256 / (ALT_COVER_H - 1);
@@ -2343,7 +2424,7 @@ static void bind_heart(bool moved) {
 		np.fav_known = u && lib && library_rel(lib, np.path, np.fav_rel, sizeof np.fav_rel);
 		np.fav_on = np.fav_known && userdata_is_favourite(u, np.fav_rel);
 	}
-	if (np.fav_known && !np.book) lv_obj_remove_flag(np.heart, LV_OBJ_FLAG_HIDDEN);
+	if (np.fav_known && !np.book && !np.lyr_page) lv_obj_remove_flag(np.heart, LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_add_flag(np.heart, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -2487,6 +2568,8 @@ static void bind(bool reread_heart) {
 		/* A stream's logo says the service: its name alone ("Spotify", no rate yet) is not repeated. */
 		logo_t logo = service_logo(np.path);
 		if (logo.glyph && !np.codec[0] && !np.rate && !np.bits && !strchr(np.badge, ' ')) shown[0] = '\0';
+		if (np.queue_btn)
+			lv_obj_set_flag(np.queue_btn, LV_OBJ_FLAG_HIDDEN, !np_alt_on() || !lyrics_allowed() || !lyrics_button_pref());
 		printf("np: badge codec='%s' raw='%s' rate=%u bits=%u dsd=%d dop=%d fmt='%s' shown='%s'\n",
 			np.codec, np.badge, (unsigned)np.rate, (unsigned)np.bits, (int)np.dsd, (int)np.dop, fmt, shown);
 		place_badge(shown, logo);
@@ -3006,7 +3089,7 @@ static void alt_cover_restore(bool animate) {
 		return;
 	}
 	/* restore std coverslide buffers */
-	coverslide_set_buffers(&np.cover_dsc, &np.cover_px, COVER, KIT_R_COVER_L);
+	coverslide_set_buffers(&np.cover_dsc, &np.cover_show, COVER, KIT_R_COVER_L);
 	apply_layout();
 }
 
@@ -3026,7 +3109,7 @@ static void cover_begin(int dir) {
 		if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;
 		return;
 	}
-	coverslide_set_buffers(&np.cover_dsc, &np.cover_px, COVER, KIT_R_COVER_L);
+	coverslide_set_buffers(&np.cover_dsc, &np.cover_show, COVER, KIT_R_COVER_L);
 	coverslide_set_layout(np_cover_x(), np_cover_w(), KIT_R_COVER_L);
 	int on = dir < 0;
 	if (coverslide_begin(dir, np.near_pos[on] == SIZE_MAX ? NULL : &np.near[on])) np.art_due = true;

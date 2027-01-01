@@ -1746,6 +1746,18 @@ static int main_hue(const hues_t *n, int from, int apart) {
 	return best;
 }
 
+/* Heaviest hue bucket with at least max(samples/64, 64) samples: an accent that fills a small square of a mostly
+ * neutral cover still qualifies, with no apart restriction. */
+static int accent_main_hue(const hues_t *n) {
+	uint32_t min_support = (uint32_t)(n->samples / 64);
+	if (min_support < 64) min_support = 64;
+	int best = -1;
+	for (int k = 0; k < BUCKETS; k++) {
+		if (n->count[k] >= min_support && (best < 0 || n->weight[k] > n->weight[best])) best = k;
+	}
+	return best;
+}
+
 /* A colour (channels 0..1) to HSL, at least least_s saturated, then lightened (or darkened) until it reads on the frame. White (l = 1) does under
  * the lock's ceiling (backdrop_set_ceiling): 10:1 and more. */
 static uint32_t readable(double r, double g, double b, double least_s, double want, double bg) {
@@ -1927,7 +1939,11 @@ static void dyn_apply_user(void) {
 
 uint32_t backdrop_accent_color(const uint16_t *thumb160) {
 	if (!thumb160) return 0;
-	return backdrop_tint(thumb160);
+	hues_t n;
+	count_hues(thumb160, &n);
+	int k = accent_main_hue(&n);
+	if (k < 0) return 0;
+	return hue_tint(&n, k, brightest(thumb160));
 }
 
 void backdrop_dyn_accent_apply_from_thumb(const uint16_t *thumb160, const char *cover_key) {

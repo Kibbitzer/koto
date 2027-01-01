@@ -2,8 +2,6 @@
 
 #include <ctype.h>
 #include <errno.h>
-#include <pthread.h>
-#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -14,6 +12,7 @@
 
 #include "lvgl.h"
 #include "src/app/player.h"
+#include "src/app/podnet.h"
 #include "src/core/lang.h"
 #include "src/decoders/tags.h"
 #include "src/library/lrc.h"
@@ -23,7 +22,6 @@
 
 #define MAX_RESULTS 12
 #define MAX_TEXT (LRC_MAX_BYTES)
-#define HTTP_TIMEOUT 10
 #define HTTP_MAX_BYTES (128 * 1024)
 
 typedef struct {
@@ -46,29 +44,36 @@ typedef struct {
 } ls_query_t;
 
 typedef struct {
-	pthread_t thread;
-	atomic_bool done;
-	atomic_bool cancel;
 	ls_query_t q;
 	ls_result_t res[MAX_RESULTS];
 	int n;
 	char err[128];
+	podnet_job_t *lrclib_job;
+	podnet_job_t *ovh_job;
+	char lrclib_path[256];
+	char ovh_path[256];
+	bool cancelled;
+	bool user_cancel;
+	bool finished;
+	int remaining;
 } ls_job_t;
 
 typedef struct {
-	lv_obj_t *scr;
 	lv_obj_t *panel;
+	lv_obj_t *query;
 	lv_obj_t *status;
 	lv_obj_t *list;
 	lv_obj_t *confirm;
 	lv_obj_t *confirm_msg;
 	ls_result_t *pending;
 	lyricsview_t *view;
-	lv_timer_t *poll;
 	ls_job_t *job;
 	ls_result_t res[MAX_RESULTS];
 	int n;
 	char path[4096];
+	char qtitle[256];
+	char qartist[256];
+	char err[128];
 	bool busy;
 	bool close_when_done;
 } ls_ui_t;
@@ -76,7 +81,10 @@ typedef struct {
 static ls_ui_t g;
 
 static void ui_close(void);
+static void ui_destroy(void);
 static void show_results(void);
+static void start_search(void);
+static void finish_search(ls_job_t *job);
 
 static void set_status(const char *s) {
 	if (g.status) lv_label_set_text(g.status, s ? s : "");
@@ -118,7 +126,8 @@ static void trim_copy(char *dst, size_t cap, const char *src) {
 }
 
 static int lower_cmp(const char *a, const char *b) {
-	if (!a) a = ""; if (!b) b = "";
+	if (!a) a = "";
+	if (!b) b = "";
 	while (*a && *b) {
 		int ca = tolower((unsigned char)*a++);
 		int cb = tolower((unsigned char)*b++);
@@ -162,7 +171,6 @@ static void json_unescape(const char *in, size_t len, char *out, size_t cap) {
 			else if (c == 't') out[o++] = '\t';
 			else if (c == '"' || c == '\\' || c == '/') out[o++] = c;
 			else if (c == 'u' && i + 4 < len) {
-				/* minimal: decode BMP codepoint as UTF-8 */
 				unsigned v = 0;
 				for (int k = 0; k < 4; k++) {
 					char h = in[++i]; v <<= 4;
@@ -179,7 +187,6 @@ static void json_unescape(const char *in, size_t len, char *out, size_t cap) {
 	out[o] = '\0';
 }
 
-/* extract JSON string value for key; returns malloc'd or NULL */
 static char *json_get_string(const char *obj, const char *key) {
 	char pat[128];
 	snprintf(pat, sizeof pat, "\"%s\"", key);
@@ -217,76 +224,6 @@ static int json_get_int(const char *obj, const char *key) {
 	return atoi(p);
 }
 
-static void shell_escape_single(const char *in, char *out, size_t cap) {
-	/* wrap with single quotes and escape embedded ' */
-	size_t o = 0;
-	if (o + 2 >= cap) { out[0] = '\0'; return; }
-	out[o++] = '\'';
-	for (size_t i = 0; in && in[i] && o + 6 < cap; i++) {
-		if (in[i] == '\'') {
-			const char *rep = "'\\''"; /* end quote, escaped quote, start quote */
-			while (*rep && o + 1 < cap) out[o++] = *rep++;
-		} else out[o++] = in[i];
-	}
-	if (o + 2 < cap) out[o++] = '\'';
-	out[o] = '\0';
-}
-
-static char *run_cmd_capture(const char *cmd, size_t *out_n) {
-	*out_n = 0;
-	FILE *p = popen(cmd, "r");
-	if (!p) return NULL;
-	size_t cap = 8192, n = 0;
-	char *buf = malloc(cap);
-	if (!buf) { pclose(p); return NULL; }
-	for (;;) {
-		if (n + 4096 > cap) {
-			size_t ncap = cap * 2;
-			if (ncap > HTTP_MAX_BYTES + 4096) ncap = HTTP_MAX_BYTES + 4096;
-			if (ncap <= n + 1) break;
-			char *nb = realloc(buf, ncap);
-			if (!nb) break;
-			buf = nb; cap = ncap;
-		}
-		size_t want = cap - 1 - n;
-		if (want > 4096) want = 4096;
-		size_t r = fread(buf + n, 1, want, p);
-		n += r;
-		if (r == 0) break;
-		if (n >= HTTP_MAX_BYTES) break;
-	}
-	buf[n] = '\0';
-	int st = pclose(p);
-	(void)st;
-	if (n == 0) { free(buf); return NULL; }
-	*out_n = n;
-	return buf;
-}
-
-static char *http_get(const char *url, size_t *out_n, char *err, size_t errcap) {
-	if (err && errcap) err[0] = '\0';
-	*out_n = 0;
-	char eurl[1024];
-	shell_escape_single(url, eurl, sizeof eurl);
-	char cmd0[1400], cmd1[1400], cmd2[1400];
-	snprintf(cmd0, sizeof cmd0,
-		"curl -fsSLk --connect-timeout 5 --max-time %d -A 'koto-lyricsearch/1.0' %s 2>/dev/null",
-		HTTP_TIMEOUT, eurl);
-	snprintf(cmd1, sizeof cmd1,
-		"wget -q -T %d -O - --no-check-certificate --header='User-Agent: koto-lyricsearch/1.0' %s 2>/dev/null",
-		HTTP_TIMEOUT, eurl);
-	snprintf(cmd2, sizeof cmd2,
-		"busybox wget -q -T %d -O - %s 2>/dev/null",
-		HTTP_TIMEOUT, eurl);
-	const char *cmds[3] = {cmd0, cmd1, cmd2};
-	for (int i = 0; i < 3; i++) {
-		char *buf = run_cmd_capture(cmds[i], out_n);
-		if (buf) return buf;
-	}
-	if (err && errcap) snprintf(err, errcap, "network error (curl/wget failed)");
-	return NULL;
-}
-
 static int score_result(const ls_query_t *q, const ls_result_t *r) {
 	int score = 0;
 	if (q->title[0] && lower_cmp(q->title, r->title) == 0) score += 100;
@@ -306,11 +243,9 @@ static int score_result(const ls_query_t *q, const ls_result_t *r) {
 }
 
 static void sort_results(ls_result_t *a, int n) {
-	for (int i = 0; i < n; i++) {
-		for (int j = i + 1; j < n; j++) {
+	for (int i = 0; i < n; i++)
+		for (int j = i + 1; j < n; j++)
 			if (a[j].score > a[i].score) { ls_result_t t = a[i]; a[i] = a[j]; a[j] = t; }
-		}
-	}
 }
 
 static bool result_empty(const ls_result_t *r) {
@@ -323,7 +258,6 @@ static void push_result(ls_job_t *job, ls_result_t *r) {
 	if (job->n < MAX_RESULTS) {
 		job->res[job->n++] = *r;
 	} else {
-		/* replace worst */
 		int worst = 0;
 		for (int i = 1; i < job->n; i++) if (job->res[i].score < job->res[worst].score) worst = i;
 		if (r->score > job->res[worst].score) { free_result(&job->res[worst]); job->res[worst] = *r; }
@@ -336,7 +270,6 @@ static void parse_lrclib_array(ls_job_t *job, const char *buf) {
 	while (*p && job->n < MAX_RESULTS) {
 		const char *obj = strchr(p, '{');
 		if (!obj) break;
-		/* find matching end of object (shallow, strings aware) */
 		int depth = 0; bool in_str = false; bool esc = false;
 		const char *end = obj;
 		for (; *end; end++) {
@@ -359,11 +292,10 @@ static void parse_lrclib_array(ls_job_t *job, const char *buf) {
 		v = json_get_string(chunk, "trackName"); if (v) { trim_copy(r.title, sizeof r.title, v); free(v); }
 		v = json_get_string(chunk, "artistName"); if (v) { trim_copy(r.artist, sizeof r.artist, v); free(v); }
 		v = json_get_string(chunk, "albumName"); if (v) { trim_copy(r.album, sizeof r.album, v); free(v); }
-		r.dur_s = (int)(json_get_int(chunk, "duration") + 0);
+		r.dur_s = json_get_int(chunk, "duration");
 		r.synced = json_get_string(chunk, "syncedLyrics");
 		r.plain = json_get_string(chunk, "plainLyrics");
 		snprintf(r.source, sizeof r.source, "LRCLIB");
-		/* sanitize: drop empty strings */
 		if (r.synced && !r.synced[0]) { free(r.synced); r.synced = NULL; }
 		if (r.plain && !r.plain[0]) { free(r.plain); r.plain = NULL; }
 		push_result(job, &r);
@@ -372,44 +304,9 @@ static void parse_lrclib_array(ls_job_t *job, const char *buf) {
 	}
 }
 
-static void provider_lrclib(ls_job_t *job) {
-	char qt[512], qa[512], qal[512];
-	url_encode(job->q.title, qt, sizeof qt);
-	url_encode(job->q.artist, qa, sizeof qa);
-	url_encode(job->q.album, qal, sizeof qal);
-	char url[1600];
-	if (job->q.artist[0])
-		snprintf(url, sizeof url,
-			"https://lrclib.net/api/search?track_name=%s&artist_name=%s&album_name=%s",
-			qt, qa, qal);
-	else
-		snprintf(url, sizeof url, "https://lrclib.net/api/search?q=%s", qt);
-	/* append duration when known */
-	if (job->q.dur_s > 0) {
-		char tail[64]; snprintf(tail, sizeof tail, "&duration=%d", job->q.dur_s);
-		strncat(url, tail, sizeof url - strlen(url) - 1);
-	}
-	size_t n = 0; char err[128] = {0};
-	char *buf = http_get(url, &n, err, sizeof err);
-	if (!buf) return;
-	parse_lrclib_array(job, buf);
-	free(buf);
-}
-
-static void provider_lyrics_ovh(ls_job_t *job) {
-	if (!job->q.title[0] || !job->q.artist[0]) return;
-	char qa[512], qt[512];
-	url_encode(job->q.artist, qa, sizeof qa);
-	url_encode(job->q.title, qt, sizeof qt);
-	char url[1200];
-	snprintf(url, sizeof url, "https://api.lyrics.ovh/v1/%s/%s", qa, qt);
-	size_t n = 0; char err[128] = {0};
-	char *buf = http_get(url, &n, err, sizeof err);
-	if (!buf) return;
+static void parse_lyrics_ovh(ls_job_t *job, const char *buf) {
 	char *lyrics = json_get_string(buf, "lyrics");
-	free(buf);
 	if (!lyrics) return;
-	/* lyrics.ovh sometimes prefixes \r\n\r\n */
 	char *s = lyrics;
 	while (*s == '\r' || *s == '\n') s++;
 	if (!*s) { free(lyrics); return; }
@@ -422,31 +319,119 @@ static void provider_lyrics_ovh(ls_job_t *job) {
 	push_result(job, &r);
 }
 
-static void job_free(ls_job_t *j) {
-	if (!j) return;
-	for (int i = 0; i < j->n; i++) free_result(&j->res[i]);
-	free(j);
+/* ---- podnet helpers -------------------------------------------------------- */
+
+static char *read_file(const char *path, size_t *out_n) {
+	*out_n = 0;
+	if (!path || !*path) return NULL;
+	FILE *f = fopen(path, "rb");
+	if (!f) return NULL;
+	if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+	long sz = ftell(f);
+	if (sz < 0) { fclose(f); return NULL; }
+	if (sz > HTTP_MAX_BYTES) sz = HTTP_MAX_BYTES;
+	if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
+	char *buf = malloc((size_t)sz + 1);
+	if (!buf) { fclose(f); return NULL; }
+	size_t got = fread(buf, 1, (size_t)sz, f);
+	fclose(f);
+	buf[got] = '\0';
+	*out_n = got;
+	return buf;
 }
 
-static void *job_run(void *arg) {
-	ls_job_t *job = arg;
-	/* read tags for query if title missing */
-	if (!job->q.title[0] && job->q.path[0]) {
-		media_tags_t t; char err[64];
-		if (tags_read(job->q.path, &t, err, sizeof err)) {
-			trim_copy(job->q.title, sizeof job->q.title, t.title);
-			trim_copy(job->q.artist, sizeof job->q.artist, t.artist[0] ? t.artist : t.album_artist);
-			trim_copy(job->q.album, sizeof job->q.album, t.album);
-			if (t.duration_ms > 0) job->q.dur_s = (int)(t.duration_ms / 1000);
+static void set_job_err(ls_job_t *job, const pod_line_t *last) {
+	if (!job) return;
+	if (!last) { snprintf(job->err, sizeof job->err, "Network error"); return; }
+	if (strcmp(last->error, "http-4xx") == 0) {
+		if (last->detail[0]) snprintf(job->err, sizeof job->err, "HTTP error: %s", last->detail);
+		else snprintf(job->err, sizeof job->err, "HTTP error");
+	} else if (strcmp(last->error, "clock") == 0) {
+		snprintf(job->err, sizeof job->err, "Clock not set");
+	} else if (strcmp(last->error, "too-big") == 0) {
+		snprintf(job->err, sizeof job->err, "Response too large");
+	} else if (last->error[0]) {
+		snprintf(job->err, sizeof job->err, "Network error: %s", last->error);
+	} else {
+		snprintf(job->err, sizeof job->err, "Network error");
+	}
+}
+
+static void ls_on_line(podnet_job_t *j, const pod_line_t *l) {
+	(void)j;
+	if (l->kind == POD_LINE_PROGRESS) {
+		char msg[128];
+		if (l->total) snprintf(msg, sizeof msg, "Downloading: %llu / %llu bytes", (unsigned long long)l->have, (unsigned long long)l->total);
+		else snprintf(msg, sizeof msg, "Downloading: %llu bytes", (unsigned long long)l->have);
+		set_status(msg);
+	}
+}
+
+static void finish_search(ls_job_t *job);
+
+static void ls_job_end(podnet_job_t *j, podnet_end_t end, const pod_line_t *last) {
+	ls_job_t *job = j->ud;
+	if (job) {
+		if (job->lrclib_job == j) job->lrclib_job = NULL;
+		if (job->ovh_job == j) job->ovh_job = NULL;
+	}
+	if (job && !job->cancelled && end == PODNET_DONE) {
+		size_t n = 0;
+		char *buf = read_file(j->path, &n);
+		if (buf) {
+			if (j->tag == 0) parse_lrclib_array(job, buf);
+			else parse_lyrics_ovh(job, buf);
+			free(buf);
 		}
 	}
-	if (job->q.title[0]) {
-		provider_lrclib(job);
-		if (!atomic_load(&job->cancel)) provider_lyrics_ovh(job);
+	char part[1200];
+	snprintf(part, sizeof part, "%s.part", j->path);
+	unlink(j->path);
+	unlink(part);
+	if (job && end == PODNET_FAILED) set_job_err(job, last);
+	if (job) {
+		job->remaining--;
+		if (job->remaining <= 0 && !job->finished) finish_search(job);
 	}
+}
+
+static void finish_search(ls_job_t *job) {
+	if (!job || job->finished) return;
+	job->finished = true;
 	sort_results(job->res, job->n);
-	atomic_store(&job->done, true);
-	return NULL;
+	if (job->n > 0) job->err[0] = '\0';
+	if (job->cancelled && job->n == 0 && !job->err[0]) {
+		if (job->user_cancel) snprintf(job->err, sizeof job->err, "Cancelled");
+		else snprintf(job->err, sizeof job->err, "No Wi-Fi");
+	}
+	if (g.job == job) {
+		g.busy = false;
+		clear_results();
+		g.n = job->n;
+		if (g.n > MAX_RESULTS) g.n = MAX_RESULTS;
+		for (int i = 0; i < g.n; i++) {
+			g.res[i] = job->res[i];
+			job->res[i].synced = NULL;
+			job->res[i].plain = NULL;
+		}
+		job->n = 0;
+		snprintf(g.err, sizeof g.err, "%s", job->err);
+		if (g.close_when_done) {
+			g.close_when_done = false;
+			ui_destroy();
+			clear_results();
+			g.busy = false;
+			g.path[0] = '\0';
+			g.job = NULL;
+			for (int i = 0; i < MAX_RESULTS; i++) free_result(&job->res[i]);
+			free(job);
+			return;
+		}
+		show_results();
+	}
+	for (int i = 0; i < MAX_RESULTS; i++) free_result(&job->res[i]);
+	if (g.job == job) g.job = NULL;
+	free(job);
 }
 
 /* ---- save ------------------------------------------------------------------ */
@@ -472,10 +457,6 @@ static bool write_file(const char *path, const char *text) {
 	bool ok = fwrite(text, 1, n, f) == n && fflush(f) == 0;
 	if (fclose(f) != 0) ok = false;
 	if (ok) {
-		struct stat st;
-		if (stat(path, &st) == 0) {
-			/* keep same mode best-effort; not critical */
-		}
 		if (rename(tmp, path) != 0) ok = false;
 	}
 	if (!ok) unlink(tmp);
@@ -489,14 +470,13 @@ static void reload_view(void) {
 	char *text = NULL;
 	tags_read_lyrics(path, &text);
 	lyricsview_set(g.view, text); /* takes ownership */
-	lyricsview_position(g.view, 0, false); /* nowplaying will update pos; minimal refresh */
+	lyricsview_position(g.view, 0, false);
 }
 
 static void do_save(ls_result_t *r, bool overwrite_ok) {
 	char lrcpath[4096];
 	if (!make_lrc_path(g.path, lrcpath, sizeof lrcpath)) { set_status("No track path"); return; }
 	if (!overwrite_ok && access(lrcpath, F_OK) == 0) {
-		/* ask confirm */
 		g.pending = r;
 		if (g.confirm_msg) lv_label_set_text(g.confirm_msg, "Overwrite existing .lrc?");
 		if (g.confirm) lv_obj_remove_flag(g.confirm, LV_OBJ_FLAG_HIDDEN);
@@ -562,37 +542,46 @@ static void clear_list(void) {
 static void show_results(void) {
 	clear_list();
 	if (!g.list) return;
+	char q[320];
+	snprintf(q, sizeof q, "%s%s%s", g.qtitle[0] ? g.qtitle : "?",
+		g.qartist[0] ? " - " : "", g.qartist);
+	if (g.query) lv_label_set_text(g.query, q);
+	char msg[400];
 	if (g.n == 0) {
-		set_status("No lyrics found. Check Wi-Fi/connection.");
-		return;
+		if (g.err[0]) snprintf(msg, sizeof msg, "%s (%s)", g.err, q);
+		else snprintf(msg, sizeof msg, "No lyrics found (%s)", q);
+	} else {
+		snprintf(msg, sizeof msg, "Tap a result to save (%s)", q);
 	}
-	set_status("Tap a result to save");
+	set_status(msg);
+	if (g.n == 0) return;
 	for (int i = 0; i < g.n; i++) {
 		ls_result_t *r = &g.res[i];
 		char line[320];
 		snprintf(line, sizeof line, "%s - %s [%s]%s", r->artist[0] ? r->artist : "?",
 			r->title[0] ? r->title : "?", r->source[0] ? r->source : "?",
 			(r->synced && r->synced[0]) ? " synced" : " plain");
-		lv_obj_t *btn = mk_btn(g.list, line, on_result_click, r);
-		(void)btn;
+		mk_btn(g.list, line, on_result_click, r);
 	}
 }
 
 static void ui_destroy(void) {
-	if (g.poll) { lv_timer_delete(g.poll); g.poll = NULL; }
 	if (g.confirm) { lv_obj_delete(g.confirm); g.confirm = NULL; }
 	if (g.panel) { lv_obj_delete(g.panel); g.panel = NULL; }
-	g.scr = NULL; g.status = NULL; g.list = NULL; g.confirm_msg = NULL; g.pending = NULL;
+	g.status = NULL; g.list = NULL; g.query = NULL; g.confirm_msg = NULL; g.pending = NULL;
 	g.close_when_done = false;
 }
 
 static void ui_close(void) {
 	if (g.job) {
-		atomic_store(&g.job->cancel, true);
+		g.job->cancelled = true;
+		g.job->user_cancel = true;
 		g.close_when_done = true;
 		if (g.status) set_status("Closing...");
-		/* hide but keep poll to reap thread */
 		if (g.panel) lv_obj_add_flag(g.panel, LV_OBJ_FLAG_HIDDEN);
+		ls_job_t *job = g.job;
+		if (job->lrclib_job) { podnet_job_t *j0 = job->lrclib_job; job->lrclib_job = NULL; podnet_cancel(j0); }
+		if (g.job == job && job->ovh_job) { podnet_job_t *j1 = job->ovh_job; job->ovh_job = NULL; podnet_cancel(j1); }
 		return;
 	}
 	ui_destroy();
@@ -601,33 +590,114 @@ static void ui_close(void) {
 	g.path[0] = '\0';
 }
 
-static void poll_cb(lv_timer_t *t) {
-	(void)t;
-	if (!g.job) return;
-	if (!atomic_load(&g.job->done)) return;
+static void on_retry(lv_event_t *e) { (void)e; start_search(); }
+
+static void on_cancel(lv_event_t *e) {
+	(void)e;
 	ls_job_t *job = g.job;
-	pthread_join(job->thread, NULL);
-	g.job = NULL;
-	g.busy = false;
-	if (g.close_when_done) {
-		for (int i = 0; i < job->n; i++) free_result(&job->res[i]);
-		job_free(job);
-		ui_destroy();
-		clear_results();
-		g.path[0] = '\0';
-		return;
-	}
+	if (!job) return;
+	job->cancelled = true;
+	job->user_cancel = true;
+	if (job->lrclib_job) { podnet_job_t *j0 = job->lrclib_job; job->lrclib_job = NULL; podnet_cancel(j0); }
+	if (g.job == job && job->ovh_job) { podnet_job_t *j1 = job->ovh_job; job->ovh_job = NULL; podnet_cancel(j1); }
+	set_status("Cancelling...");
+}
+
+static void start_search(void) {
+	if (g.job || g.busy) return;
 	clear_results();
-	g.n = job->n;
-	if (g.n > MAX_RESULTS) g.n = MAX_RESULTS;
-	for (int i = 0; i < g.n; i++) {
-		g.res[i] = job->res[i];
-		job->res[i].synced = NULL;
-		job->res[i].plain = NULL;
+	clear_list();
+	g.n = 0;
+	g.err[0] = '\0';
+	g.busy = true;
+	ls_job_t *job = calloc(1, sizeof *job);
+	if (!job) { g.busy = false; set_status("Out of memory"); return; }
+	trim_copy(job->q.path, sizeof job->q.path, g.path);
+	media_tags_t t; char err[64];
+	if (tags_read(g.path, &t, err, sizeof err)) {
+		trim_copy(job->q.title, sizeof job->q.title, t.title);
+		trim_copy(job->q.artist, sizeof job->q.artist, t.artist[0] ? t.artist : t.album_artist);
+		trim_copy(job->q.album, sizeof job->q.album, t.album);
+		if (t.duration_ms > 0) job->q.dur_s = (int)(t.duration_ms / 1000);
 	}
-	job->n = 0;
-	job_free(job);
-	show_results();
+	if (!job->q.title[0]) {
+		const char *base = strrchr(g.path, '/'); base = base ? base + 1 : g.path;
+		trim_copy(job->q.title, sizeof job->q.title, base);
+		char *dot = strrchr(job->q.title, '.'); if (dot) *dot = '\0';
+	}
+	trim_copy(g.qtitle, sizeof g.qtitle, job->q.title);
+	trim_copy(g.qartist, sizeof g.qartist, job->q.artist);
+	{
+		char q[320];
+		snprintf(q, sizeof q, "%s%s%s", g.qtitle[0] ? g.qtitle : "?",
+			g.qartist[0] ? " - " : "", g.qartist);
+		if (g.query) lv_label_set_text(g.query, q);
+	}
+	{
+		char msg[320];
+		snprintf(msg, sizeof msg, "Searching: %s%s%s", job->q.title, job->q.artist[0] ? " - " : "", job->q.artist);
+		set_status(msg);
+	}
+	g.job = job;
+
+	static int seq = 0; seq++;
+	snprintf(job->lrclib_path, sizeof job->lrclib_path, "/tmp/koto-ls-lrclib-%d-%d.tmp", (int)getpid(), seq);
+	snprintf(job->ovh_path, sizeof job->ovh_path, "/tmp/koto-ls-ovh-%d-%d.tmp", (int)getpid(), seq);
+	char part[1200];
+	snprintf(part, sizeof part, "%s.part", job->lrclib_path); unlink(job->lrclib_path); unlink(part);
+	snprintf(part, sizeof part, "%s.part", job->ovh_path); unlink(job->ovh_path); unlink(part);
+
+	job->remaining = 0;
+
+	{
+		char qt[512], qa[512], qal[512];
+		url_encode(job->q.title, qt, sizeof qt);
+		url_encode(job->q.artist, qa, sizeof qa);
+		url_encode(job->q.album, qal, sizeof qal);
+		char url[1600];
+		if (job->q.artist[0])
+			snprintf(url, sizeof url, "https://lrclib.net/api/search?track_name=%s&artist_name=%s&album_name=%s", qt, qa, qal);
+		else
+			snprintf(url, sizeof url, "https://lrclib.net/api/search?q=%s", qt);
+		if (job->q.dur_s > 0) {
+			char tail[64]; snprintf(tail, sizeof tail, "&duration=%d", job->q.dur_s);
+			strncat(url, tail, sizeof url - strlen(url) - 1);
+		}
+		podnet_job_t *pj = podnet_job(PODNET_GET, PODNET_FIRST, url, job->lrclib_path);
+		if (pj) {
+			pj->ud = job;
+			pj->tag = 0;
+			pj->max_bytes = HTTP_MAX_BYTES;
+			pj->deadline_s = 20;
+			pj->stall_s = 10;
+			pj->on_line = ls_on_line;
+			pj->on_end = ls_job_end;
+			job->lrclib_job = pj;
+			job->remaining++;
+			podnet_add(pj);
+		}
+	}
+	if (job->q.artist[0]) {
+		char qa[512], qt[512];
+		url_encode(job->q.artist, qa, sizeof qa);
+		url_encode(job->q.title, qt, sizeof qt);
+		char url[1200];
+		snprintf(url, sizeof url, "https://api.lyrics.ovh/v1/%s/%s", qa, qt);
+		podnet_job_t *pj = podnet_job(PODNET_GET, PODNET_FIRST, url, job->ovh_path);
+		if (pj) {
+			pj->ud = job;
+			pj->tag = 1;
+			pj->max_bytes = HTTP_MAX_BYTES;
+			pj->deadline_s = 20;
+			pj->stall_s = 10;
+			pj->on_line = ls_on_line;
+			pj->on_end = ls_job_end;
+			job->ovh_job = pj;
+			job->remaining++;
+			podnet_add(pj);
+		}
+	}
+	if (job->remaining == 0) finish_search(job);
 }
 
 static void build_ui(void) {
@@ -647,6 +717,13 @@ static void build_ui(void) {
 	lv_obj_set_style_text_color(title, lv_color_hex(0xffffff), 0);
 	lv_label_set_text(title, "Lyrics search");
 
+	g.query = lv_label_create(g.panel);
+	lv_obj_set_style_text_font(g.query, type_body, 0);
+	lv_obj_set_style_text_color(g.query, lv_color_hex(0xcccccc), 0);
+	lv_label_set_long_mode(g.query, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(g.query, LV_PCT(100));
+	lv_label_set_text(g.query, "");
+
 	g.status = lv_label_create(g.panel);
 	lv_obj_set_style_text_font(g.status, type_body, 0);
 	lv_obj_set_style_text_color(g.status, lv_color_hex(0xcccccc), 0);
@@ -662,10 +739,15 @@ static void build_ui(void) {
 	lv_obj_set_style_pad_row(g.list, 8, 0);
 	lv_obj_set_scroll_dir(g.list, LV_DIR_VER);
 
+	lv_obj_t *retry = mk_btn(g.panel, "Retry", on_retry, NULL);
+	lv_obj_set_size(retry, LV_PCT(100), 48);
+
+	lv_obj_t *cancel = mk_btn(g.panel, "Cancel", on_cancel, NULL);
+	lv_obj_set_size(cancel, LV_PCT(100), 48);
+
 	lv_obj_t *close = mk_btn(g.panel, "Close", on_close, NULL);
 	lv_obj_set_size(close, LV_PCT(100), 48);
 
-	/* confirm overlay */
 	g.confirm = lv_obj_create(g.panel);
 	lv_obj_remove_style_all(g.confirm);
 	lv_obj_set_size(g.confirm, LV_PCT(100), LV_SIZE_CONTENT);
@@ -693,7 +775,6 @@ static void build_ui(void) {
 
 void lyricsearch_open(lyricsview_t *view) {
 	if (g.panel || g.job) {
-		/* already open; just bring to front */
 		if (g.panel) lv_obj_move_foreground(g.panel);
 		return;
 	}
@@ -706,37 +787,5 @@ void lyricsearch_open(lyricsview_t *view) {
 
 	build_ui();
 
-	ls_job_t *job = calloc(1, sizeof *job);
-	if (!job) { set_status("Out of memory"); return; }
-	trim_copy(job->q.path, sizeof job->q.path, path);
-	/* prefill from tags for display/robustness */
-	media_tags_t t; char err[64];
-	if (tags_read(path, &t, err, sizeof err)) {
-		trim_copy(job->q.title, sizeof job->q.title, t.title);
-		trim_copy(job->q.artist, sizeof job->q.artist, t.artist[0] ? t.artist : t.album_artist);
-		trim_copy(job->q.album, sizeof job->q.album, t.album);
-		if (t.duration_ms > 0) job->q.dur_s = (int)(t.duration_ms / 1000);
-	}
-	if (!job->q.title[0]) {
-		/* fallback to basename */
-		const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
-		trim_copy(job->q.title, sizeof job->q.title, base);
-		char *dot = strrchr(job->q.title, '.'); if (dot) *dot = '\0';
-	}
-	{
-		char msg[320];
-		snprintf(msg, sizeof msg, "Searching: %s%s%s", job->q.title, job->q.artist[0]?" - ":"", job->q.artist);
-		set_status(msg);
-	}
-
-	g.job = job;
-	g.busy = true;
-	g.poll = lv_timer_create(poll_cb, 200, NULL);
-	if (pthread_create(&job->thread, NULL, job_run, job) != 0) {
-		g.job = NULL;
-		g.busy = false;
-		job_free(job);
-		set_status("Cannot start search");
-		return;
-	}
+	start_search();
 }

@@ -31,6 +31,10 @@
 #define STAGE_H_BIG 570
 #define COVER_BIG 384
 #define BAR_THUMB_MIN 48
+#define HBAR_RAIL_H 2 /* rail thickness */
+#define HBAR_HIT_H 64 /* touch container height */
+#define HBAR_THUMB_H 6
+#define HBAR_THUMB_H_PRESSED 24
 
 /* Touch and motion. Places are albums, speeds albums a second. */
 #define PX_A_PLACE (FLOW_COVER * 0.4f) /* about the way from the centre to the next cover: the cover keeps under the finger */
@@ -102,8 +106,8 @@ typedef struct {
 static struct {
 	const coverflow_ops_t *ops;
 	lv_obj_t *body, *stage, *title, *artist;
-	lv_obj_t *hbar, *hthumb; /* horizontal scrollbar */
-	bool laid, big; /* big: without the mini player's place */
+	lv_obj_t *hbar, *hbar_rail, *hthumb, *hbubble; /* horizontal scrollbar */
+	bool laid, big, hbar_down; /* big: without the mini player's place */
 	fastscroll_t *bar; /* the fast-scroll bar, where the page's A-Z strip is not */
 	lv_image_dsc_t dsc;
 	uint16_t *px, *scratch;
@@ -144,6 +148,7 @@ static struct {
 
 /* ---- the covers' memory ------------------------------------------------- */
 
+static bool horizontal(void);
 static bool in_view(void) {
 	for (lv_obj_t *o = f.body; o; o = lv_obj_get_parent(o))
 		if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return false;
@@ -242,7 +247,8 @@ static bool keep_px(const char *key, int size, const uint16_t *px) {
 		nighttint_buf(f.scratch, size, size, size);
 		src = f.scratch;
 	}
-	flow_tex_make(&s->tex, src, size, s->mem);
+	if (horizontal()) flow_tex_make_h(&s->tex, src, size, s->mem);
+	else flow_tex_make(&s->tex, src, size, s->mem);
 	snprintf(s->key, sizeof s->key, "%s", key);
 	s->size = size;
 	s->warmth = nighttint_warmth();
@@ -910,13 +916,52 @@ static void on_bar(void *ud, int32_t y, fastscroll_phase_t phase) {
 /* The bar shows where the page's A-Z strip does not, for more than one album. */
 static void update_nav_bar(void) {
 	if (!f.bar) return;
-	bool on = !f.letters_on && f.count > 1;
+	bool on = !f.letters_on && f.count > 1 && !horizontal();
 	if (!on) end_bar(false);
 	if (on == f.bar_shown) return;
 	f.bar_shown = on;
 	if (on) fastscroll_layout(f.bar, false);
 	fastscroll_set_shown(f.bar, on);
 	update_bar();
+}
+
+static void set_hthumb_pressed(bool down) {
+	if (!f.hthumb) return;
+	int32_t h = down ? HBAR_THUMB_H_PRESSED : HBAR_THUMB_H;
+	lv_obj_set_height(f.hthumb, h);
+	lv_obj_set_y(f.hthumb, (HBAR_HIT_H - h) / 2);
+}
+
+static void on_hbar_event(lv_event_t *e) {
+	lv_event_code_t code = lv_event_get_code(e);
+	if (!f.hbar || f.count < 2) return;
+	lv_indev_t *in = lv_indev_active();
+	if (!in) return;
+	lv_point_t p; lv_indev_get_point(in, &p);
+	lv_area_t a; lv_obj_get_coords(f.hbar, &a);
+	int32_t x = p.x - a.x1;
+	int32_t track = lv_obj_get_width(f.hbar);
+	if (track <= 0) return;
+	if (x < 0) x = 0;
+	if (x > track) x = track;
+	double frac = (double)x / (double)track;
+	double to = frac * (double)(f.count - 1);
+	if (code == LV_EVENT_PRESSED) { f.hbar_down = true; set_hthumb_pressed(true); stop(); }
+	if (code == LV_EVENT_PRESSING && !f.hbar_down) return;
+	stop();
+	move_to(to);
+	if (f.hbubble && f.ops && f.ops->label) {
+		char text[64] = "";
+		f.ops->label((size_t)centre(), text, sizeof text);
+		lv_label_set_text(f.hbubble, text[0] ? text : "");
+		lv_obj_align_to(f.hbubble, f.hthumb, LV_ALIGN_OUT_TOP_MID, 0, -24);
+		lv_obj_remove_flag(f.hbubble, LV_OBJ_FLAG_HIDDEN);
+	}
+	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+		f.hbar_down = false;
+		set_hthumb_pressed(false);
+		if (f.hbubble) lv_obj_add_flag(f.hbubble, LV_OBJ_FLAG_HIDDEN);
+	}
 }
 
 /* ---- the view ----------------------------------------------------------- */
@@ -1045,9 +1090,9 @@ static void lay_out(void) {
 	flow_set_layout(big ? STAGE_H_BIG : STAGE_H_MINI, big ? COVER_BIG : COVER_MINI);
 	lv_obj_set_size(f.stage, FLOW_W, FLOW_H);
 	if (horizontal()) {
-		lv_obj_set_y(f.title, 0);
-		lv_obj_set_y(f.artist, ARTIST_DOWN);
-		lv_obj_set_y(f.stage, 56);
+		lv_obj_set_y(f.title, 14);
+		lv_obj_set_y(f.artist, 14 + ARTIST_DOWN);
+		lv_obj_set_y(f.stage, 74);
 	} else {
 		lv_obj_set_y(f.stage, 0);
 		lv_obj_set_y(f.title, FLOW_H + TITLE_GAP);
@@ -1057,9 +1102,18 @@ static void lay_out(void) {
 		bool h = horizontal();
 		lv_obj_set_flag(f.hbar, LV_OBJ_FLAG_HIDDEN, !h);
 		if (h) {
-			lv_obj_set_pos(f.hbar, 24, 56 + FLOW_H + 6);
+			int32_t y = 74 + FLOW_H + 6;
+			int32_t limit = kit_content_bottom() - 32 - HBAR_HIT_H;
+			if (y > limit) y = limit;
+			lv_obj_set_pos(f.hbar, 24, y);
 			lv_obj_set_width(f.hbar, FLOW_W - 48);
+			if (f.hbar_rail) {
+				lv_obj_set_width(f.hbar_rail, lv_obj_get_width(f.hbar));
+				lv_obj_set_x(f.hbar_rail, 0);
+				lv_obj_set_y(f.hbar_rail, (HBAR_HIT_H - HBAR_RAIL_H) / 2);
+			}
 		}
+		if (!h && f.hbubble) lv_obj_add_flag(f.hbubble, LV_OBJ_FLAG_HIDDEN);
 	}
 	if (f.bar && f.bar_shown) {
 		fastscroll_layout(f.bar, false);
@@ -1080,10 +1134,12 @@ void coverflow_set_orient(coverflow_orient_t orient) {
 	f.filled.valid = false;
 	f.down = false;
 	f.dragging = false;
+	f.hbar_down = false;
 	stop();
 	if (!f.stage) return;
 	f.laid = false;
 	lay_out();
+	update_nav_bar();
 	if (f.count && memory()) {
 		changed();
 		fill();
@@ -1132,19 +1188,37 @@ void coverflow_create(lv_obj_t *body, const coverflow_ops_t *ops) {
 	lv_obj_add_event_cb(f.stage, on_draw, LV_EVENT_DRAW_MAIN_BEGIN, NULL);
 	f.title = line(body, 0, type_headline, ROLE_TEXT);
 	f.artist = line(body, 0, type_body, ROLE_TEXT_DIM);
-	f.hbar = lv_obj_create(body);
+	f.hbar = lv_obj_create(body); /* touch container ~64 px */
 	lv_obj_remove_style_all(f.hbar);
-	lv_obj_set_size(f.hbar, FLOW_W - 48, 4);
-	lv_obj_set_style_radius(f.hbar, 2, 0);
-	lv_obj_set_style_bg_color(f.hbar, lv_color_hex(0x808080), 0);
-	lv_obj_set_style_bg_opa(f.hbar, LV_OPA_30, 0);
-	lv_obj_add_flag(f.hbar, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_set_size(f.hbar, FLOW_W - 48, HBAR_HIT_H);
+	lv_obj_add_flag(f.hbar, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+	lv_obj_add_event_cb(f.hbar, on_hbar_event, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(f.hbar, on_hbar_event, LV_EVENT_PRESSING, NULL);
+	lv_obj_add_event_cb(f.hbar, on_hbar_event, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(f.hbar, on_hbar_event, LV_EVENT_PRESS_LOST, NULL);
+	f.hbar_rail = lv_obj_create(f.hbar);
+	lv_obj_remove_style_all(f.hbar_rail);
+	lv_obj_set_size(f.hbar_rail, FLOW_W - 48, HBAR_RAIL_H);
+	lv_obj_set_pos(f.hbar_rail, 0, (HBAR_HIT_H - HBAR_RAIL_H) / 2);
+	lv_obj_set_style_radius(f.hbar_rail, LV_RADIUS_CIRCLE, 0);
+	style_bg(f.hbar_rail, ROLE_TEXT);
+	lv_obj_set_style_bg_opa(f.hbar_rail, 41, 0);
 	f.hthumb = lv_obj_create(f.hbar);
 	lv_obj_remove_style_all(f.hthumb);
-	lv_obj_set_height(f.hthumb, 4);
-	lv_obj_set_style_radius(f.hthumb, 2, 0);
-	lv_obj_set_style_bg_color(f.hthumb, lv_color_hex(0xffffff), 0);
-	lv_obj_set_style_bg_opa(f.hthumb, LV_OPA_60, 0);
+	lv_obj_set_width(f.hthumb, BAR_THUMB_MIN); /* initial, update_bar sets it */
+	lv_obj_set_height(f.hthumb, HBAR_THUMB_H);
+	lv_obj_set_y(f.hthumb, (HBAR_HIT_H - HBAR_THUMB_H) / 2);
+	lv_obj_set_style_radius(f.hthumb, LV_RADIUS_CIRCLE, 0);
+	style_bg(f.hthumb, ROLE_CTL);
+	lv_obj_set_style_bg_opa(f.hthumb, 255, 0);
+	f.hbubble = lv_label_create(body);
+	style_text(f.hbubble, type_headline, ROLE_ON_CTL);
+	style_bg(f.hbubble, ROLE_CTL_FILL);
+	lv_obj_set_style_bg_opa(f.hbubble, LV_OPA_70, 0);
+	lv_obj_set_style_pad_hor(f.hbubble, 10, 0);
+	lv_obj_set_style_pad_ver(f.hbubble, 4, 0);
+	lv_obj_set_style_radius(f.hbubble, LV_RADIUS_CIRCLE, 0);
+	lv_obj_add_flag(f.hbubble, LV_OBJ_FLAG_HIDDEN);
 	lay_out();
 	f.bar = fastscroll_create(body, on_bar, NULL);
 	if (f.bar) { /* over the covers, beside them */

@@ -1701,7 +1701,7 @@ static void count_hues(const uint16_t *thumb160, hues_t *n) {
 			n->samples++;
 			int hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
 			int chroma = hi - lo;
-			if (chroma < GREY_CHROMA) continue;
+			if (chroma < 8) continue;
 			int h; /* degrees, 0..359 (360 c added to keep the numerator positive) */
 			if (hi == r) h = (60 * (g - b) + 360 * chroma) / chroma % 360;
 			else if (hi == g) h = (60 * (b - r) + 120 * chroma) / chroma;
@@ -1778,7 +1778,7 @@ static uint32_t readable(double r, double g, double b, double least_s, double wa
 /* The bucket's mean colour, readable. */
 static uint32_t hue_tint(const hues_t *n, int k, double bg) {
 	double all = 255.0 * n->count[k];
-	return readable(n->sum[k][0] / all, n->sum[k][1] / all, n->sum[k][2] / all, 0, TINT_CONTRAST, bg);
+	return readable(n->sum[k][0] / all, n->sum[k][1] / all, n->sum[k][2] / all, 0.35, TINT_CONTRAST, bg);
 }
 
 /* The same for an end of a fade: a plain mean of a cover's pixels is dull, and two dull ends make a grey clock. */
@@ -1833,7 +1833,7 @@ uint32_t backdrop_dominant_color(const uint16_t *thumb160) {
 			samples++;
 			int hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
 			int chroma = hi - lo;
-			if (chroma < GREY_CHROMA) continue;
+			if (chroma < 8) continue;
 			int h;
 			if (hi == r) h = (60 * (g - b) + 360 * chroma) / chroma % 360;
 			else if (hi == g) h = (60 * (b - r) + 120 * chroma) / chroma;

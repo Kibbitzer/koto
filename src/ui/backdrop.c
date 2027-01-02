@@ -1974,7 +1974,7 @@ static void dyn_apply_rgb(uint32_t rgb, const char *cover_key) {
 		if (dyn.have) dyn_apply_user();
 		return;
 	}
-	if (rgb == 0 || rgb == 0xFFFFFF || rgb == 0x000000 || rgb_is_grey(rgb)) {
+	if (rgb == 0 || rgb == 0xFFFFFF || rgb == 0x000000) {
 		dyn_apply_user();
 		return;
 	}

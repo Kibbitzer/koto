@@ -1734,11 +1734,15 @@ static int main_hue(const hues_t *n, int from, int apart) {
 /* Heaviest hue bucket with at least max(samples/64, 64) samples: an accent that fills a small square of a mostly
  * neutral cover still qualifies, with no apart restriction. */
 static int accent_main_hue(const hues_t *n) {
-	uint32_t min_support = (uint32_t)(n->samples / 64);
-	if (min_support < 64) min_support = 64;
+	/* Material-style scoring: chroma^2 * area, so a small vivid patch can beat a
+	 * large dull region; a tiny noise floor ignores single-pixel specks. */
+	uint64_t best_score = 0;
 	int best = -1;
 	for (int k = 0; k < BUCKETS; k++) {
-		if (n->count[k] >= min_support && (best < 0 || n->weight[k] > n->weight[best])) best = k;
+		if (n->count[k] < 4) continue;
+		uint32_t mean_chroma = n->weight[k] / n->count[k];
+		uint64_t score = (uint64_t)n->weight[k] * mean_chroma;
+		if (best < 0 || score > best_score) { best = k; best_score = score; }
 	}
 	return best;
 }

@@ -1965,7 +1965,7 @@ uint32_t backdrop_accent_color(const uint16_t *thumb160) {
 	count_hues(thumb160, &n);
 	int k = accent_main_hue(&n);
 	if (k < 0) return 0;
-	return hue_tint(&n, k, brightest(thumb160));
+	return hue_vivid(&n, k, brightest(thumb160));
 }
 
 static void dyn_apply_rgb(uint32_t rgb, const char *cover_key) {

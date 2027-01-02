@@ -2007,6 +2007,20 @@ void backdrop_dyn_accent_apply_from_cover(const uint16_t *src, int size, const c
 	backdrop_dyn_accent_apply_from_thumb(tmp, cover_key);
 }
 
+void backdrop_accent_cache_warm(const char *key, const uint16_t *px, int size) {
+	if (!key || !*key || !px || size < 16) return;
+	if (size == SRC) {
+		accent_cache_put(key, backdrop_accent_color(px));
+		return;
+	}
+	static uint16_t tmp[SRC * SRC];
+	for (int y = 0; y < SRC; y++) {
+		int sy = y * size / SRC;
+		for (int x = 0; x < SRC; x++) tmp[y * SRC + x] = px[sy * size + (x * size / SRC)];
+	}
+	accent_cache_put(key, backdrop_accent_color(tmp));
+}
+
 void backdrop_dyn_accent_sync(const char *cover_key) {
 	if (!dyn_enabled()) {
 		if (dyn.have) dyn_apply_user();

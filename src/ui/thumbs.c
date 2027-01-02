@@ -1,4 +1,5 @@
 #include "src/ui/thumbs.h"
+#include "src/ui/backdrop.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -230,6 +231,7 @@ void thumbs_dispatch(void) {
 			free(d.px);
 		} else if (d.ok) {
 			keep_color(d.r.key, d.color);
+			if (d.r.size >= 160) backdrop_accent_cache_warm(d.r.key, d.px, d.r.size);
 			thumbcache_put(t.cache, d.r.key, d.r.size, d.px, d.color);
 			any = true;
 		} else if (!d.retry && d.r.epoch == t.failed_epoch) {

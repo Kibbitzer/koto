@@ -1885,6 +1885,12 @@ static struct {
 	char key[64];
 } dyn;
 
+static lv_timer_t *accent_fade_timer = NULL;
+static bool accent_fading = false;
+static accent_t accent_fade_from = 0, accent_fade_to = 0;
+static uint32_t accent_fade_start = 0;
+static const uint32_t ACCENT_FADE_MS = 260;
+
 enum { ACCENT_CACHE_N = 16 };
 static struct {
 	bool valid;
@@ -1951,9 +1957,41 @@ static accent_t rgb_to_accent(uint32_t rgb) {
 	return (accent_t)deg;
 }
 
+static void accent_fade_cb(lv_timer_t *t) {
+	(void)t;
+	if (!accent_fading) { lv_timer_pause(accent_fade_timer); return; }
+	uint32_t now = lv_tick_get();
+	uint32_t elapsed = now - accent_fade_start;
+	double p = elapsed >= ACCENT_FADE_MS ? 1.0 : (double)elapsed / (double)ACCENT_FADE_MS;
+	/* smoothstep */
+	p = p * p * (3 - 2 * p);
+	int delta = (int)accent_fade_to - (int)accent_fade_from;
+	delta = ((delta + 180) % 360) - 180; /* shortest hue path */
+	if (delta == -180) delta = 180;
+	int hue = (int)accent_fade_from + (int)lround(delta * p);
+	hue %= 360;
+	if (hue < 0) hue += 360;
+	style_set_accent((accent_t)hue);
+	if (p >= 1.0) {
+		accent_fading = false;
+		style_set_accent(accent_fade_to);
+		lv_timer_pause(accent_fade_timer);
+	}
+}
+
+static void dyn_set_accent(accent_t target) {
+	if (style_accent() == target) { style_set_accent(target); return; }
+	if (!accent_fade_timer) accent_fade_timer = lv_timer_create(accent_fade_cb, 16, NULL);
+	accent_fade_from = style_accent();
+	accent_fade_to = target;
+	accent_fade_start = lv_tick_get();
+	accent_fading = true;
+	lv_timer_resume(accent_fade_timer);
+}
+
 static void dyn_apply_user(void) {
 	accent_t a = dyn_user_accent();
-	if (style_accent() != a) style_set_accent(a);
+	if (style_accent() != a) dyn_set_accent(a);
 	dyn.have = false;
 	dyn.rgb = 0;
 	dyn.key[0] = '\0';
@@ -1982,7 +2020,7 @@ static void dyn_apply_rgb(uint32_t rgb, const char *cover_key) {
 	dyn.rgb = rgb;
 	dyn.have = true;
 	snprintf(dyn.key, sizeof dyn.key, "%s", cover_key ? cover_key : "");
-	if (style_accent() != a) style_set_accent(a);
+	if (style_accent() != a) dyn_set_accent(a);
 }
 
 void backdrop_dyn_accent_apply_from_thumb(const uint16_t *thumb160, const char *cover_key) {

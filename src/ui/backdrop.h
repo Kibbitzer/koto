@@ -100,6 +100,7 @@ enum { BACKDROP_REFL_PAD = 24, BACKDROP_REFL_GAP = 4 };
 uint32_t backdrop_dominant_color(const uint16_t *thumb160); /* dominant cover color 0xRRGGBB (not contrast-clamped), 0 if grey/none */
 uint32_t backdrop_accent_color(const uint16_t *thumb160);    /* readable accent 0xRRGGBB from 160x160 thumb, 0 if none */
 void backdrop_dyn_accent_apply_from_thumb(const uint16_t *thumb160, const char *cover_key);
+void backdrop_dyn_accent_apply_from_cover(const uint16_t *src, int size, const char *cover_key);
 void backdrop_dyn_accent_sync(const char *cover_key); /* reads thumb by key; ""/NULL/no-art/grey -> fallback */
 void backdrop_reflect(const uint16_t *cover, int size, int radius, uint16_t *dst, int h, int peak, int power);
 /* The reflection lying on a floor in front of the upright cover, laid in place over dst: dst is w x h, its top row at

@@ -331,6 +331,7 @@ static void settle_kick(void);
 static void on_settle_tick(lv_timer_t *t);
 static void on_want_late(lv_timer_t *t);
 static void on_preview(lv_timer_t *t);
+static void near_look(void);
 static uint16_t behind_cover(int x, int y, void *ud);
 static bool layer_shown(void);
 static void repaint(void);
@@ -2333,7 +2334,9 @@ static void load_cover(void) {
 	}
 	lv_obj_set_style_bg_opa(np.cover_box, np.cover_ok ? LV_OPA_TRANSP : LV_OPA_COVER, 0); /* the image is opaque and fills it */
 	paint_lyrics(); /* their backdrop too, if they show */
-	backdrop_dyn_accent_sync(np.cover_key);
+	if (np.cover_ok && np.cover_px) backdrop_dyn_accent_apply_from_cover(np.cover_px, COVER, np.cover_key);
+	else backdrop_dyn_accent_sync(np.cover_key);
+	near_look();
 	paint_alt_overlay();
 	if (np.morphing) {
 		np.morph_size = 0; /* force redraw with the cover that just arrived */
@@ -3106,6 +3109,7 @@ static void near_look(void) {
 		}
 		if (!pending && !np.art_due && np.cover_ok && strcmp(n->key, np.cover_key) == 0) n->raw = np.cover_px;
 		else thumbs_prefetch(n->key, COVER);
+		thumbs_prefetch(n->key, 160);
 	}
 }
 
@@ -4227,7 +4231,9 @@ void nowplaying_set_keyboard(bool up) {
 }
 
 void nowplaying_apply_dyn_accent(void) {
-	backdrop_dyn_accent_sync(np.cover_key);
+	if (np.cover_ok && np.cover_px) backdrop_dyn_accent_apply_from_cover(np.cover_px, COVER, np.cover_key);
+	else backdrop_dyn_accent_sync(np.cover_key);
+	near_look();
 }
 
 /* A press in the mini player's bar (mirrored: y' = 800 - y <= PULL_UP_ZONE) pulled up. */
